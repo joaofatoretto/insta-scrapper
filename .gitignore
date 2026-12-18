@@ -1,0 +1,87 @@
+# Build e dependências
+node_modules/
+dist/
+coverage/
+*.log
+*.tsbuildinfo
+
+# ---------------------------------------------------------------------------
+# DADOS PESSOAIS: nunca versionar.
+# Tudo o que vem do Instagram (sondas, capturas de rede, perfis, posts, leads,
+# DMs, mídia baixada), o banco local e as credenciais ficam fora do repositório.
+# Saídas de sonda e de testes manuais vão para um diretório temporário (scratchpad).
+# Fixtures de teste só com dados inventados.
+# ---------------------------------------------------------------------------
+# Sondas do DOM e rascunhos de análise
+probes/
+probe-*.json
+probe-*.txt
+*.probe.json
+dom-probe*/
+scratch/
+scratchpad/
+tmp/
+.tmp/
+
+# Pastas de dados ancoradas na raiz (/x/), para não esconder código como src/network/.
+# Capturas de rede (JSON que a página baixa, HAR)
+/captures/
+capture-*.json
+*.capture.json
+/network/
+*.har
+*.har.json
+
+# Perfis, posts, comentários, leads e DMs exportados
+/exports/
+/profiles/
+/posts/
+/comments/
+/leads/
+/messages/
+/dms/
+/inbox/
+/transcripts/
+*.profile.json
+*.posts.json
+*.leads.json
+*.leads.csv
+*.messages.json
+*.dm.json
+
+# Mídia baixada (vídeos, imagens, thumbnails)
+/media/
+/downloads/
+*.mp4
+*.webm
+*.m4a
+
+# Banco local, jobs, auditoria e relatórios
+/data/
+/reports/
+/audit/
+audit*.jsonl
+*.audit.jsonl
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Credenciais e configuração local
+.env
+.env.*
+!.env.example
+token
+*.token
+*.pem
+*.key
+*.crx
+.mcp.json
+.claude/settings.local.json
+
+# Cópia local da extensão para o Windows
+insta-extension/

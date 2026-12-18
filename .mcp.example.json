@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "insta": {
+      "command": "node",
+      "args": [
+        "<caminho-do-projeto>/packages/mcp/dist/index.js"
+      ]
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Insta Scrapper",
+  "version": "0.1.0",
+  "description": "Ponte entre o Instagram Web (perfil dedicado do Chrome) e o daemon local do insta-scrapper.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtnwq9bhALQJ2N1Sj7g+dfbOVVksgB/jPChTDcCuUUSKFydEFwhynZb7RjSZwj7/MnycP3sukBWz3h28NWa/6qj/vOBp9DG3+rEj+pe6sYpLPJUi/zPV5mzJaEVsnAzZoGU8LHmNjJ0B4rZteJhLBwEiWtSKqMO49K6jJhJlBvvhqd2YWv+julkqJicnb5J6Rs12LL/Odef8PV+ocSdKXSeyRRws/0O7YyRWE1uVS/itJW0uKEAi55EAv+QlXk7viNl0D6dm1F4xf6h5dNqYuT1Bp38yCVioqZeLqC9YFD+N30tYhz5MTnzgb/bSMXQUBWLysCAlHzRGYKes7pZ1rWwIDAQAB",
+  "permissions": [
+    "scripting",
+    "storage",
+    "tabs",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.instagram.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  }
+}

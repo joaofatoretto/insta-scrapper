@@ -1,0 +1,21 @@
+{
+  "name": "@insta/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@insta/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@insta/daemon": "workspace:*",
+    "@insta/extension": "workspace:*",
+    "ws": "^8.23.2",
+    "@types/ws": "^8.18.2"
+  }
+}

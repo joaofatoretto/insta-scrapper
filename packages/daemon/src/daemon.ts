@@ -1,0 +1,246 @@
+import http from 'node:http';
+import type { Duplex } from 'node:stream';
+import {
+  AUTH_TIMEOUT_MS, DAEMON_HOST, ErrorCode, IDLE_TIMEOUT_MS, MAX_RPC_BODY_BYTES, MAX_WS_PAYLOAD_BYTES, REQUEST_TIMEOUT_MS, WS_PATH,
+  isErrorCode, rpcErr, rpcRequestSchema,
+} from '@insta/shared';
+import type { HealthResponse, RpcResponse } from '@insta/shared';
+import { ensureToken } from '@insta/shared/node';
+import { WebSocketServer } from 'ws';
+import { createExtensionLink } from './extension-link';
+import type { ExtensionLink } from './extension-link';
+import { MethodRegistry, registerBuiltinMethods } from './methods';
+import type { MethodContext } from './methods';
+import { bearerToken, hostAllowed, tokensEqual } from './security';
+
+export interface DaemonOptions {
+  /** 0 = porta livre aleatória (testes). */
+  port: number;
+  /** Pasta do token (criado se não existir). */
+  configDir: string;
+  /** Id da extensão aceita no WebSocket (Origin chrome-extension://<id>). */
+  extensionId: string;
+  requestTimeoutMs?: number;
+  authTimeoutMs?: number;
+  /** Conexão autenticada sem nenhuma mensagem por este tempo é derrubada. */
+  idleTimeoutMs?: number;
+  maxBodyBytes?: number;
+  maxWsPayloadBytes?: number;
+  /** Recebe só eventos: nunca conteúdo de mensagens, URLs do Instagram ou o token. */
+  logger?: (msg: string) => void;
+}
+
+export interface Daemon {
+  readonly token: string;
+  /** Porta efetiva (depois do listen). */
+  readonly port: number;
+  readonly extensionConnected: boolean;
+  /** Registro de métodos do /rpc; sessões futuras registram os seus aqui. */
+  readonly methods: MethodRegistry;
+  readonly extension: ExtensionLink;
+  listen(): Promise<number>;
+  close(): Promise<void>;
+}
+
+/** Status HTTP de uma resposta do /rpc. Erros do Instagram (NO_IG_TAB, BLOCKED...) vão com 200: o corpo diz o que houve. */
+export function httpStatusFor(res: RpcResponse): number {
+  if (res.ok) return 200;
+  switch (res.error.code) {
+    case ErrorCode.BAD_REQUEST:
+    case ErrorCode.UNKNOWN_METHOD:
+      return 400;
+    case ErrorCode.UNAUTHORIZED:
+      return 401;
+    case ErrorCode.FORBIDDEN:
+      return 403;
+    case ErrorCode.NOT_FOUND:
+      return 404;
+    case ErrorCode.METHOD_NOT_ALLOWED:
+      return 405;
+    case ErrorCode.PAYLOAD_TOO_LARGE:
+      return 413;
+    case ErrorCode.INTERNAL:
+      return 500;
+    case ErrorCode.INVALID_RESPONSE:
+      return 502;
+    case ErrorCode.EXTENSION_NOT_CONNECTED:
+    case ErrorCode.EXTENSION_DISCONNECTED:
+      return 503;
+    case ErrorCode.TIMEOUT:
+      return 504;
+    default:
+      return 200;
+  }
+}
+
+export function createDaemon(options: DaemonOptions): Daemon {
+  const log = options.logger ?? (() => {});
+  const maxBody = options.maxBodyBytes ?? MAX_RPC_BODY_BYTES;
+  const token = ensureToken(options.configDir);
+  const expectedOrigin = 'chrome-extension://' + options.extensionId;
+  let boundPort = options.port;
+
+  const extension = createExtensionLink({
+    token,
+    authTimeoutMs: options.authTimeoutMs ?? AUTH_TIMEOUT_MS,
+    idleTimeoutMs: options.idleTimeoutMs ?? IDLE_TIMEOUT_MS,
+    requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
+    log,
+  });
+  const methods = registerBuiltinMethods(new MethodRegistry());
+  const ctx: MethodContext = { extension };
+
+  function sendJson(res: http.ServerResponse, status: number, body: unknown, closeAfter = false): void {
+    const data = JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(data),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...(closeAfter ? { Connection: 'close' } : {}),
+    });
+    // Fecha o socket só depois de a resposta sair, senão o cliente vê ECONNRESET em vez do 413.
+    if (closeAfter) res.end(data, () => res.socket?.destroy());
+    else res.end(data);
+  }
+
+  const reply = (res: http.ServerResponse, body: RpcResponse, closeAfter = false) =>
+    sendJson(res, httpStatusFor(body), body, closeAfter);
+
+  /** Corpo do POST: texto, 'too_large' (passou do limite) ou 'error' (o stream falhou). */
+  function readBody(req: http.IncomingMessage): Promise<{ text: string } | 'too_large' | 'error'> {
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let over = false;
+      req.on('data', (c: Buffer) => {
+        if (over) return;
+        size += c.length;
+        if (size > maxBody) {
+          over = true;
+          chunks.length = 0;
+          req.pause();
+          resolve('too_large');
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => resolve({ text: Buffer.concat(chunks).toString('utf8') }));
+      req.on('error', () => resolve('error'));
+    });
+  }
+
+  async function handleRpc(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (req.method !== 'POST') return reply(res, rpcErr(ErrorCode.METHOD_NOT_ALLOWED, 'Use POST.'));
+    // Navegadores sempre mandam Origin em requisições cross-origin; o MCP não manda.
+    if (req.headers.origin !== undefined) {
+      return reply(res, rpcErr(ErrorCode.FORBIDDEN, 'Requisições com Origin são recusadas.'));
+    }
+    const given = bearerToken(req.headers.authorization);
+    if (given === null || !tokensEqual(given, token)) {
+      return reply(res, rpcErr(ErrorCode.UNAUTHORIZED, 'Token ausente ou inválido.'));
+    }
+    const tooLarge = () => reply(res, rpcErr(ErrorCode.PAYLOAD_TOO_LARGE, 'Corpo grande demais.'), true);
+    if (Number(req.headers['content-length'] ?? 0) > maxBody) return tooLarge();
+    const body = await readBody(req);
+    if (body === 'too_large') return tooLarge();
+    if (body === 'error') return reply(res, rpcErr(ErrorCode.BAD_REQUEST, 'Falha ao ler o corpo.'), true);
+    let json: unknown;
+    try {
+      json = JSON.parse(body.text);
+    } catch {
+      return reply(res, rpcErr(ErrorCode.BAD_REQUEST, 'JSON inválido.'));
+    }
+    const parsed = rpcRequestSchema.safeParse(json);
+    if (!parsed.success) return reply(res, rpcErr(ErrorCode.BAD_REQUEST, 'Corpo inválido: esperado { method, params? }.'));
+    const { method, params } = parsed.data;
+    const started = Date.now();
+    let out: RpcResponse;
+    try {
+      out = await methods.dispatch(method, params, ctx);
+    } catch (err) {
+      log('erro interno em ' + method + ': ' + (err instanceof Error ? err.name : 'desconhecido'));
+      out = rpcErr(ErrorCode.INTERNAL, 'Erro interno do daemon.');
+    }
+    // O nome do método passou pela regex do schema; nunca loga params nem resultado.
+    const name = methods.has(method) ? method : '(desconhecido)';
+    const outcome = out.ok ? 'ok' : isErrorCode(out.error.code) ? out.error.code : '(erro desconhecido)';
+    log('rpc ' + name + ' -> ' + outcome + ' em ' + (Date.now() - started) + ' ms');
+    return reply(res, out);
+  }
+
+  async function handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const path = (req.url ?? '/').split('?')[0];
+    if (!hostAllowed(req.headers.host, boundPort)) {
+      return reply(res, rpcErr(ErrorCode.FORBIDDEN, 'Host não permitido.'));
+    }
+    if (path === '/health') {
+      if (req.method !== 'GET') return reply(res, rpcErr(ErrorCode.METHOD_NOT_ALLOWED, 'Use GET.'));
+      const body: HealthResponse = { ok: true, extensionConnected: extension.connected };
+      return sendJson(res, 200, body);
+    }
+    if (path === '/rpc') return handleRpc(req, res);
+    return reply(res, rpcErr(ErrorCode.NOT_FOUND, 'Rota inexistente.'));
+  }
+
+  const server = http.createServer((req, res) => {
+    handleHttp(req, res).catch(() => {
+      if (!res.headersSent) reply(res, rpcErr(ErrorCode.INTERNAL, 'Erro interno do daemon.'));
+      else res.end();
+    });
+  });
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: options.maxWsPayloadBytes ?? MAX_WS_PAYLOAD_BYTES });
+
+  function rejectUpgrade(socket: Duplex, status: number, text: string): void {
+    socket.write('HTTP/1.1 ' + status + ' ' + text + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    socket.destroy();
+  }
+
+  server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on('error', () => {});
+    const path = (req.url ?? '/').split('?')[0];
+    if (!hostAllowed(req.headers.host, boundPort)) {
+      log('upgrade recusado: host inválido');
+      return rejectUpgrade(socket, 403, 'Forbidden');
+    }
+    if (path !== WS_PATH) return rejectUpgrade(socket, 404, 'Not Found');
+    if (req.headers.origin !== expectedOrigin) {
+      log('upgrade recusado: origem inválida');
+      return rejectUpgrade(socket, 403, 'Forbidden');
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => extension.accept(ws));
+  });
+
+  return {
+    token,
+    get port() {
+      return boundPort;
+    },
+    get extensionConnected() {
+      return extension.connected;
+    },
+    methods,
+    extension,
+    listen() {
+      return new Promise<number>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(options.port, DAEMON_HOST, () => {
+          server.off('error', reject);
+          const addr = server.address();
+          if (addr && typeof addr === 'object') boundPort = addr.port;
+          resolve(boundPort);
+        });
+      });
+    },
+    async close() {
+      extension.shutdown();
+      wss.close();
+      if (!server.listening) return;
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+  };
+}

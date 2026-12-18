@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CLOSE_AUTH_FAILED, CLOSE_REPLACED, CLOSE_VERSION_MISMATCH, DEFAULT_PORT, EXTENSION_ID, EXTENSION_ID_PATTERN, ErrorCode,
+  Method, PROTOCOL_VERSION, WS_PATH, healthResponseSchema, igStatusResultSchema, igTabStatusSchema, isErrorCode,
+  isMethodName, noParamsSchema, parseDaemonMessage, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
+  rpcErr, rpcOk, rpcRequestSchema, rpcResponseSchema,
+} from '../src/index';
+
+describe('constantes', () => {
+  it('têm os valores decididos', () => {
+    expect(DEFAULT_PORT).toBe(47822);
+    expect(WS_PATH).toBe('/ext');
+    expect(CLOSE_AUTH_FAILED).toBe(4001);
+    expect(CLOSE_REPLACED).toBe(4002);
+    expect(CLOSE_VERSION_MISMATCH).toBe(4003);
+    expect(EXTENSION_ID).toMatch(EXTENSION_ID_PATTERN);
+  });
+});
+
+describe('códigos de erro e métodos', () => {
+  it('cada código é igual ao próprio nome e os obrigatórios existem', () => {
+    for (const [k, v] of Object.entries(ErrorCode)) expect(v).toBe(k);
+    for (const c of ['NO_IG_TAB', 'NOT_LOGGED_IN', 'BUSY', 'BLOCKED', 'TIMEOUT', 'EXTENSION_NOT_CONNECTED', 'EXTENSION_DISCONNECTED',
+      'UNAUTHORIZED', 'FORBIDDEN', 'BAD_REQUEST', 'UNKNOWN_METHOD', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'PAYLOAD_TOO_LARGE',
+      'INTERNAL', 'DAEMON_DOWN', 'NO_TOKEN']) {
+      expect(isErrorCode(c)).toBe(true);
+    }
+    expect(isErrorCode('toString')).toBe(false);
+  });
+  it('métodos num lugar só, com nomes válidos para o /rpc', () => {
+    expect(Method.ig_status).toBe('ig_status');
+    expect(Method.reload_extension).toBe('reload_extension');
+    for (const [k, v] of Object.entries(Method)) {
+      expect(v).toBe(k);
+      expect(rpcRequestSchema.safeParse({ method: v }).success).toBe(true);
+    }
+    expect(isMethodName('ig_status')).toBe(true);
+    expect(isMethodName('constructor')).toBe(false);
+  });
+});
+
+describe('mensagens da extensão', () => {
+  it('aceita auth, keepalive e response', () => {
+    expect(parseExtensionMessage(JSON.stringify({ type: 'auth', token: 't', version: PROTOCOL_VERSION })).success).toBe(true);
+    expect(parseExtensionMessage({ type: 'keepalive' }).success).toBe(true);
+    expect(parseExtensionMessage({ type: 'response', id: '1', ok: true, result: { a: 1 } }).success).toBe(true);
+    expect(parseExtensionMessage({ type: 'response', id: '1', ok: true }).success).toBe(true);
+    expect(parseExtensionMessage({ type: 'response', id: '1', ok: false, error: { code: 'NO_IG_TAB', message: 'm' } }).success).toBe(true);
+  });
+  it('recusa mensagens inválidas', () => {
+    expect(parseExtensionMessage('{nope').success).toBe(false);
+    expect(parseExtensionMessage({ type: 'auth', version: '1' }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'auth', token: 't' }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'auth', token: '', version: '1' }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'response', id: '1', ok: false }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'response', id: '1', ok: false, error: { code: '', message: 'm' } }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'response', ok: true }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'request', id: '1', method: 'ig_status' }).success).toBe(false);
+    expect(parseExtensionMessage({ type: 'auth_ok', version: '1' }).success).toBe(false);
+    expect(parseExtensionMessage(42).success).toBe(false);
+    expect(parseExtensionMessage(null).success).toBe(false);
+  });
+  it('o erro de parse não vaza o conteúdo', () => {
+    const r = parseExtensionMessage({ type: 'auth', token: 123456789, version: '1' });
+    expect(r.success).toBe(false);
+    if (!r.success) expect(r.error).not.toContain('123456789');
+    const j = parseExtensionMessage('{"segredo": ');
+    if (!j.success) expect(j.error).not.toContain('segredo');
+  });
+});
+
+describe('mensagens do daemon', () => {
+  it('aceita auth_ok e request', () => {
+    expect(parseDaemonMessage({ type: 'auth_ok', version: PROTOCOL_VERSION }).success).toBe(true);
+    expect(parseDaemonMessage({ type: 'request', id: 'a', method: 'ig_status' }).success).toBe(true);
+    expect(parseDaemonMessage({ type: 'request', id: 'a', method: 'ig_status', params: { x: 1 } }).success).toBe(true);
+  });
+  it('recusa request sem id ou método, e mensagens da extensão', () => {
+    expect(parseDaemonMessage({ type: 'request', method: 'ig_status' }).success).toBe(false);
+    expect(parseDaemonMessage({ type: 'request', id: 'a' }).success).toBe(false);
+    expect(parseDaemonMessage({ type: 'keepalive' }).success).toBe(false);
+    expect(parseDaemonMessage({ type: 'auth_ok' }).success).toBe(false);
+  });
+});
+
+describe('/rpc e /health', () => {
+  it('valida o corpo do /rpc', () => {
+    expect(rpcRequestSchema.safeParse({ method: 'ig_status' }).success).toBe(true);
+    expect(rpcRequestSchema.safeParse({ method: 'ig_status', params: {} }).success).toBe(true);
+    expect(rpcRequestSchema.safeParse({ method: '' }).success).toBe(false);
+    expect(rpcRequestSchema.safeParse({ method: 'IG STATUS' }).success).toBe(false);
+    expect(rpcRequestSchema.safeParse({ method: 'a'.repeat(65) }).success).toBe(false);
+    expect(rpcRequestSchema.safeParse({}).success).toBe(false);
+  });
+  it('valida a resposta do /rpc e os construtores', () => {
+    expect(rpcResponseSchema.safeParse(rpcOk({ a: 1 })).success).toBe(true);
+    expect(rpcResponseSchema.safeParse(rpcErr(ErrorCode.TIMEOUT, 'x')).success).toBe(true);
+    expect(rpcErr(ErrorCode.TIMEOUT, 'x')).toEqual({ ok: false, error: { code: 'TIMEOUT', message: 'x' } });
+    expect(rpcResponseSchema.safeParse({ ok: false }).success).toBe(false);
+    expect(rpcResponseSchema.safeParse({ ok: 'sim', result: 1 }).success).toBe(false);
+  });
+  it('health só tem ok e extensionConnected', () => {
+    expect(healthResponseSchema.parse({ ok: true, extensionConnected: false, extra: 'x' })).toEqual({ ok: true, extensionConnected: false });
+    expect(healthResponseSchema.safeParse({ ok: true }).success).toBe(false);
+  });
+});
+
+describe('métodos', () => {
+  it('ping', () => {
+    expect(pingResultSchema.safeParse({ pong: true, protocolVersion: '1', extensionConnected: false }).success).toBe(true);
+    expect(pingResultSchema.safeParse({ pong: false, protocolVersion: '1', extensionConnected: false }).success).toBe(false);
+  });
+  it('sem parâmetros: só objeto vazio', () => {
+    expect(noParamsSchema.safeParse({}).success).toBe(true);
+    expect(noParamsSchema.safeParse({ x: 1 }).success).toBe(false);
+  });
+  it('ig_status: aceita só URL do instagram.com e descarta campos desconhecidos', () => {
+    const tab = { tabOpen: true, loggedIn: true, url: 'https://www.instagram.com/explore/', visible: true };
+    expect(igTabStatusSchema.parse({ ...tab, title: 'conteúdo da página' })).toEqual(tab);
+    expect(igTabStatusSchema.safeParse({ ...tab, url: 'https://instagram.com/' }).success).toBe(true);
+    expect(igTabStatusSchema.safeParse({ ...tab, url: 'https://www.instagram.com' }).success).toBe(true);
+    expect(igTabStatusSchema.safeParse({ ...tab, url: null, tabOpen: false }).success).toBe(true);
+    for (const bad of ['https://www.instagram.com.evil.example/', 'http://www.instagram.com/', 'https://evil.example/?u=https://www.instagram.com/', 'chrome://newtab']) {
+      expect(igTabStatusSchema.safeParse({ ...tab, url: bad }).success).toBe(false);
+    }
+    expect(igTabStatusSchema.safeParse({ ...tab, loggedIn: 'sim' }).success).toBe(false);
+    expect(igStatusResultSchema.safeParse({ ...tab, extensionConnected: true }).success).toBe(true);
+    expect(igStatusResultSchema.safeParse(tab).success).toBe(false);
+  });
+  it('reload_extension', () => {
+    expect(reloadExtensionResultSchema.safeParse({ reloading: true }).success).toBe(true);
+    expect(reloadExtensionResultSchema.safeParse({ reloading: false }).success).toBe(false);
+  });
+});

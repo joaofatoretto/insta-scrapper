@@ -1,0 +1,255 @@
+// Ponta a ponta sem o Chrome: daemon real (porta aleatória, token em pasta temporária) + o código real da extensão
+// (Connection, handleRequest/igStatus e a checagem do content script) sobre um WebSocket de verdade, com Origin
+// chrome-extension://<EXTENSION_ID>, e abas simuladas + a tool ig_status chamada por um cliente MCP de verdade.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { DEFAULT_PORT, EXTENSION_ID, ErrorCode } from '@insta/shared';
+import { rpcCall, startTestDaemon } from '@insta/daemon/testing';
+import type { TestDaemon } from '@insta/daemon/testing';
+import { Connection } from '@insta/extension/connection';
+import type { SocketLike } from '@insta/extension/connection';
+import { handleRequest } from '@insta/extension/logic';
+import type { BrowserApi, TabInfo, WindowInfo } from '@insta/extension/logic';
+import { CONTENT_STATUS } from '@insta/extension/messages';
+import { answerStatus } from '@insta/extension/page';
+import type { PageLike } from '@insta/extension/page';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { DaemonClient } from '../src/client';
+import { createMcpServer } from '../src/server';
+
+const ORIGIN = 'chrome-extension://' + EXTENSION_ID;
+const IG_URL = 'https://www.instagram.com/explore/';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Navegador simulado: abas, janelas e páginas (o content script real responde a partir delas). */
+class FakeChrome implements BrowserApi {
+  tabs: TabInfo[] = [];
+  windows: Record<number, WindowInfo> = {};
+  pages: Record<number, PageLike> = {};
+  reloads = 0;
+  async queryTabs(pattern: string) {
+    expect(pattern).toBe('https://www.instagram.com/*');
+    return this.tabs;
+  }
+  async getWindow(id: number) {
+    const w = this.windows[id];
+    if (!w) throw new Error('sem janela');
+    return w;
+  }
+  async sendMessage(tabId: number, message: unknown) {
+    const page = this.pages[tabId];
+    if (!page) throw new Error('Receiving end does not exist.');
+    if ((message as { type?: unknown }).type !== CONTENT_STATUS) throw new Error('mensagem inesperada');
+    return answerStatus(page);
+  }
+  async injectContentScript() {
+    throw new Error('não injeta');
+  }
+  scheduleReload() {
+    this.reloads++;
+  }
+}
+
+/** Página inventada: cookie de sessão presente ou tela de login. */
+function fakePage(loggedIn: boolean, visibility = 'visible'): PageLike {
+  return {
+    querySelector: (sel: string) => (!loggedIn && (sel.includes('username') || sel.includes('password')) ? {} : null),
+    cookie: loggedIn ? 'ds_user_id=1234' : 'csrftoken=abc',
+    visibilityState: visibility,
+  };
+}
+
+interface Rig {
+  td: TestDaemon;
+  chrome: FakeChrome;
+  conn: Connection;
+  mcp: Client;
+  call(): Promise<{ isError?: boolean; text: string }>;
+}
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+function startExtension(port: () => number, token: string, chrome: FakeChrome): Connection {
+  const conn = new Connection({
+    getConfig: async () => ({ token, port: port() }),
+    createSocket: (url) => {
+      const ws = new WebSocket(url, { headers: { Origin: ORIGIN } });
+      // O ws (Node) emite 'error' ao fechar um socket ainda conectando; o do navegador não. Ouvinte fixo para não estourar.
+      ws.on('error', () => {});
+      return ws as unknown as SocketLike;
+    },
+    handleRequest: (req) => handleRequest(req, chrome),
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (h) => clearInterval(h as NodeJS.Timeout),
+  });
+  cleanups.push(() => conn.stop());
+  return conn;
+}
+
+async function waitFor(cond: () => boolean, ms = 5_000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > until) throw new Error('condição não atingida a tempo');
+    await sleep(10);
+  }
+}
+
+async function connectMcp(client: DaemonClient): Promise<Client> {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const server = createMcpServer(client);
+  await server.connect(serverSide);
+  const mcp = new Client({ name: 'e2e', version: '0.0.0' });
+  await mcp.connect(clientSide);
+  cleanups.push(async () => {
+    await mcp.close();
+    await server.close();
+  });
+  return mcp;
+}
+
+async function callIgStatus(mcp: Client): Promise<{ isError?: boolean; text: string }> {
+  const r = (await mcp.callTool({ name: 'ig_status', arguments: {} })) as { isError?: boolean; content: { type: string; text: string }[] };
+  return { ...(r.isError ? { isError: true } : {}), text: r.content[0]?.text ?? '' };
+}
+
+async function rig(opts: { connectExtension?: boolean } = {}): Promise<Rig> {
+  const td = await startTestDaemon({ extensionId: EXTENSION_ID });
+  cleanups.push(() => td.close());
+  expect(td.port).not.toBe(DEFAULT_PORT);
+  const chrome = new FakeChrome();
+  const conn = startExtension(() => td.port, td.token, chrome);
+  if (opts.connectExtension !== false) {
+    conn.restart();
+    await waitFor(() => conn.getStatus().state === 'connected');
+    await waitFor(() => td.daemon.extensionConnected);
+  }
+  const mcp = await connectMcp(new DaemonClient({ port: td.port, configDir: td.configDir }));
+  return { td, chrome, conn, mcp, call: () => callIgStatus(mcp) };
+}
+
+function openTab(chrome: FakeChrome, opts: { loggedIn?: boolean; url?: string; active?: boolean; minimized?: boolean; visibility?: string } = {}) {
+  chrome.tabs = [{ id: 11, windowId: 3, url: opts.url ?? IG_URL, active: opts.active ?? true, lastAccessed: 1 }];
+  chrome.windows = { 3: { state: opts.minimized ? 'minimized' : 'normal', type: 'normal', focused: true } };
+  chrome.pages = { 11: fakePage(opts.loggedIn ?? true, opts.visibility) };
+}
+
+describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)', () => {
+  it('o servidor MCP expõe a tool ig_status', async () => {
+    const r = await rig({ connectExtension: false });
+    const { tools } = await r.mcp.listTools();
+    expect(tools.map((t) => t.name)).toEqual(['ig_status']);
+  });
+
+  it('aba aberta, logada e visível: conectado + logado + URL + visível', async () => {
+    const r = await rig();
+    openTab(r.chrome);
+    const out = await r.call();
+    expect(out.isError).toBeUndefined();
+    expect(JSON.parse(out.text)).toEqual({ extensionConnected: true, tabOpen: true, loggedIn: true, url: IG_URL, visible: true });
+    // O daemon nunca loga a URL, o token ou o resultado.
+    const logs = r.td.logs.join('\n');
+    expect(logs).toContain('rpc ig_status -> ok');
+    for (const secret of [r.td.token, 'instagram.com', 'explore']) expect(logs).not.toContain(secret);
+  });
+
+  it('tela de login e aba em segundo plano: estado com dicas', async () => {
+    const r = await rig();
+    openTab(r.chrome, { loggedIn: false, url: 'https://www.instagram.com/accounts/login/', minimized: true });
+    const body = JSON.parse((await r.call()).text);
+    expect(body).toMatchObject({ extensionConnected: true, tabOpen: true, loggedIn: false, visible: false });
+    expect(body.hints.join(' ')).toContain('faça login');
+    expect(body.hints.join(' ')).toContain('não minimizada');
+    openTab(r.chrome, { visibility: 'hidden' });
+    expect(JSON.parse((await r.call()).text)).toMatchObject({ loggedIn: true, visible: false });
+  });
+
+  it('sem aba do Instagram: NO_IG_TAB com a instrução de abrir o site', async () => {
+    const r = await rig();
+    r.chrome.tabs = [];
+    const out = await r.call();
+    expect(out.isError).toBe(true);
+    expect(out.text.startsWith(ErrorCode.NO_IG_TAB + ':')).toBe(true);
+    expect(out.text).toContain('Abra https://www.instagram.com no perfil dedicado');
+  });
+
+  it('aba que não responde: CONTENT_SCRIPT_UNAVAILABLE com a dica de recarregar', async () => {
+    const r = await rig();
+    openTab(r.chrome);
+    r.chrome.pages = {};
+    const out = await r.call();
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('CONTENT_SCRIPT_UNAVAILABLE');
+    expect(out.text).toContain('Recarregue a aba');
+  });
+
+  it('sem extensão conectada: extensionConnected false com o que fazer', async () => {
+    const r = await rig({ connectExtension: false });
+    const out = await r.call();
+    expect(out.isError).toBeUndefined();
+    const body = JSON.parse(out.text);
+    expect(body).toMatchObject({ extensionConnected: false, tabOpen: false, loggedIn: false, url: null, visible: false });
+    expect(body.hints[0]).toContain('não está conectada');
+    expect(body.hints[0]).toContain('chrome://extensions');
+    expect(body.hints[0]).toContain('token');
+  });
+
+  it('a extensão real responde UNKNOWN_METHOD a método que não conhece e se recarrega com reload_extension', async () => {
+    const r = await rig();
+    const unknown = await r.td.daemon.extension.request('nao_existe', {});
+    expect(unknown).toMatchObject({ ok: false, error: { code: ErrorCode.UNKNOWN_METHOD } });
+    const reload = await rpcCall(r.td.port, r.td.token, 'reload_extension');
+    expect(reload.json).toEqual({ ok: true, result: { reloading: true } });
+    expect(r.chrome.reloads).toBe(1);
+  });
+
+  it('daemon fora do ar: DAEMON_DOWN mandando rodar pnpm daemon', async () => {
+    const r = await rig();
+    r.conn.stop();
+    // Só o daemon cai; a pasta do token fica (com td.close() ela some e o erro seria NO_TOKEN).
+    await r.td.daemon.close();
+    const out = await r.call();
+    expect(out.isError).toBe(true);
+    expect(out.text.startsWith('DAEMON_DOWN:')).toBe(true);
+    expect(out.text).toContain('pnpm build e depois pnpm daemon');
+  });
+
+  it('sem arquivo de token: NO_TOKEN com instruções', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 'insta-mcp-empty-'));
+    cleanups.push(() => rmSync(empty, { recursive: true, force: true }));
+    const mcp = await connectMcp(new DaemonClient({ port: 1, configDir: empty }));
+    const out = await callIgStatus(mcp);
+    expect(out.isError).toBe(true);
+    expect(out.text.startsWith('NO_TOKEN:')).toBe(true);
+    expect(out.text).toContain('pnpm daemon');
+  });
+
+  it('a extensão real reconecta sozinha (backoff) quando o daemon volta na mesma porta', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'insta-mcp-restart-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const first = await startTestDaemon({ extensionId: EXTENSION_ID, configDir: dir });
+    const port = first.port;
+    const chrome = new FakeChrome();
+    openTab(chrome);
+    const conn = startExtension(() => port, first.token, chrome);
+    conn.restart();
+    await waitFor(() => conn.getStatus().state === 'connected');
+    await first.close();
+    await waitFor(() => conn.getStatus().state === 'disconnected');
+    const second = await startTestDaemon({ extensionId: EXTENSION_ID, configDir: dir, port });
+    cleanups.push(() => second.close());
+    expect(second.token).toBe(first.token);
+    await waitFor(() => second.daemon.extensionConnected, 8_000);
+    const mcp = await connectMcp(new DaemonClient({ port, configDir: dir }));
+    expect(JSON.parse((await callIgStatus(mcp)).text)).toMatchObject({ extensionConnected: true, loggedIn: true, visible: true });
+  }, 15_000);
+});

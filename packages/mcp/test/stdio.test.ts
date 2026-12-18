@@ -1,0 +1,61 @@
+// O servidor compilado (dist/index.js) por stdio, como o Claude Code o roda: env INSTA_PORT e INSTA_CONFIG_DIR, stdout só com o protocolo.
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { EXTENSION_ID } from '@insta/shared';
+import { connectFakeExtension, startTestDaemon } from '@insta/daemon/testing';
+import type { TestDaemon } from '@insta/daemon/testing';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'index.js');
+const TAB = { tabOpen: true, loggedIn: true, url: 'https://www.instagram.com/', visible: true };
+
+let td: TestDaemon | undefined;
+let client: Client | undefined;
+afterEach(async () => {
+  await client?.close();
+  await td?.close();
+  client = td = undefined;
+});
+
+async function spawnServer(port: number, configDir: string): Promise<Client> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [DIST],
+    env: { PATH: process.env.PATH ?? '', INSTA_PORT: String(port), INSTA_CONFIG_DIR: configDir },
+    stderr: 'pipe',
+  });
+  const c = new Client({ name: 'stdio-test', version: '0.0.0' });
+  await c.connect(transport);
+  return c;
+}
+
+const textOf = (r: unknown) => ((r as { content: { text: string }[] }).content[0]?.text ?? '');
+
+describe('servidor MCP compilado por stdio', () => {
+  it('o dist existe (o globalSetup compila antes dos testes)', () => {
+    expect(existsSync(DIST), 'dist/index.js ausente: rode pnpm --filter @insta/mcp build').toBe(true);
+  });
+
+  it('ig_status pelo dist com o daemon real e uma extensão conectada', async () => {
+    td = await startTestDaemon({ extensionId: EXTENSION_ID });
+    await connectFakeExtension(td.port, { token: td.token, origin: 'chrome-extension://' + EXTENSION_ID, handlers: { ig_status: () => TAB } });
+    client = await spawnServer(td.port, td.configDir);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status']);
+    const r = await client.callTool({ name: 'ig_status', arguments: {} });
+    expect(r.isError).toBeFalsy();
+    expect(JSON.parse(textOf(r))).toEqual({ extensionConnected: true, ...TAB });
+  });
+
+  it('daemon fora do ar: DAEMON_DOWN', async () => {
+    td = await startTestDaemon({ extensionId: EXTENSION_ID });
+    const { port, configDir } = td;
+    await td.daemon.close();
+    client = await spawnServer(port, configDir);
+    const r = await client.callTool({ name: 'ig_status', arguments: {} });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain('DAEMON_DOWN');
+  });
+});
