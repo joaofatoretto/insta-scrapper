@@ -1,6 +1,7 @@
 {
   "name": "insta-scrapper",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@11.22.0",
   "engines": {

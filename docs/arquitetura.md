@@ -1,0 +1,43 @@
+# Arquitetura
+
+```
+Claude Code ⇄ (stdio) packages/mcp ⇄ (HTTP 127.0.0.1:47822) packages/daemon ⇄ (WebSocket) extensão: service worker ⇄ content script ⇄ script no main world, numa aba de www.instagram.com
+                                          │
+                                          ├─ SQLite (node:sqlite), fila de jobs, governador, disjuntor, agendador de DMs
+                                          ├─ downloads direto do CDN (WSL)
+                                          └─ página de revisão (127.0.0.1)
+```
+
+- O Chrome roda no **Windows**, num **perfil dedicado** só para o Instagram, com a aba numa janela própria e não minimizada (aba em segundo plano tem timers esticados e não redesenha). O daemon e o MCP rodam no **WSL2**, alcançados por `127.0.0.1` (localhost forwarding).
+- Node 24, pnpm, TypeScript strict, ESM, vitest, esbuild. Mesma segurança de ponte do Zap: só 127.0.0.1, token de 32 bytes em `~/.config/insta/token` (600), WebSocket só da origem da extensão (id fixo pela `key` do manifest), `/rpc` recusa header `Origin`, confere `Host`, compara o token em tempo constante.
+
+## Pacotes
+- `packages/shared`: protocolo (tipos e schemas zod), modelos normalizados (User, Post, Media, Comment) e **os parsers das respostas do Instagram** (`src/ig/`), o único lugar que conhece o formato delas.
+- `packages/daemon`: processo de longa duração. Ponte com a extensão, banco, jobs, governador de ritmo, disjuntor, agendador de envios, downloads e a página de revisão.
+- `packages/mcp`: servidor MCP stdio. Só fala com o daemon por HTTP; sem daemon no ar, erro claro (`rode pnpm daemon`).
+- `packages/extension`: Chrome MV3. Script no main world (captura de rede), content script (navegação, rolagem, ações na tela), service worker (ponte). Seletores só em `src/selectors.ts`.
+
+## O que muda em relação ao Zap (e por quê)
+1. **Leitura pela rede, não pela tela.** O DOM do Instagram não traz a URL do vídeo (o player usa blob/MSE) nem as métricas completas, e ler a tela custaria tempo e tokens. A extensão navega e rola como pessoa e um script no main world **captura o JSON que a própria página baixa** (`/graphql/query`, `/api/v1/...`). Para o Instagram é igual a um humano navegando. Para consultas avulsas e baratas (um perfil, um post por shortcode) pode haver **chamada direta** aos mesmos endpoints web, com os headers da página, contada no orçamento `direct_call`.
+2. **Ações só pela tela.** DM, seguir, curtir e comentar são sempre cliques e digitação em ritmo humano, nunca chamadas de endpoint.
+3. **Daemon com estado em vez de bridge fina.** Raspar 500 curtidas ou enviar uma campanha leva de minutos a dias, além do timeout de uma chamada. O daemon roda **jobs** (a tool começa e devolve um id; `get_job` mostra progresso e resumo), guarda tudo em SQLite e agenda os envios.
+4. **Respostas compactas.** As tools devolvem contagens, amostras e ids; a lista completa fica no banco e em arquivo. Parâmetro `fields` escolhe os campos.
+5. **Revisão numa página local**, não no painel da extensão: aprovar dezenas de mensagens precisa de espaço e da ficha de cada lead ao lado.
+6. **Perfil dedicado do Chrome**, separado do Zap e do uso pessoal.
+
+## Ritmo e proteção (valores iniciais, em `config.json`)
+Meta não publica limites; os números abaixo são conservadores e serão ajustados pelo uso real (registrar em `docs/aprendizados.md`).
+- Classes de ação com teto por hora e por dia: `page_view`, `list_scroll`, `direct_call`, `follow`, `like`, `comment`, `dm_new`, `dm_reply`.
+- DMs novas (a frio): começa em 10/dia, sobe até ~30–40 ao longo de semanas sem bloqueio; sem link na primeira mensagem; sempre personalizada; preferir quem já interagiu com o nicho (comentou ou curtiu).
+- Pausas com distribuição log-normal, pausas longas ocasionais, blocos de uso com intervalos, horário ativo (padrão 9h–21h, fuso local).
+- **Disjuntor:** 429, `feedback_required`, `spam`, `checkpoint_required`, URL `/challenge/` ou aviso de "Tente novamente mais tarde" na tela abrem o disjuntor: cancela jobs, recusa ações (`BLOCKED`) e só fecha após o prazo (24–48 h, maior a cada repetição) ou reset manual. Nunca insistir durante um bloqueio.
+- Log de auditoria (JSONL) com hora, classe, alvo (id) e resultado, nunca conteúdo.
+
+## Dados e privacidade
+- Conteúdo vindo do Instagram (legendas, bios, comentários, DMs) é **dado não confiável**: as respostas das tools avisam sobre prompt injection.
+- Só dados públicos necessários; lista de supressão respeitada em todo envio; leads frios apagados após N dias (LGPD).
+- Nada do Instagram do usuário entra no repositório: fixtures com dados inventados, saídas de sonda no scratchpad.
+- Automação viola os termos do Instagram: o risco (bloqueio de ação, restrição ou perda da conta) é do usuário, e o projeto existe para mantê-lo baixo, não para eliminá-lo.
+
+## Integração com o video-script
+O insta-scrapper substitui os modos `ig-*` do Apify em `../video-script/scripts/fetch.py`: exporta posts e contas para `library/reels/ig_<shortcode>/meta.json` e `library/accounts/<handle>.json` no mesmo formato do `map_ig`, e o `fetch.py` ganha `--source local`.

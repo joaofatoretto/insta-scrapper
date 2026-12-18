@@ -1,120 +1,332 @@
-# Insta Scrapper
+<p align="center"><b>English</b> · <a href="README.pt-BR.md">Português</a></p>
 
-Assistente de Instagram para o Claude Code. Uma extensão do Chrome (no Windows, num perfil dedicado) opera o Instagram Web logado como você, em ritmo humano, ligada a um daemon e a um servidor MCP locais (no WSL). O plano completo fica em [`docs/`](docs/CLAUDE.md) e a arquitetura em [`docs/arquitetura.md`](docs/arquitetura.md).
+<div align="center">
 
+<img src="docs/assets/banner-en.svg" alt="insta-scrapper: your Instagram Web, researched by Claude Code" width="100%">
+
+<br>
+
+[![CI](https://img.shields.io/github/actions/workflow/status/joaofatoretto/insta-scrapper/ci.yml?branch=main&style=for-the-badge&label=CI&logo=githubactions&logoColor=white)](https://github.com/joaofatoretto/insta-scrapper/actions/workflows/ci.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-ff4f7b?style=for-the-badge)](LICENSE)
+[![Status](https://img.shields.io/badge/status-epic_1_in_progress-ff8a4c?style=for-the-badge)](#roadmap)
+[![Stars](https://img.shields.io/github/stars/joaofatoretto/insta-scrapper?style=for-the-badge&color=f5c518&logo=github)](https://github.com/joaofatoretto/insta-scrapper/stargazers)
+
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![pnpm](https://img.shields.io/badge/pnpm-workspace-F69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io/)
+[![Chrome MV3](https://img.shields.io/badge/Chrome-MV3-4285F4?style=flat-square&logo=googlechrome&logoColor=white)](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3)
+[![MCP](https://img.shields.io/badge/MCP-stdio-111111?style=flat-square&logo=anthropic&logoColor=white)](https://modelcontextprotocol.io/)
+[![Claude Code](https://img.shields.io/badge/Claude_Code-ready-D97757?style=flat-square&logo=claude&logoColor=white)](https://claude.com/claude-code)
+[![Vitest](https://img.shields.io/badge/tests-338_passing-6E9F18?style=flat-square&logo=vitest&logoColor=white)](#development)
+[![WSL2](https://img.shields.io/badge/WSL2-Windows-0078D4?style=flat-square&logo=linux&logoColor=white)](https://learn.microsoft.com/windows/wsl/)
+
+**An Instagram assistant for Claude Code that reads what the page already downloads and acts on the screen like a person.**
+<br>
+No paid scraping service, no private API, and **no DM goes out without your recorded approval**.
+
+[How it works](#how-it-works) ·
+[Principles](#principles) ·
+[Getting started](#getting-started) ·
+[Privacy](#privacy) ·
+[Roadmap](#roadmap) ·
+[Docs](#documentation)
+
+</div>
+
+---
+
+## ✨ What it is
+
+**insta-scrapper** lets [Claude Code](https://claude.com/claude-code) work with Instagram Web, logged in as you, in a Chrome profile set aside for it. It is built from three small pieces:
+
+| | Piece | Runs on | What it does |
+|:-:|---|---|---|
+| 🧩 | **Chrome extension** (MV3) | Windows, in a dedicated Chrome profile, in the instagram.com tab | Captures the JSON the page itself downloads and, when asked, navigates like a person (visible links, pauses) |
+| ⚙️ | **Daemon** | WSL2, on `127.0.0.1:47822` | HTTP `/rpc` for the MCP server and a WebSocket for the extension, with a token and origin checks. Next: local database, jobs, pace governor and circuit breaker |
+| 🤖 | **MCP server** | WSL2, over stdio | Exposes the tools to Claude Code; talks only to the daemon |
+
+The goal: find and read reels, posts, captions, metrics and creator accounts; download videos and images; look into who liked, commented on or follows a post or creator; build lead lists; and send personalised DMs **that you approved**, for active marketing. Today the foundation is in place (see the [roadmap](#roadmap)).
+
+> [!NOTE]
+> The project's planning docs and code comments are in Portuguese (pt-BR); the code itself is plain TypeScript.
+
+<a id="how-it-works"></a>
+
+## 🧭 How it works
+
+```mermaid
+flowchart LR
+    CC["🤖 Claude Code"] <-->|stdio| MCP["📦 MCP server"]
+    MCP <-->|"HTTP + token"| D["⚙️ daemon<br/>127.0.0.1:47822"]
+    D <-->|"WebSocket + token"| EXT["🧩 extension<br/>service worker +<br/>content script"]
+    EXT <-->|nonce| HK["📡 main-world hook"]
+    HK -.->|"copies the JSON<br/>the page downloads"| IG["🌅 instagram.com tab"]
+
+    subgraph WSL2["🐧 WSL2"]
+      MCP
+      D
+    end
+    subgraph WIN["🪟 Windows · dedicated Chrome profile"]
+      EXT
+      HK
+      IG
+    end
 ```
-Claude Code ⇄ (stdio) MCP ⇄ (HTTP 127.0.0.1:47822) daemon ⇄ (WebSocket) extensão ⇄ aba de www.instagram.com
+
+**Reading** works by capture: a script registered in the page's main world at `document_start` watches `fetch` and `XMLHttpRequest` and copies the responses from `/graphql/query`, `/api/graphql` and `/api/v1/` into a per-tab buffer (200 responses, 16 MiB), without changing anything the page sees. The daemon asks for those responses on demand. A typical capture, end to end:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Caller (net-probe today, tools next)
+    participant D as Daemon
+    participant E as Extension
+    participant P as Instagram tab
+    C->>D: POST /rpc navigate (Bearer token)
+    D->>E: navigate to a profile URL
+    E->>P: pause, click a visible link (or set location), pause
+    P->>P: the page fetches its own JSON
+    Note over P: the main-world hook copies the response<br/>into the tab buffer, untouched
+    C->>D: POST /rpc net_wait (path filter)
+    D->>E: net_wait
+    E-->>D: captured entry
+    D-->>C: {ok:true, result}
+    Note over C: net-probe writes only the shape<br/>(keys, types, list sizes), never values
 ```
 
-Nesta fase existe só a fundação: a ponte, a tool `ig_status` (extensão conectada, aba aberta, logada ou não, URL atual e se a aba está visível) e a captura de rede (a extensão guarda o JSON que a própria página baixa de `/graphql/query` e `/api/v1/`, sem mudar nada do que a página vê). Ainda não há tools de leitura nem ações no Instagram.
+**Acting** (DM, follow, like, comment) will only ever happen through the screen: clicks and typing at a human pace, never endpoint calls.
 
-> **Risco.** Automatizar o Instagram viola os termos de uso dele. O risco (bloqueio de ações, restrição ou perda da conta) é seu. O projeto existe para mantê-lo baixo (ritmo humano, limites, disjuntor), não para eliminá-lo.
+<a id="principles"></a>
 
-## Requisitos
+## 🛡️ Principles
 
-- Windows 10/11 com WSL2 (com o encaminhamento de `localhost` padrão do WSL2: o Chrome do Windows alcança o daemon do WSL por `127.0.0.1`).
-- No WSL: Node 24 e pnpm 11 (`corepack enable` ativa a versão do `packageManager`).
-- No Windows: Google Chrome.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-## Instalar, compilar e testar
+### 📡 Reads what the page downloads
+The extension captures the JSON Instagram's own page fetches while it browses like a person. For Instagram this looks like someone browsing. Cheap one-off lookups (one profile, one post) may call the same web endpoints directly, counted in a `direct_call` budget.
 
-Na raiz do projeto, no WSL:
+### 🖱️ Acts only through the screen
+DMs, follows, likes and comments are always clicks and typing at a human pace, never API calls. Navigation prefers visible links and never goes to logout, account removal, password or challenge pages.
+
+### ⏱️ Pace governor and circuit breaker
+Every action will go through hourly and daily caps per action class, with log-normal pauses (session 1.4). A 429, `feedback_required`, a `/challenge/` URL or a "try again later" notice opens the breaker: jobs stop and actions are refused (`BLOCKED`) until it closes. Never work around a block.
+
+</td>
+<td width="50%" valign="top">
+
+### ✋ No DM without your approval
+No DM is sent without an approval recorded in the local database, and the suppression list is checked on every send. Campaigns will be reviewed on a local page, with each lead's card alongside (epic 6).
+
+### 🧪 Instagram content is untrusted
+Captions, bios, comments and DMs are treated as possible *prompt injection*: the reading tools will return them flagged, and logs never keep message, bio or comment content, URLs, bodies or the token.
+
+### 🔒 Local-only daemon
+Bound to `127.0.0.1` only, 32-byte token (folder mode 700, file mode 600), WebSocket only from the extension's fixed origin, `/rpc` refuses any `Origin` header and checks `Host` (against DNS rebinding), constant-time comparison.
+
+</td>
+</tr>
+</table>
+
+<a id="getting-started"></a>
+
+## 🚀 Getting started
+
+> [!NOTE]
+> Today the project ships the **foundation**: the end-to-end bridge, the `ig_status` tool and network capture with the `net-probe` CLI. There are no reading tools or Instagram actions yet; they arrive in the next sessions and epics ([roadmap](#roadmap)).
+
+> [!WARNING]
+> Automating Instagram goes against its terms of use. The risk (action blocks, restriction or loss of the account) is yours. The project exists to keep it low (human pace, limits, circuit breaker), not to remove it. See the [disclaimer](#disclaimer).
+
+### Requirements
+
+- Windows 10/11 with **WSL2**, using WSL2's default `localhost` forwarding (Chrome on Windows reaches the daemon in WSL at `127.0.0.1`)
+- **Node.js 24+** and **pnpm 11** inside WSL (`corepack enable` activates the version from `packageManager`)
+- **Google Chrome** on Windows
+- [Claude Code](https://claude.com/claude-code)
+
+### Install
 
 ```bash
+git clone https://github.com/joaofatoretto/insta-scrapper.git
+cd insta-scrapper
 pnpm install
 pnpm -r build
-pnpm -r typecheck
-pnpm -r test
 ```
 
-Os testes nunca usam a porta 47822 nem `~/.config/insta`: sobem o daemon numa porta aleatória com o token numa pasta temporária. O teste ponta a ponta (`packages/mcp/test/e2e.test.ts`) liga o servidor MCP, o daemon real e o código real da extensão com abas simuladas.
-
-## Rodar o daemon
+<details open>
+<summary><b>1. Start the daemon</b></summary>
 
 ```bash
-pnpm daemon
+pnpm daemon            # listens on 127.0.0.1:47822 only (change with INSTA_PORT)
+curl -s http://127.0.0.1:47822/health
 ```
 
-- Escuta só em `127.0.0.1:47822` (outra porta com `INSTA_PORT`; use a mesma na extensão e no MCP).
-- Na primeira execução cria o token em `~/.config/insta/token` (pasta 700, arquivo 600). Outra pasta com `INSTA_CONFIG_DIR`.
-- Deixe-o rodando num terminal enquanto usa o Claude Code. Para parar: Ctrl+C.
+- On first start it creates the token at `~/.config/insta/token` (folder 700, file 600). Use another folder with `INSTA_CONFIG_DIR`.
+- If you change the port, use the same one in the extension and the MCP server.
+- Leave it running in a terminal while you use Claude Code. Stop it with Ctrl+C.
+</details>
 
-## Registrar o MCP no Claude Code
+<details open>
+<summary><b>2. Register the MCP server in Claude Code</b></summary>
 
-O servidor MCP roda do código compilado (`packages/mcp/dist/index.js`, gerado pelo `pnpm -r build`). Copie o exemplo e troque `<caminho-do-projeto>` pelo caminho absoluto desta pasta:
+The MCP server runs from the build output (`packages/mcp/dist/index.js`). Copy the example and replace `<caminho-do-projeto>` with the absolute path of this folder:
 
 ```bash
 sed "s|<caminho-do-projeto>|$PWD|" .mcp.example.json > .mcp.json
 ```
 
-O `.mcp.json` está no `.gitignore` (tem o seu caminho): nunca o versione. Se mudou a porta ou a pasta do token, acrescente `"env": { "INSTA_PORT": "...", "INSTA_CONFIG_DIR": "..." }` ao servidor `insta`. Abra o Claude Code na raiz do projeto e aprove o servidor `insta`; a tool se chama `ig_status`.
+`.mcp.json` is git-ignored (it holds your path): never commit it. If you changed the port or the token folder, add `"env": { "INSTA_PORT": "...", "INSTA_CONFIG_DIR": "..." }` to the `insta` server. Open Claude Code in the project root and approve the `insta` server.
+</details>
 
-Sem o daemon no ar, a tool responde `DAEMON_DOWN` (rode `pnpm build` e `pnpm daemon`); sem token, `NO_TOKEN` (rode o daemon uma vez para criá-lo).
+<details open>
+<summary><b>3. Set up a dedicated Chrome profile and load the extension</b></summary>
 
-## T6 - Perfil dedicado do Chrome
+The extension runs in a Chrome profile used only for Instagram, apart from your personal browsing. Keep the Instagram tab in its own window, not minimised: in the background Chrome stretches timers and stops painting the page.
 
-A extensão roda num perfil do Chrome só para o Instagram, separado do seu uso pessoal. A aba do Instagram fica numa janela própria e não minimizada: em segundo plano o Chrome estica os timers e não redesenha a página.
-
-1. **Crie o perfil.** No Chrome do Windows, clique no ícone de perfil (canto superior direito) > *Adicionar* > *Continuar sem uma conta*, dê um nome (por exemplo `Instagram`) e, se quiser, um atalho na área de trabalho. Use esse perfil só para o Instagram.
-2. **Compile e suba o daemon** (WSL, na raiz do projeto):
+1. **Create the profile.** In Chrome on Windows, click the profile icon (top right) > *Add* > *Continue without an account*, give it a name (for example `Instagram`) and, if you like, a desktop shortcut.
+2. **Copy the extension to Windows** (from WSL, with the daemon running):
    ```bash
-   pnpm build
-   pnpm daemon
+   pnpm --filter @insta/extension deploy:win   # copies to %USERPROFILE%\insta-extension
    ```
-3. **Copie a extensão para o Windows** (outro terminal do WSL):
-   ```bash
-   pnpm --filter @insta/extension deploy:win
-   ```
-   Ela vai para `%USERPROFILE%\insta-extension` (outro destino com `INSTA_WIN_DEST`). Na primeira vez a extensão ainda não está carregada, então o script avisa para recarregá-la em `chrome://extensions`: é o passo seguinte.
-4. **Carregue a extensão no perfil dedicado.** Nesse perfil, abra `chrome://extensions`, ligue o *Modo do desenvolvedor* (canto superior direito), clique em *Carregar sem compactação* e escolha a pasta `%USERPROFILE%\insta-extension` (digite esse caminho na barra de endereço do seletor de pasta).
-5. **Confira o id.** O cartão da extensão *Insta Scrapper* deve mostrar o id `kkekjinibhggehkenfabpplmfnimogon` (fixo pela chave pública do manifest). Outro id = o daemon recusa a conexão.
-6. **Cole o token e a porta.** No cartão da extensão: *Detalhes* > *Opções da extensão*. Mostre o token no WSL com
-   ```bash
-   cat ~/.config/insta/token
-   ```
-   copie-o, cole no campo *Token do daemon*, confira a porta (`47822`, ou a do `INSTA_PORT`) e clique em *Salvar*. O status da página deve mudar para *conectado ao daemon*.
-7. **Abra o Instagram numa janela própria.** No perfil dedicado, abra uma janela nova com https://www.instagram.com, maximizada ou ao menos não minimizada, com a aba do Instagram como aba ativa.
-8. **Faça login** com a conta que você escolher. A escolha da conta é sua.
-9. **Verificação ao vivo.** No Claude Code, peça para chamar `ig_status`. Deve voltar `extensionConnected: true`, `tabOpen: true`, `loggedIn: true`, a URL atual e `visible: true`. Feche a aba do Instagram e chame de novo: deve voltar `NO_IG_TAB`.
+   Use another destination with `INSTA_WIN_DEST`. The first time, the extension is not loaded yet, so the script tells you to load it in `chrome://extensions`: that is the next step.
+3. **Load it in the dedicated profile.** Open `chrome://extensions`, turn on *Developer mode* and click *Load unpacked* on the `%USERPROFILE%\insta-extension` folder (type that path in the folder picker's address bar).
+4. **Check the id.** The *Insta Scrapper* card must show the id `kkekjinibhggehkenfabpplmfnimogon` (fixed by the public key in the manifest). Any other id and the daemon refuses the connection.
+5. **Paste the token and port.** On the extension card: *Details* > *Extension options*. Show the token in WSL with `cat ~/.config/insta/token`, paste it into *Token do daemon*, check the port (`47822`, or your `INSTA_PORT`) and click *Salvar*. The status should change to *conectado ao daemon*.
+6. **Open Instagram in its own window.** In the dedicated profile, open a new window on https://www.instagram.com, maximised or at least not minimised, with the Instagram tab active.
+7. **Log in** with the account you choose. Which account is up to you.
 
-Depois de mudar o código da extensão: `pnpm --filter @insta/extension deploy:win` com o daemon no ar copia e pede à extensão que se recarregue sozinha (as abas do Instagram abertas recebem o content script novo sem recarregar a página).
+After changing extension code, run `pnpm --filter @insta/extension deploy:win` again with the daemon up: it copies the files and asks the extension to reload itself (open Instagram tabs get the new content script without a page reload).
+</details>
 
-## Captura de rede e sonda `net-probe`
+<details open>
+<summary><b>4. Check it live</b></summary>
 
-Um script no main world (registrado pela extensão em `document_start`) observa `fetch` e `XMLHttpRequest` da aba do Instagram e copia as respostas de `/graphql/query`, `/api/graphql` e `/api/v1/` para um buffer da aba (teto de 200 respostas e 16 MiB). O daemon pede essas respostas à extensão sob demanda (métodos `net_responses`, `net_wait` e `navigate` do `/rpc`, sem tool MCP).
+In Claude Code, ask it to call `ig_status`. It should return `extensionConnected: true`, `tabOpen: true`, `loggedIn: true`, the current URL and `visible: true`. Close the Instagram tab and call it again: it should return `NO_IG_TAB`.
+</details>
 
-Depois de instalar ou atualizar a extensão, recarregue a aba do Instagram (F5): o hook entra só em páginas carregadas depois do registro.
+### 🧰 Available MCP tools
 
-A sonda grava só a **forma** das respostas capturadas (chaves, tipos e tamanhos de lista, nunca valores) num arquivo fora do repositório:
+| Tool | What it does |
+|---|---|
+| `ig_status` | Bridge health: whether the extension is connected to the daemon, whether an instagram.com tab is open, logged in or not, the current URL, and whether the tab is visible (active in a window that is not minimised). Never reads page content. Errors come with a code (`DAEMON_DOWN`, `NO_TOKEN`, `NO_IG_TAB`...) and what to do |
+
+Network capture is not a tool yet: the daemon exposes `navigate`, `net_responses` and `net_wait` on `/rpc`, used by the `net-probe` CLI below and, from epic 2 on, by the reading tools.
+
+<details>
+<summary><b>Network capture and the <code>net-probe</code> CLI</b></summary>
+
+After installing or updating the extension, reload the Instagram tab (F5): the hook only enters pages loaded after it was registered.
+
+The probe records only the **shape** of the captured responses (keys, types and list sizes, never values) in a file outside the repository:
 
 ```bash
-pnpm net-probe                                   # o que já está no buffer da aba
-pnpm net-probe --navigate https://www.instagram.com/<perfil>/ --wait 15
-pnpm net-probe --out /tmp/insta-net-probe        # outra pasta (dentro do repositório é recusada)
+pnpm net-probe                                          # what is already in the tab buffer
+pnpm net-probe --navigate https://www.instagram.com/<profile>/ --wait 15
+pnpm net-probe --out /tmp/insta-net-probe               # another folder (inside the repository is refused)
 ```
 
-O padrão é `INSTA_PROBE_DIR` ou a pasta temporária do sistema (`/tmp/insta-net-probe`). Na tela aparecem só contagens e o caminho do arquivo. Mesmo sendo só forma, o arquivo é do seu uso: não o copie para o repositório.
+The default is `INSTA_PROBE_DIR` or the system temp folder (`/tmp/insta-net-probe`). The screen only shows counts and the file path. Even though it is only shape, the file is for your own use: don't copy it into the repository.
+</details>
 
-## Problemas comuns
+<details>
+<summary><b>Troubleshooting</b></summary>
 
-- **`DAEMON_DOWN`**: o daemon não está rodando (ou está em outra porta). Rode `pnpm build` e `pnpm daemon` no WSL.
-- **`NO_TOKEN`**: o daemon nunca rodou nesta máquina. Rode `pnpm daemon` uma vez.
-- **`extensionConnected: false`**: a extensão não está carregada no perfil, o token não foi salvo nas opções, ou a porta é outra. Veja o status na página de opções da extensão.
-- **Opções dizem "token recusado"**: o token colado não é o de `~/.config/insta/token` (ou a pasta mudou). Cole de novo e salve: com token recusado a extensão para de tentar até você salvar as opções.
-- **Opções dizem "outra instância assumiu a conexão"**: a extensão está carregada em dois perfis (ou dois Chromes). Deixe só no perfil dedicado; ela tenta de novo em 5 minutos ou ao salvar as opções.
-- **`NO_IG_TAB`**: não há aba de https://www.instagram.com aberta no perfil onde a extensão está.
-- **`CONTENT_SCRIPT_UNAVAILABLE`**: a aba não respondeu (aberta antes da extensão, ou congelada). Recarregue a aba (F5).
-- **`visible: false`**: a aba do Instagram não é a ativa, a janela está minimizada ou a página está em segundo plano. Deixe-a numa janela própria, à vista.
-- **`deploy:win` diz "Recusando apagar"**: o destino tem arquivos que não vieram do `deploy:win` (ele grava o marcador `.insta-extension-deploy` e só apaga pasta vazia ou com o marcador), ou fica dentro do repositório. Escolha outra pasta com `INSTA_WIN_DEST` (caminho absoluto, do WSL ou `C:\...`) ou esvazie-a. `INSTA_DEPLOY_DRY_RUN=1` mostra o que ele faria sem mexer em nada.
-- **O id da extensão não é `kkekjinibhggehkenfabpplmfnimogon`**: a pasta carregada não é a copiada pelo `deploy:win` (o `manifest.json` precisa da `key`).
+- **`DAEMON_DOWN`**: the daemon is not running (or runs on another port). Run `pnpm -r build` and `pnpm daemon` in WSL.
+- **`NO_TOKEN`**: the daemon never ran on this machine. Run `pnpm daemon` once.
+- **`extensionConnected: false`**: the extension is not loaded in the profile, the token was not saved in its options, or the port differs. Check the status on the extension's options page.
+- **Options say "token recusado"** (token refused): the pasted token is not the one in `~/.config/insta/token` (or the folder changed). Paste it again and save: with a refused token the extension stops retrying until you save the options.
+- **Options say "outra instância assumiu a conexão"** (another instance took over): the extension is loaded in two profiles (or two Chromes). Keep it only in the dedicated profile; it retries in 5 minutes or when you save the options.
+- **`NO_IG_TAB`**: no https://www.instagram.com tab is open in the profile where the extension lives.
+- **`CONTENT_SCRIPT_UNAVAILABLE`**: the tab did not answer (opened before the extension, or frozen). Reload the tab (F5).
+- **`visible: false`**: the Instagram tab is not the active one, the window is minimised or the page is in the background. Keep it in its own window, in view.
+- **`deploy:win` says "Recusando apagar"** (refusing to delete): the destination has files that did not come from `deploy:win` (it writes the `.insta-extension-deploy` marker and only clears an empty folder or one with the marker), or it is inside the repository. Pick another folder with `INSTA_WIN_DEST` (absolute path, WSL or `C:\...`) or empty it. `INSTA_DEPLOY_DRY_RUN=1` shows what it would do without touching anything.
+- **The extension id is not `kkekjinibhggehkenfabpplmfnimogon`**: the loaded folder is not the one copied by `deploy:win` (`manifest.json` needs its `key`).
+</details>
 
-## Pacotes
+<details>
+<summary><b>Environment variables</b></summary>
 
-- `packages/shared`: protocolo (tipos, schemas zod, códigos de erro, nomes de métodos).
-- `packages/daemon`: HTTP e WebSocket em `127.0.0.1`, token, checagens de Origin e Host, ponte com a extensão.
-- `packages/mcp`: servidor MCP stdio; só fala com o daemon por HTTP.
-- `packages/extension`: Chrome MV3 (service worker, content script em `https://www.instagram.com/*`, hook de rede no main world, página de opções).
+| Variable | Default | What it changes |
+|---|---|---|
+| `INSTA_PORT` | `47822` | Daemon port (use the same in the extension options and the MCP server) |
+| `INSTA_CONFIG_DIR` | `~/.config/insta` | Folder of the token file |
+| `INSTA_WIN_DEST` | `%USERPROFILE%\insta-extension` | Where `deploy:win` copies the extension |
+| `INSTA_DEPLOY_DRY_RUN` | | `1` makes `deploy:win` only print what it would do |
+| `INSTA_PROBE_DIR` | `/tmp/insta-net-probe` | Where `net-probe` writes the shapes |
+| `INSTA_EXTENSION_ID` | the manifest's fixed id | Extension id the daemon accepts |
+| `INSTA_TEST_CHROME` | Playwright's Chromium or the system Chrome | Chromium binary for the browser test |
+</details>
 
-## Privacidade
+<a id="privacy"></a>
 
-O repositório é público: nada do Instagram entra nele (handles, nomes, bios, mensagens), nem o token, nem caminhos com o seu usuário. Fixtures de teste só com dados inventados. A extensão não lê conteúdo da tela; as respostas capturadas só vão ao daemon quando ele pede, e os logs do daemon e da extensão nunca guardam URLs, corpos, mensagens ou o token. Saídas da sonda ficam fora do repositório.
+## 🔐 Privacy
+
+- **Nothing from Instagram enters the repository**: no handles, names, bios, messages, captures or media, no token, no paths with your user name. `.gitignore` blocks probes, network captures, exports, downloaded media, the local database, audit logs, tokens and the local `.mcp.json`.
+- **The probe only writes shape** (keys, types, list sizes, never values), to a folder outside the repository; a folder inside it is refused.
+- **The extension does not read the screen's content**: captured responses go to the daemon only when it asks, and the daemon and extension logs never keep URLs, bodies, messages or the token.
+- **Test fixtures are made up.** Tests never use port 47822 or `~/.config/insta`: they start the daemon on a random port with the token in a temporary folder.
+- **Only public data that is needed**, a suppression list respected on every send, and cold leads deleted after a set number of days (planned, epics 5 and 6).
+
+<a id="roadmap"></a>
+
+## 🗺️ Roadmap
+
+| | Epic | Delivers | Status |
+|:-:|---|---|:-:|
+| 1 | **Foundation** | ✅ Skeleton, daemon and `ig_status` · ✅ network capture and `net-probe` · endpoint and screen map · pace governor and circuit breaker · local database and jobs | 🚧 |
+| 2 | **Content reading** | An account's profile and posts, a single post (caption, metrics, music, carousel), search for accounts, hashtags and keywords | 📝 |
+| 3 | **Media and video-script integration** | Local download of videos, images and covers, exported for a companion `video-script` project, replacing a paid scraping service | 📝 |
+| 4 | **Audience research** | Who commented, liked, follows or is followed; similar accounts and tags; enrichment and filters | 📝 |
+| 5 | **Leads and local CRM** | Leads with source, labels, notes, funnel status and suppression, searchable and exportable, without duplicates | 📝 |
+| 6 | **Outreach with approval** | DMs through the screen, campaigns approved on a local review page, inbox and replies, at most one follow-up, a report | 📝 |
+
+The detailed plan (epics → sessions → tasks) lives in [`docs/epics`](docs/epics).
+
+<a id="development"></a>
+
+## 🧑‍💻 Development
+
+```bash
+pnpm -r build       # esbuild + tsc
+pnpm -r typecheck   # strict TypeScript
+pnpm -r test        # vitest (338 tests)
+```
+
+```text
+packages/
+├── shared/      protocol: types, zod schemas, error codes, method names (next: Instagram response parsers)
+├── daemon/      HTTP + WebSocket on 127.0.0.1, token, Origin and Host checks, bridge to the extension, net-probe CLI
+├── mcp/         stdio MCP server for Claude Code; talks only to the daemon over HTTP
+└── extension/   Chrome MV3: service worker, content script on instagram.com, main-world network hook, options page
+docs/            architecture and the plan (epics and sessions)
+```
+
+- The end-to-end test (`packages/mcp/test/e2e.test.ts`) wires the MCP server, the real daemon and the real extension code with simulated tabs.
+- `packages/extension/test/hook-browser.test.ts` checks that the hook is invisible to the page in a real headless Chromium (fresh temporary profile, no extensions, a local page on `127.0.0.1`, never Instagram). It looks for Playwright's Chromium or the system Chrome (or `INSTA_TEST_CHROME`) and skips itself with a warning when there is none; CI installs one so it always runs.
+- Instagram's response format will only be known by `packages/shared/src/ig/` (parsers with fixtures), and selectors only by `packages/extension/src/selectors.ts`.
+
+<a id="documentation"></a>
+
+## 📚 Documentation
+
+*(in Portuguese)*
+
+- [Architecture, decisions and pace limits](docs/arquitetura.md)
+- [Project plan](docs/CLAUDE.md)
+- [Epics and sessions](docs/epics)
+
+<a id="disclaimer"></a>
+
+## ⚠️ Disclaimer
+
+This is a personal project and is **not affiliated with, endorsed by or connected to Instagram or Meta**. Automating Instagram can break Instagram's [Terms of Use](https://help.instagram.com/581066165581870) and may lead to action blocks, restrictions or the loss of the account. **The risk to the account is yours**: use it only with your own accounts, at your own risk, and respect the people you contact and the data protection laws that apply to you. The project is designed to keep that risk low (human pace, limits, circuit breaker, approved DMs only), not to remove it.
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 [joaofatoretto](https://github.com/joaofatoretto)
+
+<div align="center">
+<sub>Built with TypeScript, patience and <a href="https://claude.com/claude-code">Claude Code</a>.</sub>
+</div>

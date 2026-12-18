@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # hook-browser.test.ts runs the network hook in a real headless Chromium and skips itself when none is found.
+      # Install Playwright's headless shell and point the test at it, so CI always runs it for real.
+      - name: Install headless Chromium for the browser test
+        run: pnpm dlx playwright@1.66.1 install --with-deps --only-shell chromium
+      - name: Point the browser test at it
+        run: |
+          bin=$(ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | sort -V | tail -n 1)
+          test -x "$bin"
+          echo "INSTA_TEST_CHROME=$bin" >> "$GITHUB_ENV"
+      - run: pnpm -r build
+      - run: pnpm -r typecheck
+      - run: pnpm -r test

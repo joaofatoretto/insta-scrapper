@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
+  <title id="t">insta-scrapper</title>
+  <desc id="d">Assistente de Instagram Web para o Claude Code: extensão do Chrome, daemon local e servidor MCP. Lê o que a página baixa, age pela tela em ritmo humano e não envia DM sem aprovação.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12081a"/>
+      <stop offset="0.5" stop-color="#21102e"/>
+      <stop offset="1" stop-color="#3b1230"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="0.86" cy="1.05" r="0.62">
+      <stop offset="0" stop-color="#ff7a45" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#e0306e" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#e0306e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0.06" cy="-0.1" r="0.5">
+      <stop offset="0" stop-color="#8a3cff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#8a3cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sunsetH" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffd36e"/>
+      <stop offset="0.35" stop-color="#ff8a4c"/>
+      <stop offset="0.7" stop-color="#ff4f7b"/>
+      <stop offset="1" stop-color="#c04cff"/>
+    </linearGradient>
+    <linearGradient id="sunsetV" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd36e"/>
+      <stop offset="0.5" stop-color="#ff7a4f"/>
+      <stop offset="1" stop-color="#ff4f7b"/>
+    </linearGradient>
+    <linearGradient id="sunsetD" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd36e"/>
+      <stop offset="0.55" stop-color="#ff8a4c"/>
+      <stop offset="1" stop-color="#ff4f7b"/>
+    </linearGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffc46b"/>
+      <stop offset="0.5" stop-color="#ff7a52"/>
+      <stop offset="1" stop-color="#ff4f8b"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#ffffff" fill-opacity="0.05"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1280" height="400" rx="28"/></clipPath>
+    <clipPath id="sunClip"><circle cx="36" cy="36" r="34"/></clipPath>
+    <filter id="shadow" x="-10%" y="-30%" width="120%" height="170%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#07020a" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="400" fill="url(#bg)"/>
+    <rect width="1280" height="400" fill="url(#glowB)"/>
+    <rect width="1280" height="400" fill="url(#glowA)"/>
+    <rect width="1280" height="400" fill="url(#dots)"/>
+    <g stroke="#ff8a4c">
+      <line x1="0" y1="352" x2="1280" y2="352" stroke-opacity="0.10"/>
+      <line x1="0" y1="368" x2="1280" y2="368" stroke-opacity="0.14"/>
+      <line x1="0" y1="382" x2="1280" y2="382" stroke-opacity="0.18"/>
+      <line x1="0" y1="394" x2="1280" y2="394" stroke-opacity="0.22"/>
+    </g>
+    <g font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" fill="#ffffff" fill-opacity="0.08">
+      <text x="640" y="36">{"data":{"user":{"edge_count":128,</text>
+      <text x="1104" y="36">/api/v1/…</text>
+      <text x="660" y="384">"has_next_page":true,"end_cursor":"…"}</text>
+    </g>
+  </g>
+
+  <g transform="translate(70 70)">
+    <g clip-path="url(#sunClip)">
+      <circle cx="36" cy="36" r="34" fill="url(#sunsetV)"/>
+      <rect x="0" y="40" width="72" height="4" fill="#1d0c26"/>
+      <rect x="0" y="50" width="72" height="5" fill="#1d0c26"/>
+      <rect x="0" y="61" width="72" height="6" fill="#1d0c26"/>
+    </g>
+    <path d="M22 24 l-6 6 l6 6 M50 24 l6 6 l-6 6" fill="none" stroke="#1d0c26" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9"/>
+  </g>
+
+  <g font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+    <text x="164" y="126" font-size="64" font-weight="800" fill="#ffffff" letter-spacing="-1.5">insta<tspan fill="url(#title)">-scrapper</tspan></text>
+    <text x="72" y="200" font-size="26" font-weight="650" fill="#fff1e8">Seu Instagram Web, pesquisado pelo Claude Code.</text>
+    <text x="72" y="236" font-size="18.5" fill="#d8b4c2">Lê o JSON que a própria página baixa. Age só pela tela,</text>
+    <text x="72" y="262" font-size="18.5" fill="#d8b4c2">em ritmo humano. Nenhuma DM sai sem a sua aprovação.</text>
+    <g font-size="15" font-weight="600" transform="translate(72 296)">
+      <rect x="0" width="149" height="36" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="#ff8a4c" stroke-opacity="0.55"/>
+      <circle cx="20" cy="18" r="4" fill="#ff8a4c"/><text x="32" y="23.5" fill="#ffd9c4">ritmo humano</text>
+      <rect x="161" width="209" height="36" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="#ff8a4c" stroke-opacity="0.55"/>
+      <circle cx="181" cy="18" r="4" fill="#ff8a4c"/><text x="193" y="23.5" fill="#ffd9c4">DM só com aprovação</text>
+      <rect x="382" width="149" height="36" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="#ff8a4c" stroke-opacity="0.55"/>
+      <circle cx="402" cy="18" r="4" fill="#ff8a4c"/><text x="414" y="23.5" fill="#ffd9c4">só 127.0.0.1</text>
+    </g>
+  </g>
+
+  <g filter="url(#shadow)">
+    <g transform="translate(792 61)">
+      <rect width="344" height="56" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="url(#sunsetH)" stroke-opacity="0.55" stroke-width="1.2"/>
+      <g transform="translate(9 7)"><rect width="42" height="42" rx="13" fill="url(#sunsetD)"/><path d="M11 15 h6.5 a3.5 3.5 0 0 1 7 0 H31 v6.5 a3.5 3.5 0 0 1 0 7 V35 H11 Z" fill="#1c0b22"/></g>
+      <text x="64" y="25" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#fff4ec">extensão do Chrome</text>
+      <text x="64" y="44" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" fill="#f2b8a2">captura o JSON da página</text>
+      <text x="328" y="33" text-anchor="end" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="700" fill="#ffffff" fill-opacity="0.35">01</text>
+    </g>
+    <path d="M822 117 C 822 127, 858 125, 858 135" fill="none" stroke="url(#sunsetV)" stroke-width="2.2" stroke-dasharray="3 5" stroke-linecap="round"/>
+    <circle cx="840" cy="126" r="3.2" fill="#ffd36e"/>
+    <g transform="translate(828 135)">
+      <rect width="344" height="56" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="url(#sunsetH)" stroke-opacity="0.55" stroke-width="1.2"/>
+      <g transform="translate(9 7)"><rect width="42" height="42" rx="13" fill="url(#sunsetD)"/><rect x="10" y="11" width="22" height="8" rx="2.5" fill="#1c0b22"/><rect x="10" y="23" width="22" height="8" rx="2.5" fill="#1c0b22"/><circle cx="27" cy="15" r="1.6" fill="#ffb36b"/><circle cx="27" cy="27" r="1.6" fill="#ffb36b"/><rect x="14" y="14" width="7" height="2" rx="1" fill="#ffb36b" fill-opacity="0.8"/><rect x="14" y="26" width="7" height="2" rx="1" fill="#ffb36b" fill-opacity="0.8"/></g>
+      <text x="64" y="25" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#fff4ec">daemon</text>
+      <text x="64" y="44" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" fill="#f2b8a2">127.0.0.1 · token · governador</text>
+      <text x="328" y="33" text-anchor="end" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="700" fill="#ffffff" fill-opacity="0.35">02</text>
+    </g>
+    <path d="M858 191 C 858 201, 894 199, 894 209" fill="none" stroke="url(#sunsetV)" stroke-width="2.2" stroke-dasharray="3 5" stroke-linecap="round"/>
+    <circle cx="876" cy="200" r="3.2" fill="#ffd36e"/>
+    <g transform="translate(864 209)">
+      <rect width="344" height="56" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="url(#sunsetH)" stroke-opacity="0.55" stroke-width="1.2"/>
+      <g transform="translate(9 7)"><rect width="42" height="42" rx="13" fill="url(#sunsetD)"/><rect x="16" y="8" width="3" height="8" rx="1.5" fill="#1c0b22"/><rect x="23" y="8" width="3" height="8" rx="1.5" fill="#1c0b22"/><path d="M12 15 h18 v6 a9 9 0 0 1 -9 9 a9 9 0 0 1 -9 -9 Z" fill="#1c0b22"/><rect x="19.5" y="29" width="3" height="6" rx="1.5" fill="#1c0b22"/></g>
+      <text x="64" y="25" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#fff4ec">servidor MCP</text>
+      <text x="64" y="44" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" fill="#f2b8a2">ferramentas via stdio</text>
+      <text x="328" y="33" text-anchor="end" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="700" fill="#ffffff" fill-opacity="0.35">03</text>
+    </g>
+    <path d="M894 265 C 894 275, 930 273, 930 283" fill="none" stroke="url(#sunsetV)" stroke-width="2.2" stroke-dasharray="3 5" stroke-linecap="round"/>
+    <circle cx="912" cy="274" r="3.2" fill="#ffd36e"/>
+    <g transform="translate(900 283)">
+      <rect width="344" height="56" rx="18" fill="#ffffff" fill-opacity="0.07" stroke="url(#sunsetH)" stroke-opacity="0.55" stroke-width="1.2"/>
+      <g transform="translate(9 7)"><rect width="42" height="42" rx="13" fill="url(#sunsetD)"/><path d="M11 14 l8 7 l-8 7" fill="none" stroke="#1c0b22" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="21" y="26" width="11" height="3.4" rx="1.7" fill="#1c0b22"/></g>
+      <text x="64" y="25" font-family="'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#fff4ec">Claude Code</text>
+      <text x="64" y="44" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" fill="#f2b8a2">pede · você aprova</text>
+      <text x="328" y="33" text-anchor="end" font-family="ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12" font-weight="700" fill="#ffffff" fill-opacity="0.35">04</text>
+    </g>
+  </g>
+</svg>
