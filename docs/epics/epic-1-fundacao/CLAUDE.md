@@ -17,6 +17,7 @@ Cobre ponte, captura, mapa, ritmo, banco e jobs. Não cobre nenhuma tool de dado
 3. [Sessão 1.3 — Mapa de endpoints e da tela](./session-1.3-mapa-de-endpoints-e-da-tela.md)
 4. [Sessão 1.4 — Governador de ritmo e disjuntor](./session-1.4-governador-de-ritmo-e-disjuntor.md)
 5. [Sessão 1.5 — Banco local e jobs](./session-1.5-banco-local-e-jobs.md)
+6. [Sessão 1.6 — Conta ativa e dados embutidos no HTML](./session-1.6-conta-ativa-e-dados-embutidos-no.md)
 
 ## Pronto quando
 - `ig_status` responde pelo Claude Code; a captura funciona numa conta real; `docs/endpoints.md` e `docs/dom-map.md` existem; o disjuntor abre com um sinal simulado; jobs pausam e retomam.

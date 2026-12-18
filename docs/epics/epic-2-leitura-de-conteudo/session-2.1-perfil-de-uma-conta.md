@@ -2,7 +2,7 @@
 status: todo
 priority: P1
 estimate: S
-depends_on: [session-1.5]
+depends_on: [session-1.5, session-1.6]
 ---
 # Sessão 2.1 — Perfil de uma conta
 
