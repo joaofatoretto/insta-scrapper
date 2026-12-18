@@ -1,0 +1,151 @@
+// Escolhe o parser de uma resposta capturada (friendlyName da GraphQL ou caminho REST) e do JSON embutido no HTML.
+import { endpointOf } from '../endpoint';
+import { parseCapturedBody } from '../shape';
+import type { NetEntry } from '../methods';
+import type { ChildCommentPage, Comment, FriendshipPage, Page, Post, TopSearch, User } from './models';
+import {
+  parseChildComments, parseClipsFeed, parseComments, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
+  parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
+} from './parsers';
+import { type ParseResult, isObj } from './read';
+
+/** O que cada tipo de resposta vira. */
+export interface IgResults {
+  profile: User;
+  hoverCard: User;
+  timeline: Page<Post>;
+  clips: Page<Post>;
+  mediaInfo: Post;
+  clipsFeed: Page<Post>;
+  keywordSearch: Page<Post>;
+  topSearch: TopSearch;
+  likers: Page<User>;
+  followers: FriendshipPage;
+  following: FriendshipPage;
+  comments: Page<Comment>;
+  childComments: ChildCommentPage;
+}
+export type IgKind = keyof IgResults;
+
+/** Resultado com o tipo: { kind: 'profile', result: ParseResult<User> } etc. */
+export type IgParsed = { [K in IgKind]: { kind: K; result: ParseResult<IgResults[K]> } }[IgKind];
+
+const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } = {
+  profile: parseProfilePage,
+  hoverCard: parseUserHoverCard,
+  timeline: parseUserTimeline,
+  clips: parseUserClips,
+  mediaInfo: parseMediaInfo,
+  clipsFeed: parseClipsFeed,
+  keywordSearch: parseKeywordSearch,
+  topSearch: parseTopSearch,
+  likers: parseLikers,
+  followers: (json) => parseFriendships(json, 'followers'),
+  following: (json) => parseFriendships(json, 'following'),
+  comments: parseComments,
+  childComments: parseChildComments,
+};
+
+/** Friendly names (x-fb-friendly-name) das consultas GraphQL mapeadas; o doc_id muda sem aviso, o nome é a chave estável. */
+export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
+  PolarisProfilePageContentQuery: 'profile',
+  PolarisUserHoverCardContentV2Query: 'hoverCard',
+  PolarisProfilePostsQuery: 'timeline',
+  PolarisProfilePostsTabContentQuery_connection: 'timeline',
+  PolarisProfileReelsTabContentQuery: 'clips',
+  PolarisProfileReelsTabContentQuery_connection: 'clips',
+  PolarisPostActionLoadPostQueryShortcodeQuery: 'mediaInfo',
+  PolarisClipsTabDesktopPaginationQuery: 'clipsFeed',
+  PolarisKeywordSearchExplorePageRelayQuery: 'keywordSearch',
+  PolarisKeywordSearchExplorePageRelayPaginationQuery: 'keywordSearch',
+  PolarisSearchBoxRefetchableQuery: 'topSearch',
+  PolarisPostLikedByListDialogQuery: 'likers',
+};
+
+/** Chave de data.* que identifica a resposta quando falta o friendly name (e no JSON embutido no HTML). */
+export const IG_DATA_KEYS: Readonly<Record<string, IgKind>> = {
+  xdt_api__v1__feed__user_timeline_graphql_connection: 'timeline',
+  xdt_api__v1__media__shortcode__web_info: 'mediaInfo',
+  xdt_api__v1__clips__home__connection_v2: 'clipsFeed',
+  xdt_fbsearch__top_serp_graphql: 'keywordSearch',
+  xdt_api__v1__fbsearch__topsearch_connection: 'topSearch',
+  xig_user_by_igid_v2: 'hoverCard',
+};
+
+/** Caminhos REST (já redigidos por endpointOf, sem a query) e o tipo de cada um. */
+const REST: readonly (readonly [RegExp, IgKind])[] = [
+  [/^\/api\/v1\/media\/:(id|seg)\/comments\/$/, 'comments'],
+  [/^\/api\/v1\/media\/:(id|seg)\/comments\/:(id|seg)\/child_comments\/$/, 'childComments'],
+  [/^\/api\/v1\/friendships\/:(id|seg)\/followers\/$/, 'followers'],
+  [/^\/api\/v1\/friendships\/:(id|seg)\/following\/$/, 'following'],
+];
+
+const GRAPHQL_PATHS = new Set(['/api/graphql', '/api/graphql/', '/graphql/query', '/graphql/query/']);
+
+function pathOf(url: string): string {
+  const e = endpointOf(url);
+  const q = e.indexOf('?');
+  return q < 0 ? e : e.slice(0, q);
+}
+
+/** Tipo da resposta pelo friendly name ou pelo caminho REST; null = não é uma resposta que os parsers conhecem. */
+export function igKindOf(entry: Pick<NetEntry, 'url'> & { friendlyName?: string | undefined }): IgKind | null {
+  if (entry.friendlyName !== undefined && Object.hasOwn(IG_FRIENDLY_NAMES, entry.friendlyName)) {
+    return IG_FRIENDLY_NAMES[entry.friendlyName] ?? null;
+  }
+  const path = pathOf(entry.url);
+  for (const [re, kind] of REST) if (re.test(path)) return kind;
+  return null;
+}
+
+/** Tipo pela chave de data (primeira conhecida, na ordem de IG_DATA_KEYS). */
+function kindOfData(data: unknown): IgKind | null {
+  if (!isObj(data)) return null;
+  for (const key of Object.keys(IG_DATA_KEYS)) if (Object.hasOwn(data, key)) return IG_DATA_KEYS[key] ?? null;
+  return null;
+}
+
+/** Roda o parser de um tipo sobre o JSON já lido. */
+export function parseAs<K extends IgKind>(kind: K, json: unknown): { kind: K; result: ParseResult<IgResults[K]> } {
+  return { kind, result: PARSERS[kind](json) };
+}
+
+/**
+ * Resposta capturada → resultado do parser certo. null = resposta que nenhum parser conhece (ruído).
+ * GraphQL sem friendly name conhecido: tenta a chave de data. Corpo que não é JSON: value null e aviso. Nunca lança.
+ */
+export function parseNetEntry(entry: Pick<NetEntry, 'url' | 'body'> & { friendlyName?: string | undefined }): IgParsed | null {
+  let kind = igKindOf(entry);
+  const isGraphql = GRAPHQL_PATHS.has(pathOf(entry.url));
+  if (kind === null && !isGraphql) return null;
+  let json: unknown;
+  try {
+    const body = parseCapturedBody(entry.body);
+    if (body.format !== 'json') {
+      if (kind === null) return null;
+      return { kind, result: { value: null, warnings: [{ path: '$', expected: 'json', got: body.format }] } } as IgParsed;
+    }
+    json = body.value;
+  } catch {
+    return kind === null ? null : ({ kind, result: { value: null, warnings: [{ path: '$', expected: 'json', got: 'unparsable' }] } } as IgParsed);
+  }
+  if (kind === null) kind = kindOfData(isObj(json) ? json['data'] : undefined);
+  return kind === null ? null : (parseAs(kind, json) as IgParsed);
+}
+
+/**
+ * JSON embutido no HTML numa carga do zero (script type="application/json", ...__bbox.result.data):
+ * recebe o objeto data e manda a chave xdt_* conhecida ao parser certo. null = nenhuma chave conhecida.
+ * Observado: /p/<sc>/ → xdt_api__v1__media__shortcode__web_info (mediaInfo); /reels/<sc>/ → xdt_api__v1__clips__home__connection_v2 (clipsFeed).
+ */
+export function parseEmbedded(data: unknown): IgParsed | null {
+  try {
+    const kind = kindOfData(data);
+    if (kind === null) return null;
+    // O post embutido traz campos que a resposta de rede não traz (reshare_count, media_repost_count).
+    if (kind === 'mediaInfo') return { kind, result: parseMediaInfo({ data }, 'embedded') };
+    return parseAs(kind, { data }) as IgParsed;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "data": {
+    "fetch__XDTUserDict": {
+      "clips_connection": {
+        "edges": [
+          {
+            "cursor": null,
+            "node": {
+              "__typename": "XDTClipsItem",
+              "media": {
+                "can_viewer_reshare": true,
+                "carousel_media": null,
+                "clips_tab_pinned_user_ids": [],
+                "code": "EXEMPLORL1",
+                "combined_view_count": null,
+                "comment_count": 10,
+                "comments_disabled": null,
+                "id": "3000000000000000101_1000000001",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1280,
+                      "url": "https://cdn.example/reeltab1-1080.jpg",
+                      "width": 720
+                    },
+                    {
+                      "height": 640,
+                      "url": "https://cdn.example/reeltab1-540.jpg",
+                      "width": 360
+                    }
+                  ]
+                },
+                "is_in_profile_grid": false,
+                "like_and_view_counts_disabled": false,
+                "like_count": 100,
+                "media_type": 2,
+                "original_height": 1280,
+                "original_width": 720,
+                "pk": "3000000000000000101",
+                "play_count": 10000,
+                "preview": null,
+                "product_type": "clips",
+                "user": {
+                  "__typename": "XDTUserDict",
+                  "full_name": "Conta Exemplo",
+                  "id": "1000000001",
+                  "is_embeds_disabled": false,
+                  "is_private": false,
+                  "is_unpublished": false,
+                  "is_verified": true,
+                  "pk": "1000000001",
+                  "profile_pic_url": "https://cdn.example/perfil-1000000001.jpg",
+                  "show_account_transparency_details": true,
+                  "username": "conta_exemplo",
+                  "views_on_grid_status": "enabled",
+                  "friendship_status": {
+                    "following": false,
+                    "is_feed_favorite": false
+                  }
+                },
+                "view_count": null,
+                "visibility": null,
+                "coauthor_producers": []
+              }
+            }
+          },
+          {
+            "cursor": null,
+            "node": {
+              "__typename": "XDTClipsItem",
+              "media": {
+                "can_viewer_reshare": true,
+                "carousel_media": null,
+                "clips_tab_pinned_user_ids": [],
+                "code": "EXEMPLORL2",
+                "combined_view_count": null,
+                "comment_count": 20,
+                "comments_disabled": null,
+                "id": "3000000000000000102_1000000001",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1280,
+                      "url": "https://cdn.example/reeltab2-1080.jpg",
+                      "width": 720
+                    },
+                    {
+                      "height": 640,
+                      "url": "https://cdn.example/reeltab2-540.jpg",
+                      "width": 360
+                    }
+                  ]
+                },
+                "is_in_profile_grid": false,
+                "like_and_view_counts_disabled": false,
+                "like_count": 200,
+                "media_type": 2,
+                "original_height": 1280,
+                "original_width": 720,
+                "pk": "3000000000000000102",
+                "play_count": 20000,
+                "preview": null,
+                "product_type": "clips",
+                "user": {
+                  "__typename": "XDTUserDict",
+                  "full_name": "Conta Exemplo",
+                  "id": "1000000001",
+                  "is_embeds_disabled": false,
+                  "is_private": false,
+                  "is_unpublished": false,
+                  "is_verified": true,
+                  "pk": "1000000001",
+                  "profile_pic_url": "https://cdn.example/perfil-1000000001.jpg",
+                  "show_account_transparency_details": true,
+                  "username": "conta_exemplo",
+                  "views_on_grid_status": "enabled",
+                  "friendship_status": {
+                    "following": false,
+                    "is_feed_favorite": false
+                  }
+                },
+                "view_count": null,
+                "visibility": null,
+                "coauthor_producers": []
+              }
+            }
+          }
+        ],
+        "page_info": {
+          "end_cursor": "cursor_inventado_reels",
+          "has_next_page": true
+        }
+      },
+      "id": "1000000001"
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "data": {
+    "user": {
+      "account_badges": [],
+      "account_type": 2,
+      "biography": "Bio inventada para teste. Contato: @conta_exemplo_2",
+      "bio_links": [
+        {
+          "creation_source": "manual",
+          "image_url": "",
+          "is_pinned": false,
+          "link_id": "6000000001",
+          "link_type": "external",
+          "lynx_url": "https://l.example/?u=1",
+          "media_accent_color_hex": "",
+          "media_type": "none",
+          "title": "Site inventado",
+          "url": "https://example.com/site"
+        }
+      ],
+      "biography_with_entities": {
+        "entities": []
+      },
+      "category": "Criador de conteúdo",
+      "external_url": "https://example.com/site",
+      "fbid_v2": "9000000002",
+      "follower_count": 12345,
+      "following_count": 321,
+      "friendship_status": {
+        "blocking": false,
+        "followed_by": false,
+        "following": false,
+        "incoming_request": false,
+        "is_bestie": false,
+        "is_feed_favorite": false,
+        "is_muting_reel": false,
+        "is_restricted": false,
+        "muting": false,
+        "outgoing_request": false
+      },
+      "full_name": "Conta Exemplo",
+      "has_chaining": true,
+      "hd_profile_pic_url_info": {
+        "url": "https://cdn.example/perfil-hd.jpg"
+      },
+      "id": "1000000001",
+      "is_business": false,
+      "is_private": false,
+      "is_verified": true,
+      "media_count": 42,
+      "mutual_followers_count": 0,
+      "pk": "1000000001",
+      "profile_pic_url": "https://cdn.example/perfil.jpg",
+      "total_clips_count": 17,
+      "username": "conta_exemplo"
+    },
+    "viewer": {
+      "user": {
+        "can_see_organic_insights": false,
+        "id": "1000000099",
+        "pk": "1000000099"
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

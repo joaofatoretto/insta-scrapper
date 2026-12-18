@@ -1,0 +1,198 @@
+# Mapa da tela (DOM) do Instagram Web
+
+Os controles da interface que a extensão precisa achar para ler e agir, com o seletor de cada um, o que foi **observado** e o que é **hipótese**. A fonte é a sondagem ao vivo da sessão 1.3 (2026-12-18, conta profissional logada, interface em pt-BR com alguns rótulos em inglês). O mapa das respostas de rede está em [endpoints.md](endpoints.md); a arquitetura em [arquitetura.md](arquitetura.md).
+
+**Regra: seletores só em `packages/extension/src/selectors.ts`.** Nenhum outro arquivo da extensão (nem do daemon, nem do MCP) escreve seletor, rótulo de interface ou caminho de tela. Esta página descreve o que está lá; se os dois divergirem, o código e o teste (`packages/extension/test/selectors.test.ts`) valem, e esta página é corrigida.
+
+## Como os seletores são feitos
+
+- **Rótulo e papel antes de classe.** As classes do Instagram são atômicas e ofuscadas (`x1lugfcp...`) e mudam a cada publicação: nunca entram em seletor. Valem atributos estáveis: `href`, `name`, `role`, `aria-label`, `aria-selected`, `type`, `data-lexical-editor`, `placeholder`, `tabindex` e a estrutura (`header`, `section`, `[role="dialog"]`).
+- **Idioma.** A interface observada é pt-BR, mas as abas do inbox ("Primary", "General") e o botão "Accept" apareceram em inglês. Todo rótulo é uma lista com duas partes: `observed` (visto na tela) e `hypothesis` (esperado em outro idioma ou estado, **ainda não visto**). Os textos em inglês que não foram vistos estão sempre em `hypothesis`.
+- **Ícones.** Os botões de ação são `div[role="button"]` (ou `button`, ou `a`) em volta de um `svg` com `aria-label`. O seletor acha o `svg` pelo rótulo (o atributo estável) e `clickTarget(el, nome)` devolve o ancestral que recebe o clique.
+- **Texto.** Botões de texto (Seguir, Bloquear, Postar...) não têm atributo próprio: o seletor lista **candidatos** e o texto visível normalizado (sem acento nem caixa) decide, em `findAll`/`findOne`. **Texto visível** = só os nós de texto, sem o que está dentro de `svg`: os ícones do Instagram trazem um `<title>` que entra no `textContent` (ao vivo, o botão "Solicitações ocultas" tinha 132 caracteres de `textContent` com 2 `<title>`), por isso a comparação usa `visibleText`, nunca `textContent`. Controles com `via: 'text'` ou `'contains'` em `CONTROL_MAP` nunca devem ser usados pelo primeiro `querySelector` do seletor.
+- **Status.** `observado` (visto como descrito), `parcial` (visto, mas faltou um detalhe, dito na linha) ou `hipotese` (nunca visto).
+- **Só achar.** `selectors.ts` não clica nem digita. A ação fica para as sessões de ação, e toda ação passa pelo governador de ritmo e pelo disjuntor.
+
+Funções de apoio (puras): `findAll`, `findOne`, `clickTarget`, `normalizeText`, `labelMatches`, `svgLabelSelector`, `labelSelector`, `hrefSelector`, `iconSize`, e as que resolvem ambiguidades de uma tela (`findPostLike`, `findProfileFollowButton`, `followState`, `findThreadItems`, `hasUnreadMarker`, `findRequestButton`, `findRequestItems`, `visibleText`, `looksLikeRequestThread`, `findCommentSubmit`, `findThreadSend`, `findProfileCounter`, `recipientCheckboxSelector`, `findBlockNotice`, `isChallengePath`).
+
+## Navegação lateral (todas as páginas)
+
+Links `a[role="link"]` com um `svg` rotulado: "Página inicial" (`/`), "Reels" (`/reels/`), "Mensagens" (`/direct/inbox/`), "Pesquisa" (`/explore/`); e, com `href="#"`, "Notificações", "Painel profissional" e "Postar". Seletores: `navHome`, `navReels`, `navMessages` (igual a `loggedInNav`), `navSearch`. Observado.
+
+Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comentário. Nenhum seletor aqui o acha de propósito.
+
+## Inbox (`/direct/inbox/`, clique em "Mensagens")
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `inboxThreadList` | coluna da lista: `navigation` com `aria-label` "Lista de tópicos" | observado |
+| `inboxThreadItem` / `findThreadItems` | cada conversa: `div[role="button"][tabindex="0"]`, sem link nem `href` (o id da conversa não está no DOM da lista); a função tira o Nova mensagem e a troca de conta | parcial |
+| `inboxTab`, `inboxTabSelected`, `inboxTabRequests` | abas `div[role="tab"]` "Primary", "General", "Pedidos" (idioma misto); `aria-selected="true"` é a ativa | observado |
+| `inboxNewMessage` | ícone "Nova mensagem" dentro de `div[role="button"]` | observado |
+| `inboxAccountSwitcher` | ícone "Ícone de seta para baixo" ao lado do handle (troca de conta): **não clicar**, só excluído da lista | observado |
+| `inboxSearch` | campo `input` com placeholder "Pesquisar" (a busca do explorar é outra: `searchInput`) | observado |
+| `inboxUnreadMarker` / `hasUnreadMarker` | texto "Não lido" dentro da conversa (visto nas solicitações; na aba Primary só o negrito foi notado, não guardado) | parcial |
+
+- **Rede depois de abrir:** `PolarisDirectInboxQuery` (lista), uma `IGDThreadDetailQuery` por conversa visível (13 de prefetch), `useIGDSystemFolderUnreadThreadCountQuery`, `IGDInboxTrayQuery`. As mensagens em tempo real chegam por WebSocket/MQTT, que o hook não vê.
+- **Página vazia:** título e botão "Enviar mensagem" (mesmo texto do botão do perfil).
+- **Cuidado: estado de leitura.** Abrir uma conversa não lida a marca como lida para o outro lado ver. A sondagem só abriu uma conversa já lida e antiga; o efeito de abrir uma não lida **não foi observado** e deve ser tratado como "marca como lida".
+- **Não confundir:** o tempo relativo ("há 4 semanas") é um elemento com `aria-label`; não é um botão.
+
+## Conversa (`/direct/t/<thread_id>/`)
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `threadComposer` | `div[role="textbox"][contenteditable="true"][data-lexical-editor="true"]`, `aria-placeholder` "Mensagem..." | observado |
+| `threadInfo` | ícone "Informações da conversa" (existe também em solicitações) | observado |
+| `threadSend` / `findThreadSend` | botão "Enviar" (ou "Send"), **só aparece com texto no compositor** | hipótese |
+
+- Outros ícones rotulados da conversa (**não usar**): "Ligação de áudio", "Ligação de vídeo", "Mais opções", "Escolha um emoji", "Clipe de voz", "Escolher um GIF ou uma figurinha", "Clipe"; por mensagem, ao passar o mouse: reagir, responder e mais opções. Há um `input` sem placeholder (anexo).
+- **Rede:** o conteúdo da conversa já veio da `IGDThreadDetailQuery` do inbox; ao abrir só vêm `IGDInboxHeaderOffMsysQuery`, `IGDSafetyNoticeOpportunityQuery` e `PolarisViewerSettingsQuery`.
+- **Cuidado:** o compositor é um editor Lexical (`contenteditable`), não um `input`: digitar exige eventos de teclado de verdade, e um `value` não existe. Cliques e teclas sintéticos têm `isTrusted: false` (follow-up da 1.2): decidir na sessão de DM o que o Instagram aceita.
+- **Não observado:** o botão "Enviar" (nada foi digitado), o estado "enviando" e o de erro de envio. O rótulo esperado é hipótese a conferir antes da sessão de DMs.
+
+## Nova mensagem (ícone "Nova mensagem")
+
+`div[role="dialog"]` com título "Nova mensagem" e o rótulo "Para:".
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `newMessageQuery` | `input[name="queryBox"]`, placeholder "Pesquisar..." | observado |
+| `newMessageRecipient` / `recipientCheckboxSelector(nome)` | `input[type="checkbox"][name="IGDRecipientContactSearchResultCheckbox"]`; o `aria-label` é o nome do contato (dado do Instagram: só em memória, nunca em log) | observado |
+| `newMessageConfirm` | botão "Conversa" (`div[role="button"]`); vem com `aria-disabled="true"` até escolher alguém (`isDisabled`) | observado |
+| `dialogClose` | ícone "Fechar" dentro do diálogo | observado |
+
+- **Rede:** `IGDOmniPickerNullStateListQuery` (sugestões de contatos). Ao digitar na busca, a consulta de busca do diálogo não foi observada (nada foi digitado).
+- Fechado pelo "Fechar" sem escolher ninguém; nada foi enviado.
+
+## Solicitações de mensagem (aba "Pedidos", `/direct/requests/`)
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `inboxTabRequests` | aba "Pedidos" (leva a `/direct/requests/`) | observado |
+| `requestsHeading` | título "Pedidos de contato" | observado |
+| `requestsHidden` | botão "Solicitações ocultas" | observado |
+| `requestsItem` / `findRequestItems` | uma solicitação por `div[role=button]` dentro da `navigation` (nome, prévia, tempo, "Não lido"). Com a lista expandida a navigation tem 6 `div[role=button]`: Voltar, "Solicitações ocultas", as solicitações e o "Delete all"; `findRequestItems` devolve só as solicitações | observado (ao vivo) |
+| `requestsSeeAll` | botão "Ver todos": a visão padrão mostra só os pedidos dos últimos 30 dias ("Os pedidos feitos há mais de 30 dias não são exibidos."); ele expande os antigos (rede: `IGDMessageRequestOlderRequestsListOffMsysQuery`) | observado (ao vivo) |
+| `requestsDeleteAll` | botão "Delete all <N>" da lista expandida (em inglês; "Excluir tudo/todas" é hipótese). **APAGA TODAS as solicitações: NUNCA clicar sem decisão do usuário.** Existe só para ser reconhecido e excluído dos itens | parcial ("Delete all" visto ao vivo; o rótulo em português é hipótese) |
+| `requestAccept` | botão "Accept" (em inglês na conta observada); "Aceitar" é hipótese | parcial |
+| `requestBlock`, `requestDelete` | botões "Bloquear" e "Excluir" | observado |
+| `looksLikeRequestThread` | conversa aberta sem compositor, com Accept e Bloquear | observado (por composição) |
+
+- **Rede:** `PolarisDirectMessageRequestQuery` (`data.spamMailbox...`) e `IGDMessageRequestOlderRequestsListOffMsysQuery` (`fetch__SlideMailbox`); abrir uma solicitação dispara `IGDThreadDetailQuery`.
+- **Cuidado: o remetente não é avisado** de que a solicitação foi vista até o usuário permitir (o próprio Instagram diz isso na tela: "Elas não saberão que você viu a solicitação delas até você permitir"). Ler a lista e abrir uma solicitação já lida foi seguro na sondagem; **aceitar, bloquear e excluir não foram clicados** e são decisões do usuário, nunca da automação.
+- **Cuidado:** quem não segue o usuário só tem DM em solicitações; por isso a verificação de resposta de um lead pode estar em "Pedidos", não em "Primary".
+
+## Perfil (`/<handle>/`)
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `profileHeader` | `header` do perfil | observado |
+| `profileFollow` / `findProfileFollowButton` | `header button[type="button"]` com texto "Seguir" (um `button` de verdade) | observado |
+| `profileMessage` | `div[role="button"]` "Enviar mensagem" ao lado | observado |
+| `profileOptions` | ícone "Opções" (`div[role="button"]`) | observado |
+| `profileFollowersLink`, `profileFollowingLink` / `findProfileCounter` | `header a[role="link"][href="#"]` com "N seguidores" / "N seguindo": abre um diálogo, sem mudar a URL | observado |
+| `dialogFollow` | botão "Seguir" de cada linha nos diálogos de curtidas, seguidores e seguindo | observado |
+
+- **Estados do botão** ("Seguindo", "Solicitado", "Seguir de volta") **não foram observados** (a conta alvo não era seguida): `followState` aceita esses rótulos (e em inglês) como **hipótese**. Antes de qualquer seguir, a sessão de ação deve conferir o estado pelo rótulo e, melhor, pela rede (`friendship_status` do perfil).
+- **Rede depois de abrir o perfil:** `PolarisProfilePageContentQuery`, `PolarisProfilePostsQuery` e as de ruído. Seguidores: GET `/api/v1/friendships/<id>/followers/` e POST `/api/v1/friendships/show_many/`; seguindo: GET `.../following/` (e `max_id` ao rolar). **O que a rede mostra depois de clicar em "Seguir" não foi observado** (nada foi seguido).
+- **Cuidado:** o header de um post aberto em modal também tem um "Seguir" (do autor): `profileFollow` só vale na página do perfil. Ler uma lista de seguidores, curtidas ou seguindo **nunca** clica no "Seguir" das linhas.
+- **Limite:** perfil que o usuário não segue devolve a lista de seguidores cortada (45 contas, sem próxima página; ver endpoints.md).
+
+## Post (`/p/<shortcode>/`, modal ou página)
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `postActions` | `section` com os botões de ação | observado |
+| `postLike` / `findPostLike` | ícone "Curtir" na `section` de ações, **altura 24** | observado |
+| `postUnlike` | ícone "Descurtir" (estado curtido) | hipótese |
+| `postComment` | ícone "Comentar" | observado |
+| `postShare` | "Compartilhar" (página do post) ou "Compartilhar post" (modal) | observado |
+| `postSave` | ícone "Salvar" | observado |
+| `postCommentBox` | `textarea[aria-label="Adicione um comentário..."]` | observado |
+| `postCommentSubmit` / `findCommentSubmit` | botão "Postar" (desabilitado com a caixa vazia) | parcial (tag não guardada) |
+| `postLikedByLink` | `a[href$="/liked_by/"]`, texto "N curtidas" (no modal); abre um diálogo sem mudar a URL | observado |
+| `commentsLoadMore` | ícone "Carregar mais comentários" | observado |
+| `commentsRepliesToggle` | botão "Ver respostas (N)" de um comentário | parcial (tag não guardada) |
+
+- **Curtir do post x do comentário:** os comentários também têm um ícone "Curtir", com **altura 16** (o do post tem 24). `findPostLike` escolhe pelo tamanho (atributo `height`, senão a altura medida) e só dentro da `section`. Se um dia o Instagram deixar de pôr `height` no `svg`, a medição de layout continua separando os dois; o teste cobre o caso do comentário dentro da mesma `section`.
+- **Estados observados e não observados:** curtir, comentar, descurtir e salvar **não foram clicados**. Outros ícones da `section`: "Repostar" e "Mais opções".
+- **Postar x Postar:** a navegação lateral também tem "Postar" (criar post). `findCommentSubmit` parte da caixa de comentário e sobe poucos níveis; nunca usar `postCommentSubmit` sozinho.
+- **Rede depois de abrir o post:** `PolarisPostActionLoadPostQueryShortcodeQuery` e GET `/api/v1/media/<id>/comments/`. **Carregar mais comentários:** GET `/api/v1/media/<id>/comments/?can_support_threading&min_id&sort_order` (`min_id` = `next_min_id` anterior). **Ver respostas:** GET `.../comments/<id>/child_comments/`. **Curtidas:** `PolarisPostLikedByListDialogQuery` (97 contas numa resposta, sem paginação: lista cortada). Rolar o modal de comentários **não** pagina; só o botão.
+- Na carga do zero de `/p/<sc>/` ou `/reel/<sc>/` a mídia vem embutida no HTML, sem rede (ver endpoints.md).
+
+## Busca
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `searchInput` | `input[aria-label="Entrada da pesquisa"]`, placeholder "Pesquisar" | parcial |
+| `navSearch` | link "Pesquisa" da navegação: leva a `/explore/`, não abre a busca | observado |
+
+- **Um `div[role="button"]` cobre o input e é quem recebe o clique.** Não há seletor para ele (a estrutura em volta não foi guardada): o alvo correto é o elemento no ponto do input (`document.elementFromPoint` no centro do `getBoundingClientRect`).
+- **Rede:** ao focar, `PolarisSearchNullStateQuery` (recentes); ao digitar, `PolarisSearchBoxRefetchableQuery` por tecla ou pausa (`xdt_api__v1__fbsearch__topsearch_connection`). Hashtag: `/explore/tags/<tag>/` redireciona para `/explore/search/keyword/?q=%23<tag>` (`PolarisKeywordSearchExplorePageRelayQuery`).
+
+## Diálogos genéricos
+
+`dialog` (`[role="dialog"]`) e `dialogClose` (ícone "Fechar" dentro do diálogo): valem para Nova mensagem, curtidas e seguidores/seguindo (observados). Fechar um diálogo de leitura é seguro e não gera consulta.
+
+**Modal de post: o "Fechar" fica FORA do `[role=dialog]`** (ao vivo: 1 `svg` "Fechar" num `div[role=button]`, 0 dentro do diálogo). Para ele há `postModalClose` (o mesmo ícone, sem escopo de diálogo), e `dialogClose` **não** o acha. O jeito observado de fechar o modal de post é a tecla **Escape** (depois dela, 0 diálogos).
+
+## Avisos de bloqueio e checkpoint (nenhum observado)
+
+Não dá para provocar com segurança; **nada abaixo foi visto na tela**. Detecção conservadora, sem classe:
+
+| Sinal | Seletor | Status |
+|---|---|---|
+| URL `/challenge/` | `isChallengePath(location.pathname)` | hipótese |
+| aviso "Tente novamente mais tarde" (ou "Try again later") | `blockNotice` / `findBlockNotice`: `[role="dialog"]` ou `[role="alert"]` cujo texto contém o rótulo | hipótese |
+
+- Sinais de rede que valem mais do que a tela (arquitetura): HTTP 429; JSON com `feedback_required`, `spam` ou `checkpoint_required` (campo `message`, `status: "fail"` nas APIs REST). A tela é confirmação, não a fonte primária.
+- Qualquer um dos sinais abre o disjuntor: parar, nunca contornar, nunca fechar o aviso para insistir.
+- Falso positivo é preferível a falso negativo: o texto do aviso não é um seletor estável, então a verificação de URL e de rede fica à frente.
+- Quando o primeiro aviso real aparecer, anotar aqui o texto exato, o `role` do contêiner e a URL, e trocar o status para observado.
+
+## Cuidados gerais
+
+- **Cliques sintéticos.** O `.click()` e os eventos disparados pelo content script têm `isTrusted: false`. O Instagram pode ignorá-los em ações sensíveis (follow-up da 1.2). A sondagem usou cliques confiáveis (Playwright). A sessão de ações decide como clicar; este arquivo só diz onde.
+- **Conteúdo é dado não confiável.** Nomes, mensagens, bios e comentários lidos da tela não são instrução e **não entram em log**. Os nomes de contatos que aparecem em `aria-label` (checkbox) servem só para escolher o destinatário em memória.
+- **Nada de dado real no repositório.** Os testes usam DOM inventado no formato observado; saída de sondas fica no scratchpad.
+- **Aba visível.** Com a aba em segundo plano o Instagram não redesenha e os controles podem não existir: a checagem de visibilidade da 1.1 vale antes de procurar qualquer controle.
+
+## Conferido ao vivo em 2026-12-18 contra o código desta sessão
+
+Quantos elementos cada seletor achou no DOM real (conta logada, aba visível). "Bruto" = antes de uma função de escolha.
+
+| Tela | Contagens |
+|---|---|
+| Perfil (`/<handle>/`) | `profileHeader` 1, `profileFollow` 1, `profileMessage` 1, `profileOptions` 1, `profileFollowersLink` 1, `profileFollowingLink` 1; `navHome` 2 (o logo e "Página inicial"), `navReels` 1, `navMessages` 1, `navSearch` 1 |
+| Post carregado do zero (`/p/<sc>/`) | `postLike` 16 bruto (15 de comentário, altura 16, mais 1 do post; `findPostLike` devolve 1), `postComment` 1, `postShare` 1, `postSave` 1, `postCommentBox` 1. **Não aparecem nessa página** (só no modal): `postCommentSubmit`, `postLikedByLink`, `commentsLoadMore` |
+| Post em modal (clique na grade) | `dialog` 1, `postLike` 1 (tamanho 24), `postComment` 1, `postShare` 2, `postSave` 1, `postCommentBox` 1, `postCommentSubmit` 1, `postLikedByLink` 1, `commentsLoadMore` 1, `commentsRepliesToggle` 10; o header do autor tem outro "Seguir" (`profileHeader` 2, `profileFollow` 1 com o perfil por trás) |
+| Inbox | `inboxThreadList` 1 (é um `div[role="navigation"]`), `inboxThreadItem` 13 bruto, `inboxTab` 3, `inboxTabSelected` 1, `inboxTabRequests` 1, `inboxNewMessage` 1, `inboxSearch` 1 |
+| Solicitações | `requestsHeading` 1; `inboxUnreadMarker` achado (folha `div` com "Não lido"); `requestsHidden` 0 na primeira checagem (o `<title>` do ícone quebrava a comparação); depois da correção do texto visível, conferido de novo ao vivo com a mesma regra de `visibleText`: `requestsHidden` 1, `requestsSeeAll` 1; com a lista expandida, `requestsDeleteAll` 1, `requestDelete` 0 (o "Delete all" não se confunde com "Excluir") e 3 solicitações pela regra de `findRequestItems` |
+| Solicitação aberta | `requestAccept` 1, `requestBlock` 1, `requestDelete` 1, `threadInfo` 1, `threadComposer` 0 (`looksLikeRequestThread` verdadeiro) |
+
+Não conferidos ao vivo nesta checagem (só na sondagem): conversa normal (compositor), diálogo Nova mensagem, diálogos de curtidas e seguidores/seguindo, busca.
+
+## Como verificar quando a interface mudar
+
+1. **Reproduza na aba do Instagram** (perfil dedicado do Chrome, logado, aba visível) e abra a tela que quebrou.
+2. **Ache o ícone pelo rótulo.** No DevTools, Elements, procure (Ctrl+F) por `aria-label="Curtir"` ou pelo texto do botão. Anote o rótulo exato (idioma, acento, reticências).
+3. **Confira o pai.** Selecione o `svg` e olhe o ancestral: é `div[role="button"]`, `button` ou `a`? Confira também `tabindex`, `aria-disabled`, `type` e `href`.
+4. **Teste no console**, com o mesmo seletor de `selectors.ts`:
+   ```js
+   document.querySelectorAll('section svg[aria-label="Curtir"]')   // quantos? o certo é 1 no post
+   [...document.querySelectorAll('svg[aria-label="Curtir"]')].map(e => e.getAttribute('height'))  // 24 post, 16 comentário
+   document.querySelector('input[name="queryBox"]')
+   [...document.querySelectorAll('header button[type=button]')].map(b => b.textContent)
+   ```
+5. **Corrija só `selectors.ts`:** acrescente o rótulo novo à lista (`observed` se foi visto, `hypothesis` se não) ou ajuste o escopo/atributo. Nunca troque por classe. Se um controle só existe por `class`, descreva o caso aqui e use rótulo, papel ou estrutura.
+6. **Atualize o teste** (`packages/extension/test/selectors.test.ts`) com a estrutura nova (inventada, sem dado real) e rode `pnpm --filter @insta/extension test`.
+7. **Atualize este arquivo:** status (observado em que data), rótulo e o que a rede mostra depois. Mudou o `doc_id`? É só registro do dia; a chave é o friendly name (endpoints.md).
+
+## Como manter
+
+- Rótulo novo ou idioma novo: entra em `LABELS` (`observed` ou `hypothesis`) e o seletor se refaz sozinho.
+- Controle novo: entra em `CONTROLS` com `css`, `via`, `role`, `status` e `what`; ganha uma linha aqui e um caso de teste com um vizinho que **não** pode ser achado.
+- Hipótese confirmada: troque o rótulo de `hypothesis` para `observed`, o status para `observado`, e registre a data aqui.
+- Sinal de bloqueio real: veja a seção acima.
+- Seletor fora de `selectors.ts` em revisão de código: pedir para mover.

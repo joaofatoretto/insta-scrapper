@@ -1,0 +1,60 @@
+{
+  "data": {
+    "xdt_api__v1__fbsearch__topsearch_connection": {
+      "hashtags": [],
+      "inform_module": null,
+      "places": [],
+      "rank_token": "rank-inventado",
+      "see_more": null,
+      "users": [
+        {
+          "position": 0,
+          "user": {
+            "ai_agent_owner_username": null,
+            "full_name": "Conta Exemplo 1",
+            "hd_profile_pic_url_info": {
+              "url": "https://cdn.example/perfil1-hd.jpg"
+            },
+            "id": "1000000001",
+            "is_unpublished": false,
+            "is_verified": true,
+            "live_broadcast_id": null,
+            "pk": "1000000001",
+            "profile_pic_url": "https://cdn.example/perfil1.jpg",
+            "search_social_context": "",
+            "search_social_context_snippet_type": "none",
+            "unseen_count": 0,
+            "username": "conta_exemplo_1"
+          }
+        },
+        {
+          "position": 1,
+          "user": {
+            "ai_agent_owner_username": null,
+            "full_name": "Conta Exemplo 2",
+            "hd_profile_pic_url_info": {
+              "url": "https://cdn.example/perfil2-hd.jpg"
+            },
+            "id": "1000000002",
+            "is_unpublished": false,
+            "is_verified": false,
+            "live_broadcast_id": null,
+            "pk": "1000000002",
+            "profile_pic_url": "https://cdn.example/perfil2.jpg",
+            "search_social_context": "",
+            "search_social_context_snippet_type": "none",
+            "unseen_count": 0,
+            "username": "conta_exemplo_2"
+          }
+        }
+      ]
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

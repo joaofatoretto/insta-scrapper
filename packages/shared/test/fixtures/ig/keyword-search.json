@@ -1,0 +1,209 @@
+{
+  "data": {
+    "xdt_fbsearch__top_serp_graphql": {
+      "edges": [
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTTopSerpMediaGrid",
+            "items": [
+              {
+                "__typename": "XDTMediaDict",
+                "accessibility_caption": null,
+                "caption": {
+                  "text": "Post da busca 1 #tag_exemplo"
+                },
+                "carousel_media": null,
+                "carousel_media_count": null,
+                "code": "EXEMPLOKW1",
+                "comment_count": 1,
+                "comments_disabled": null,
+                "has_audio": null,
+                "id": "3000000000000000301_1000000005",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1350,
+                      "url": "https://cdn.example/busca1-1080.jpg",
+                      "width": 1080
+                    },
+                    {
+                      "height": 675,
+                      "url": "https://cdn.example/busca1-540.jpg",
+                      "width": 540
+                    }
+                  ]
+                },
+                "is_dash_eligible": null,
+                "like_and_view_counts_disabled": false,
+                "like_count": 10,
+                "media_type": 1,
+                "number_of_qualities": null,
+                "organic_tracking_token": "token-inventado",
+                "original_height": 1350,
+                "original_width": 1080,
+                "pk": "3000000000000000301",
+                "product_type": "feed",
+                "taken_at": 1765000201,
+                "user": {
+                  "full_name": "Conta Exemplo 5",
+                  "id": "1000000005",
+                  "is_private": false,
+                  "is_verified": false,
+                  "pk": "1000000005",
+                  "profile_pic_url": "https://cdn.example/perfil5.jpg",
+                  "username": "conta_exemplo_5"
+                },
+                "video_dash_manifest": null,
+                "video_versions": null,
+                "view_count": null
+              },
+              {
+                "__typename": "XDTMediaDict",
+                "accessibility_caption": null,
+                "caption": {
+                  "text": "Post da busca 2 #tag_exemplo"
+                },
+                "carousel_media": null,
+                "carousel_media_count": null,
+                "code": "EXEMPLOKW2",
+                "comment_count": 2,
+                "comments_disabled": null,
+                "has_audio": true,
+                "id": "3000000000000000302_1000000005",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1350,
+                      "url": "https://cdn.example/busca2-1080.jpg",
+                      "width": 1080
+                    },
+                    {
+                      "height": 675,
+                      "url": "https://cdn.example/busca2-540.jpg",
+                      "width": 540
+                    }
+                  ]
+                },
+                "is_dash_eligible": null,
+                "like_and_view_counts_disabled": false,
+                "like_count": 20,
+                "media_type": 2,
+                "number_of_qualities": null,
+                "organic_tracking_token": "token-inventado",
+                "original_height": 1350,
+                "original_width": 1080,
+                "pk": "3000000000000000302",
+                "product_type": "clips",
+                "taken_at": 1765000202,
+                "user": {
+                  "full_name": "Conta Exemplo 5",
+                  "id": "1000000005",
+                  "is_private": false,
+                  "is_verified": false,
+                  "pk": "1000000005",
+                  "profile_pic_url": "https://cdn.example/perfil5.jpg",
+                  "username": "conta_exemplo_5"
+                },
+                "video_dash_manifest": null,
+                "video_versions": [
+                  {
+                    "height": 1280,
+                    "type": 101,
+                    "url": "https://cdn.example/busca2-720.mp4",
+                    "width": 720
+                  },
+                  {
+                    "height": 640,
+                    "type": 103,
+                    "url": "https://cdn.example/busca2-360.mp4",
+                    "width": 360
+                  }
+                ],
+                "view_count": null
+              }
+            ],
+            "rank_token": "rank-inventado"
+          }
+        },
+        {
+          "cursor": "cursor_inventado_kw",
+          "node": {
+            "__typename": "XDTTopSerpMediaGrid",
+            "items": [
+              {
+                "__typename": "XDTMediaDict",
+                "accessibility_caption": null,
+                "caption": {
+                  "text": "Post da busca 3 #tag_exemplo"
+                },
+                "carousel_media": null,
+                "carousel_media_count": null,
+                "code": "EXEMPLOKW3",
+                "comment_count": 3,
+                "comments_disabled": null,
+                "has_audio": null,
+                "id": "3000000000000000303_1000000005",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1350,
+                      "url": "https://cdn.example/busca3-1080.jpg",
+                      "width": 1080
+                    },
+                    {
+                      "height": 675,
+                      "url": "https://cdn.example/busca3-540.jpg",
+                      "width": 540
+                    }
+                  ]
+                },
+                "is_dash_eligible": null,
+                "like_and_view_counts_disabled": false,
+                "like_count": 30,
+                "media_type": 1,
+                "number_of_qualities": null,
+                "organic_tracking_token": "token-inventado",
+                "original_height": 1350,
+                "original_width": 1080,
+                "pk": "3000000000000000303",
+                "product_type": "feed",
+                "taken_at": 1765000203,
+                "user": {
+                  "full_name": "Conta Exemplo 5",
+                  "id": "1000000005",
+                  "is_private": false,
+                  "is_verified": false,
+                  "pk": "1000000005",
+                  "profile_pic_url": "https://cdn.example/perfil5.jpg",
+                  "username": "conta_exemplo_5"
+                },
+                "video_dash_manifest": null,
+                "video_versions": null,
+                "view_count": null
+              }
+            ],
+            "rank_token": "rank-inventado"
+          }
+        }
+      ],
+      "page_info": {
+        "end_cursor": "cursor_inventado_kw",
+        "has_next_page": true
+      }
+    },
+    "xdt_viewer": {
+      "user": {
+        "hide_like_and_view_counts": false,
+        "id": "1000000099"
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

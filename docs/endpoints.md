@@ -1,0 +1,421 @@
+# Mapa de endpoints
+
+De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disparam a resposta, requisição, caminho no JSON, paginação, limites e o que muda logado ou não. Medido numa conta real logada em **2026-12-18** (sessão 1.3), pelo hook de captura de rede (`pnpm net-probe`, só a forma: chaves, tipos e tamanhos de lista, nunca valores).
+
+> **Aviso.** O Instagram muda doc_ids, nomes de campo e caminhos sem aviso. O **friendly name** (`fb_api_req_friendly_name`) e o caminho em `data.<raiz>` são a chave estável; o **doc_id é só o registro do dia** (visto em 2026-12-18) e pode ter mudado quando você ler isto. Quem reconhece a resposta é o parser, por friendly name ou URL, nunca por doc_id.
+>
+> O formato só é conhecido por `packages/shared/src/ig/` (ver [Parsers](#parsers)). Seletores de tela ficam em `docs/dom-map.md` e `packages/extension/src/selectors.ts`.
+>
+> Nada aqui é dado real: ids, handles, shortcodes e URLs de CDN aparecem como `<handle>`, `<user_id>`, `<media_id>`, `<shortcode>`, `<thread_id>`. Conteúdo do Instagram (legendas, bios, comentários, DMs) é dado não confiável.
+
+## Índice
+1. [Transporte e convenções](#transporte-e-convenções)
+2. [Resumo: dado → resposta](#resumo-dado--resposta)
+3. [Perfil (User)](#perfil-user)
+4. [Posts de uma conta](#posts-de-uma-conta)
+5. [Reels de uma conta](#reels-de-uma-conta)
+6. [Post e reel por shortcode](#post-e-reel-por-shortcode)
+7. [Feed de reels (`/reels/<shortcode>/`)](#feed-de-reels-reelsshortcode)
+8. [Campos de mídia e contagens de visualização](#campos-de-mídia-e-contagens-de-visualização)
+9. [Comentários](#comentários)
+10. [Respostas a comentários](#respostas-a-comentários)
+11. [Curtidas](#curtidas)
+12. [Seguidores](#seguidores)
+13. [Seguindo](#seguindo)
+14. [Hashtag](#hashtag)
+15. [Busca](#busca)
+16. [Explorar](#explorar)
+17. [Cartão de perfil (hover)](#cartão-de-perfil-hover)
+18. [DMs: inbox, conversa e solicitações](#dms-inbox-conversa-e-solicitações)
+19. [Ruído comum a toda página](#ruído-comum-a-toda-página)
+20. [Dados embutidos no HTML](#dados-embutidos-no-html)
+21. [Limites observados](#limites-observados)
+22. [Logado e deslogado](#logado-e-deslogado)
+23. [Sinais de bloqueio](#sinais-de-bloqueio)
+24. [Parsers](#parsers)
+25. [Como atualizar](#como-atualizar)
+26. [Não observado](#não-observado)
+
+## Transporte e convenções
+- **GraphQL:** `POST /api/graphql` (quase tudo) ou `POST /graphql/query` (feed `PolarisFeedTimelineRootV2Query`, anúncios de reels `PolarisClipsAdsPoolQuery`). Corpo `application/x-www-form-urlencoded` com `av, dpr, fb_api_caller_class, fb_api_req_friendly_name, server_timestamps, variables` (JSON), `doc_id` e tokens de sessão (`fb_dtsg`, `lsd`, `jazoest`, campos `__*`). O hook lê o doc_id e o friendly name (header `x-fb-friendly-name` e corpo).
+- **Envelope GraphQL:** `{ data: {...}, extensions: { is_final, server_metadata: { request_start_time_ms, time_at_flush_ms } } }`. Todas as respostas vistas são JSON simples (sem ndjson, sem prefixo `for (;;);`).
+- **REST:** `GET /api/v1/...` (comentários, respostas, seguidores, seguindo, explorar) e `POST /api/v1/friendships/show_many/`. Resposta com `status: "ok"`.
+- **Ids:** `pk` e `id` são strings numéricas (`<user_id>`, `<media_id>`). Exceções vistas: `user.pk` e `user_id` em comentários podem vir como inteiro **ou** string, e `caption.user.pk` como inteiro. Parsers devem aceitar os dois e normalizar para string.
+- **Datas:** `taken_at`, `created_at` e similares são inteiros (epoch; unidade não registrada na sondagem, conferir na fixture). Em DMs, `timestamp_ms` é **string** em milissegundos.
+- **Abreviações nas tabelas:** `conn` = `data.xdt_api__v1__feed__user_timeline_graphql_connection`; `clips` = `data.fetch__XDTUserDict.clips_connection`; `web_info` = `xdt_api__v1__media__shortcode__web_info`; `[]` = lista; `{...}` = objeto. Campo `null` num lugar e objeto noutro é comum: todo campo é opcional para o parser.
+- **Variáveis:** só os **nomes** foram registrados; os valores não (exceto onde escrito). Variável marcada "(inferido)" não foi vista na requisição.
+- Nenhum handle aparece em caminho de API capturado: o handle só está na URL da página.
+
+## Resumo: dado → resposta
+
+| Dado | Tela e ação | Resposta (friendly name ou URL) | doc_id (2026-12-18) | Parser |
+|---|---|---|---|---|
+| Perfil (User) | abrir `/<handle>/` | `PolarisProfilePageContentQuery` | 29442174885450179 | `parseProfilePage` |
+| Posts de uma conta, 1ª página | abrir `/<handle>/` | `PolarisProfilePostsQuery` | 29697783906507096 | `parseUserTimeline` |
+| Posts, páginas seguintes | rolar a grade | `PolarisProfilePostsTabContentQuery_connection` | 29362587573390434 | `parseUserTimeline` |
+| Reels de uma conta, 1ª página | clicar na aba Reels (`/<handle>/reels/`) | `PolarisProfileReelsTabContentQuery` | 29591637413831202 | `parseUserClips` |
+| Reels, páginas seguintes | rolar a aba | `PolarisProfileReelsTabContentQuery_connection` | 30449546781305106 | `parseUserClips` |
+| Post por shortcode (modal) | clicar num item da grade (URL vira `/p/<shortcode>/`) | `PolarisPostActionLoadPostQueryShortcodeQuery` | 29435611339423810 | `parseMediaInfo` |
+| Post por shortcode (carga do zero) | `goto`/F5 em `/p/<shortcode>/` | **embutido no HTML**: `xdt_api__v1__media__shortcode__web_info` | n/a | `parseMediaInfo` |
+| Reel por shortcode (carga do zero) | `goto`/F5 em `/reel/<shortcode>/` (vira `/reels/<shortcode>/`) | **embutido no HTML**: `xdt_api__v1__clips__home__connection_v2` | n/a | `parseClipsFeed` |
+| Mais reels do feed de reels | rolar `/reels/<shortcode>/` | `PolarisClipsTabDesktopPaginationQuery` | 29513735508236584 | `parseClipsFeed` |
+| Comentários | abrir o post; botão "Carregar mais comentários" | `GET /api/v1/media/<media_id>/comments/` | n/a | `parseComments` |
+| Respostas | botão "Ver respostas (N)" | `GET /api/v1/media/<media_id>/comments/<comment_id>/child_comments/` | n/a | `parseChildComments` |
+| Curtidas | link "N curtidas" no post | `PolarisPostLikedByListDialogQuery` | 28992206833783970 | `parseLikers` |
+| Seguidores | link "N seguidores" no perfil | `GET /api/v1/friendships/<user_id>/followers/` | n/a | `parseFriendships` |
+| Seguindo | link "N seguindo" no perfil | `GET /api/v1/friendships/<user_id>/following/` | n/a | `parseFriendships` |
+| Estado de seguir de uma página de usuários | automático a cada página de seguidores/seguindo | `POST /api/v1/friendships/show_many/` | n/a | sem parser |
+| Hashtag | abrir `/explore/tags/<tag>/` (redireciona) | `PolarisKeywordSearchExplorePageRelayQuery` | 29404914069173580 | `parseKeywordSearch` |
+| Hashtag, páginas seguintes | rolar | `PolarisKeywordSearchExplorePageRelayPaginationQuery` | 30789496420650397 | `parseKeywordSearch` |
+| Busca por palavra (página de resultados) | `/explore/search/keyword/?q=<termo>` | mesmas duas acima | idem | `parseKeywordSearch` |
+| Busca (caixa, sugestões ao digitar) | digitar na caixa "Pesquisar" | `PolarisSearchBoxRefetchableQuery` | 27706427925724183 | `parseTopSearch` |
+| Buscas recentes | focar a caixa | `PolarisSearchNullStateQuery` | 38466302779627407 | sem parser |
+| Explorar | abrir `/explore/` | `GET /api/v1/discover/topical_explore/` | n/a | sem parser |
+| Cartão de perfil | passar o mouse num nome | `PolarisUserHoverCardContentV2Query` | 28949219061332276 | `parseUserHoverCard` |
+| Inbox | abrir `/direct/inbox/` | `PolarisDirectInboxQuery` + `IGDThreadDetailQuery` por conversa | 41975842702002867 / 29373939912287140 | sem parser (só mapa) |
+| Conversa | abrir `/direct/t/<thread_id>/` | `IGDThreadDetailQuery` (já pré-carregado pelo inbox) | 29373939912287140 | sem parser (só mapa) |
+| Solicitações de mensagem | aba "Pedidos" (`/direct/requests/`) | `PolarisDirectMessageRequestQuery`, `IGDMessageRequestOlderRequestsListOffMsysQuery` | 29868172466152931 / 28689216734086175 | sem parser (só mapa) |
+
+## Perfil (User)
+- **Tela:** abrir `/<handle>/` (por `goto`/F5 ou clicando num link). **Nada do perfil vem embutido no HTML** (nenhum `follower_count` no HTML): a consulta sempre passa pela rede.
+- **Requisição:** `PolarisProfilePageContentQuery`, variáveis `id` (o `<user_id>`), `enable_integrity_filters`.
+- **Raiz:** `data.user` (o usuário) e `data.viewer.user` (a conta logada; ignorar).
+- **Campos principais** (todos em `data.user`):
+
+| Campo | Tipo | Observação |
+|---|---|---|
+| `pk`, `id` | string | mesmo valor (`<user_id>`) |
+| `username`, `full_name`, `biography` | string | bio é conteúdo não confiável; `biography_with_entities.entities[]` traz menções e links |
+| `follower_count`, `following_count`, `media_count`, `total_clips_count` | inteiro | |
+| `is_private`, `is_verified`, `is_business`, `is_professional_account`, `is_memorialized` | boolean (`is_professional_account` veio `null`) | |
+| `account_type` | inteiro | significado dos valores não registrado |
+| `category` | string | |
+| `external_url`, `external_lynx_url`, `bio_links[]` | string, lista | `bio_links[]`: `link_id`, `link_type`, `title`, `url`, `lynx_url`, `is_pinned` |
+| `profile_pic_url`, `hd_profile_pic_url_info.url` | string | URL de CDN, expira |
+| `friendship_status` | objeto | `following`, `followed_by`, `blocking`, `incoming_request`, `outgoing_request`, `is_bestie`, `is_restricted`, `muting`, ...: **depende de quem está logado** |
+| `mutual_followers_count`, `profile_context_facepile_users[]` | inteiro, lista | dependem de quem está logado |
+| `city_name`, `address_street`, `zip` | string | contas comerciais |
+| `latest_reel_media`, `latest_besties_reel_media` | inteiro | |
+
+- **Paginação:** não há.
+- **Junto na mesma navegação (úteis ou ruído):** `PolarisProfilePostsQuery` (primeira página da grade, ver [Posts](#posts-de-uma-conta)); `PolarisProfileStoryHighlightsTrayContentQuery` (doc 29801247896135976; vars `first`, `user_id`; `data.highlights.edges[].node` = `id`, `title`, `cover_media.cropped_image_version.url`, `user.{id,username}`; 7 destaques vistos; `page_info.end_cursor` veio `null`); `PolarisProfileSuggestedUsersWithPreloadableQuery` (doc 27929823133325729; vars `module`, `target_id`; `data.xdt_api__v1__discover__chaining.users[]`, 0 ou 76 itens, ruído); `PolarisProfileNoteBubbleQuery`, `PolarisSchoolPartnerProfileBadgeQuery`, `PolarisProfileDirectOrPartnershipInboxMessageEligibilityQuery` (ruído).
+- **Logado/deslogado:** tudo observado logado. `friendship_status` e contagens de relação dependem do usuário logado.
+
+## Posts de uma conta
+- **Tela e ação:** abrir `/<handle>/` (aba Publicações, a padrão) traz a primeira página; **rolar a grade com a roda do mouse** (passos de 700 a 1000 px a cada 2 a 3,5 s) traz as seguintes. 6 rolagens = 6 páginas. Voltar à aba Publicações pela SPA **não refaz** a consulta (cache do Relay).
+- **Requisições:**
+
+| Página | Friendly name (doc_id) | Variáveis |
+|---|---|---|
+| 1ª | `PolarisProfilePostsQuery` (29697783906507096) | `username`, `data{count, include_reel_media_seen_timestamp, include_relationship_info, latest_besties_reel_media, latest_reel_media}` |
+| seguintes | `PolarisProfilePostsTabContentQuery_connection` (29362587573390434) | `after`, `before`, `first`, `last`, `username`, `data{...}` (igual), `include_multi_captions`, `pass_links_in_media_enabled`, `pass_product_tag_indicator_enabled` |
+
+- **Raiz:** `data.xdt_api__v1__feed__user_timeline_graphql_connection`.
+- **Itens:** `<raiz>.edges[].node` (uma mídia, ver [Campos de mídia](#campos-de-mídia-e-contagens-de-visualização)); `edges[].cursor` vem `null`; `node.__typename` é string.
+- **Cursor:** `<raiz>.page_info.end_cursor` (string) e `has_next_page` (boolean); `has_previous_page` e `start_cursor` também vêm. A próxima página usa a variável **`after`** = `end_cursor` (variável do pedido da tela; valores não registrados).
+- **Tamanho de página:** 12 itens nas duas consultas.
+- **Particularidades:** `node.timeline_pinned_user_ids[]` indica fixados; `node.associated_clip_medias[]` (quando existe) carrega `play_count` do reel associado; `node.clips_metadata` é objeto em reels e `null` em posts comuns; `node.longform_clip_metadata.longform_media` traz `code`, `id`, `longform_title`, `video_duration`.
+- **Logado/deslogado:** observado só logado. Conta privada não seguida: não observado.
+
+## Reels de uma conta
+- **Tela e ação:** em `/<handle>/`, clicar na aba **Reels** (`/<handle>/reels/`) traz a primeira página; rolar traz as seguintes, **uma página por rolagem**.
+- **Requisições:** `PolarisProfileReelsTabContentQuery` (29591637413831202) na 1ª; `PolarisProfileReelsTabContentQuery_connection` (30449546781305106) nas seguintes. Nomes das variáveis não registrados; por analogia com a grade, o cursor entra em `after` (inferido).
+- **Raiz:** `data.fetch__XDTUserDict.clips_connection`.
+- **Itens:** `clips_connection.edges[].node.media` (mídia). `edges[].cursor` vem `null`.
+- **Cursor:** `clips_connection.page_info.end_cursor` e `has_next_page`.
+- **Tamanho de página:** 12 itens na 1ª; 5 nas seguintes (valores vistos).
+- **Contagem de visualizações:** `media.play_count` (inteiro). `view_count` e `combined_view_count` vêm `null` aqui.
+- **Logado/deslogado:** só logado observado.
+
+## Post e reel por shortcode
+- **Dois caminhos para a mesma forma:**
+  1. **Pela rede (modal da grade):** clicar num item da grade abre o modal e a URL vira `/p/<shortcode>/`. Dispara `PolarisPostActionLoadPostQueryShortcodeQuery` (doc 29435611339423810). Um reel aberto da grade do perfil também abre o modal `/p/<shortcode>/` com a **mesma consulta**. Variáveis não registradas.
+  2. **Embutido no HTML (carga do zero):** `goto` ou F5 em `/p/<shortcode>/`: a mídia **não passa pela rede**, vem no HTML (ver [Dados embutidos](#dados-embutidos-no-html)). A forma é a mesma da resposta GraphQL.
+- **Raiz:** `data.xdt_api__v1__media__shortcode__web_info.items[]`; **`items[0]`** é a mídia (lista de 1 item).
+- **Campos:** os de [Campos de mídia](#campos-de-mídia-e-contagens-de-visualização), mais `owner` (`username`, `full_name`, `is_verified`, `is_private`, `profile_pic_url`) além de `user`; `carousel_media[]` (cada filho com `pk`, `id`, `media_type`, `image_versions2`, `video_versions`, `usertags`), `carousel_media_count`, `usertags.in[].user`, `coauthor_producers[]`, `location`, `clips_metadata`, `has_audio`, `accessibility_caption`.
+- **Paginação:** não há. Os comentários vêm em outra chamada ([Comentários](#comentários)): ao abrir o post, a primeira página (`GET .../comments/?can_support_threading&permalink_enabled`) chega junto.
+- **Atenção:** nas respostas vistas, `view_count` veio `null`, não houve `play_count` nem `video_duration`, e o item sondado era um carrossel. Contagem de visualização de um **reel** por esta consulta: não observada.
+- **Logado/deslogado:** observado só logado (`has_liked` e `friendship_status` dependem de quem está logado). Chamada direta deste endpoint dentro do orçamento `direct_call`: não testada nesta sessão.
+
+## Feed de reels (`/reels/<shortcode>/`)
+- **Tela:** `goto` ou F5 em `/reel/<shortcode>/` **redireciona para `/reels/<shortcode>/`** (feed vertical de reels, o reel pedido primeiro).
+- **Primeiro lote:** **embutido no HTML**, raiz `data.xdt_api__v1__clips__home__connection_v2` (preloads `PolarisClipsTabDesktopContainerQuery` e `...SeedMediaQuery`); 2 itens na carga observada.
+- **Lotes seguintes:** `PolarisClipsTabDesktopPaginationQuery` (doc 29513735508236584), mesma raiz e mesma forma; 13 itens por lote visto. Junto vem `PolarisClipsAdsPoolQuery` (doc 40678618108420449, `POST /graphql/query`, anúncios, ruído). A resposta de paginação traz `extensions.all_video_dash_prefetch_representations[]` (prefetch do player, ruído).
+- **Itens:** `edges[].node.media` (mídia); aqui `edges[].cursor` vem **string** (na grade de perfil vem `null`).
+- **Cursor:** `page_info.end_cursor`, `has_next_page`, `has_previous_page`, `start_cursor` (`null`). Variável que recebe o cursor: não registrada.
+- **Contagem de visualizações:** `media.view_count` (número ou `null`); **não há `play_count`** neste feed. Também não há `video_duration`.
+- **Campos próprios deste feed:** `media.user.{pk,id,username,full_name,is_verified,is_private,profile_pic_url,profile_pic_url_hd}`, `media.clips_metadata` (música e som original), `media.has_audio`, `media.video_dash_manifest`, `media.inventory_source` (distingue conteúdo de anúncio, valores não registrados).
+- **Vídeo:** toca com o hook ativo (fonte `blob:`/MSE) com a aba visível; a URL baixável está em `media.video_versions[].url`.
+
+## Campos de mídia e contagens de visualização
+Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as respostas acima. O parser normaliza para `Post`/`Media`.
+
+| Campo | Caminho na mídia | Observação |
+|---|---|---|
+| id | `pk` (= `id`) | string |
+| shortcode | `code` | string; é o que vai na URL |
+| tipo | `media_type` (inteiro), `product_type` (string) | mapeamento dos valores não registrado; `product_type` distingue reel (clips) de post comum |
+| data | `taken_at` | inteiro |
+| legenda | `caption.text` | `caption` pode ser `null`; `caption.pk`, `caption.created_at` |
+| curtidas | `like_count` | inteiro; `like_and_view_counts_disabled` (boolean) e `hidden_likes_string_variant` indicam contagem oculta |
+| comentários | `comment_count` | inteiro; `comments_disabled` costuma vir `null` |
+| autor | `user.{pk,id,username,full_name,is_verified,is_private,profile_pic_url}` | em perfil: `owner_id.{id,pk}`; em shortcode também `owner` |
+| co-autores | `coauthor_producers[].{pk,id,username,full_name,is_verified}` | |
+| marcados | `usertags.in[].user.{pk,id,username,full_name}` | `usertags` pode ser `null` |
+| imagem | `image_versions2.candidates[].{url,width,height}` | várias resoluções; URL de CDN expira |
+| vídeo | `video_versions[].{url,type,width,height}`, `video_dash_manifest` | `null` em foto |
+| carrossel | `carousel_media[]` (`pk`, `id`, `media_type`, `image_versions2`, `video_versions`), `carousel_media_count` | `carousel_media` é `null` fora de carrossel |
+| dimensões | `original_width`, `original_height` | |
+| áudio | `has_audio`, `clips_metadata.original_sound_info.{original_audio_title,ig_artist.username}`, `clips_metadata.music_info.music_asset_info.{title,display_artist}` | `clips_metadata` é `null` fora de reels |
+| local | `location.{pk,name,lat,lng}` | `null` quando não há |
+| acessibilidade | `accessibility_caption` | |
+| parceria paga | `is_paid_partnership` | |
+| estado do viewer | `has_liked` | depende de quem está logado |
+
+**Contagem de visualizações varia por tela** (parser deve tentar na ordem e aceitar `null`):
+
+| Resposta | Campo com a contagem | Notas |
+|---|---|---|
+| Aba de reels do perfil | `play_count` (inteiro) | `view_count` e `combined_view_count` vêm `null`; sem `video_duration` |
+| Grade de posts do perfil | `view_count` (inteiro ou `null`), `combined_view_count` (inteiro ou `null`) | `video_duration` (número ou `null`); `associated_clip_medias[].play_count` |
+| Feed de reels (embutido e paginação) | `view_count` (número ou `null`) | sem `play_count`, sem `video_duration` |
+| Post por shortcode | `view_count` veio `null` | sem `play_count`; item sondado era carrossel |
+| Busca por palavra/hashtag | `view_count` veio `null` | |
+| Explorar | `play_count`, `ig_play_count`, `fb_play_count` (inteiros) | `video_duration` (número) |
+
+## Comentários
+- **Tela e ação:** abrir o post (modal ou página). A primeira página chega com o post. **"Carregar mais comentários"** (botão com ícone de aria-label "Carregar mais comentários") pede as seguintes; **rolar dentro do modal não pagina**: é o botão.
+- **Requisição:** `GET /api/v1/media/<media_id>/comments/`.
+
+| Página | Parâmetros de query (nomes) |
+|---|---|
+| 1ª | `can_support_threading`, `permalink_enabled` |
+| seguintes | `can_support_threading`, `min_id`, `sort_order` (valores não registrados) |
+
+- **Itens:** `comments[]`; 15 por página (visto nas duas formas).
+- **Cursor:** `next_min_id` (string) da resposta anterior vira o parâmetro **`min_id`**; `has_more_comments` (boolean) diz se há mais. `has_more_headload_comments` também vem.
+- **Campos do comentário** (`comments[]`):
+
+| Campo | Observação |
+|---|---|
+| `pk` | id do comentário (string) |
+| `text` | conteúdo não confiável |
+| `created_at`, `created_at_utc` | inteiros |
+| `comment_like_count` | inteiro |
+| `child_comment_count` | inteiro; quantas respostas existem |
+| `user.{pk,id,username,full_name,is_verified,is_private,profile_pic_url}` | `user.pk`: inteiro ou string |
+| `user_id` | inteiro ou string |
+| `media_id` | string |
+| `status`, `type`, `content_type` | |
+| `has_liked_comment` | depende de quem está logado |
+| `preview_child_comments[]` | prévia de respostas, mesma forma do comentário + `parent_comment_id`, `replied_to_comment_id` |
+| `next_min_child_cursor`, `next_max_child_cursor`, `has_more_head_child_comments`, `has_more_tail_child_comments`, `num_head_child_comments`, `num_tail_child_comments` | usados para as respostas |
+
+- **Topo da resposta:** `comments[]`, `comment_count`, `caption{...}` (a legenda como comentário, `caption.user.pk` é inteiro), `has_more_comments`, `next_min_id`, `status`, `threading_enabled`, `is_ranked`, `sort_options[]`, `filter_options[]`; a página de `min_id` também traz `sort_order`. O resto (`quick_response_emojis[]`, `ai_topic_filters[]`, ...) é ruído.
+- **Logado/deslogado:** só logado observado.
+
+## Respostas a comentários
+- **Tela e ação:** botão **"Ver respostas (N)"** sob um comentário com `child_comment_count > 0`.
+- **Requisição:** `GET /api/v1/media/<media_id>/comments/<comment_id>/child_comments/`, parâmetros `is_chronological`, `min_id`, `paging_direction` (valores não registrados).
+- **Itens:** `child_comments[]` (uma resposta vista na sondagem). Cada item tem a forma do comentário, mais `child_comment_index`, `parent_comment_id`, `replied_to_comment_id`.
+- **Cursor:** a resposta traz `has_more_head_child_comments` e `has_more_tail_child_comments` e **não traz campo de cursor próprio** no que foi visto. O valor de `min_id` vem, ao que tudo indica, de `comments[].next_min_child_cursor` do comentário pai (inferido, não conferido ao paginar).
+- **Topo:** `parent_comment{...}` (o pai), `child_comment_count`, `child_comments[]`, `is_ranked_replies`, `status`.
+- **Logado/deslogado:** só logado observado.
+
+## Curtidas
+- **Tela e ação:** no post, link **"N curtidas"** (`href` termina em `/liked_by/`); clicar abre um **diálogo sem mudar a URL**.
+- **Requisição:** `PolarisPostLikedByListDialogQuery` (doc 28992206833783970); variáveis não registradas.
+- **Raiz:** `data.fetch__XDTMediaDict`: `id` (a mídia) e `likers_connection`.
+- **Itens:** `likers_connection.edges[].node`: `pk`, `id`, `username`, `full_name`, `is_verified`, `profile_pic_url`, `hd_profile_pic_url_info.url`, `friendship_status{...}` (depende de quem está logado), `is_unpublished`; `edges[].latest_reel_media`. `likers_connection.fb_like_count` vem `null`.
+- **Paginação: não há.** Não existe `page_info` nem cursor e **rolar o diálogo não dispara nova chamada**.
+- **Limite observado:** **97 contas numa só resposta** para um post com cerca de 180 mil curtidas. A lista fica cortada; não há como obter todas. Parser e job devem registrar `truncated: true` em vez de supor lista completa.
+- **Logado/deslogado:** só logado observado.
+
+## Seguidores
+- **Tela e ação:** link **"N seguidores"** no cabeçalho do perfil (`a[role=link]`, `href="#"`); abre um diálogo.
+- **Requisição:** `GET /api/v1/friendships/<user_id>/followers/`, parâmetros `count`, `search_surface` (valores não registrados).
+- **Itens:** `users[]`: `pk`, `pk_id`, `id`, `username`, `full_name`, `is_private`, `is_verified`, `profile_pic_url`, `profile_pic_id`, `latest_reel_media`, `fbid_v2`, `strong_id__`, `has_anonymous_profile_picture`.
+- **Topo:** `status`, `big_list`, `page_size`, `has_more`, `should_limit_list_of_followers`, `should_limit_list_of_followings`, `follow_ranking_token`, `show_spam_follow_request_tab`, `use_clickable_see_more`.
+- **Estado de seguir:** cada página dispara `POST /api/v1/friendships/show_many/` com `friendship_statuses{<user_id>: {following, incoming_request, outgoing_request, is_bestie, is_feed_favorite, is_private, is_restricted, text_post_app_pre_following}}`. **As chaves do objeto são os ids numéricos** (mapa por chave, não lista). Também vem `status`, `status_code`.
+- **Cursor:** em perfil que você não segue a lista veio **cortada, sem `next_max_id`**: paginação de seguidores **não observada**. Por simetria com "seguindo", o cursor seria `next_max_id` → `max_id` (inferido).
+- **Limite observado:** perfil que você **não segue** → `should_limit_list_of_followers: true`, `has_more: false`, **45 usuários**, sem `next_max_id`. Perfil que você segue: não observado.
+- **Logado/deslogado:** só logado observado.
+
+## Seguindo
+- **Tela e ação:** link **"N seguindo"** no perfil; abre um diálogo; **rolar o diálogo** pede as páginas seguintes.
+- **Requisição:** `GET /api/v1/friendships/<user_id>/following/`: 1ª página com `count`; seguintes com `count` e `max_id`. Cada página dispara um `show_many` (ver acima).
+- **Itens:** `users[]`, mesma forma de seguidores, mais `is_favorite`.
+- **Topo:** igual ao de seguidores, mais `next_max_id` (string curta) e `hidden_following_account_count`.
+- **Cursor:** `next_max_id` da resposta anterior vira o parâmetro **`max_id`**; `has_more` diz se há mais.
+- **Tamanho de página:** **12**. `has_more: true`, `big_list: true`; 6 páginas observadas (1ª + 5 com `max_id`).
+- **Logado/deslogado:** só logado observado. `hidden_following_account_count` sugere que parte da lista pode não aparecer (significado exato não verificado).
+
+## Hashtag
+- **Tela e ação:** abrir `/explore/tags/<tag>/` **redireciona para `/explore/search/keyword/?q=%23<tag>`**. A hashtag é, portanto, uma busca por palavra.
+- **Requisições:** `PolarisKeywordSearchExplorePageRelayQuery` (29404914069173580) na 1ª; **rolando**, `PolarisKeywordSearchExplorePageRelayPaginationQuery` (30789496420650397), 3 páginas vistas. Mais `PolarisHashtagHeaderActionButtonsQuery` (35337906325853853; `data.fetch__XDTTagInfo.id` só traz o id da tag, serve ao botão de seguir hashtag). Variáveis do pedido da busca: não registradas.
+- **Raiz:** `data.xdt_fbsearch__top_serp_graphql`.
+- **Itens:** `edges[].node.items[]` — **cada `edge` é um grupo** de mídias (3 por edge, 8 edges por página visto, ou seja 24 mídias), com `edges[].node.rank_token`, `edges[].node.__typename`, `edges[].cursor` (string ou `null`). Cada item é uma mídia reduzida: `pk`, `id`, `code`, `media_type`, `product_type`, `taken_at`, `caption.text`, `like_count`, `comment_count`, `image_versions2`, `video_versions`, `carousel_media[]`, `carousel_media_count`, `user.{pk,id,username,full_name,is_verified,is_private,profile_pic_url}`, `organic_tracking_token`.
+- **Cursor:** `xdt_fbsearch__top_serp_graphql.page_info.end_cursor` e `has_next_page`. Variável que recebe o cursor: não registrada.
+- **Não há** contagem de visualização aqui (`view_count: null`), nem `owner`. A lista é "top" (ranqueada), não cronológica.
+- **Logado/deslogado:** só logado observado.
+
+## Busca
+Duas telas diferentes:
+
+1. **Página de resultados por palavra** (`/explore/search/keyword/?q=<termo>`): igual a [Hashtag](#hashtag) (mesmas duas consultas, `parseKeywordSearch`).
+2. **Caixa "Pesquisar"** (topo da página; o `input` é coberto por um `div[role=button]` que precisa do clique):
+   - ao **focar**: `PolarisSearchNullStateQuery` (doc 38466302779627407) → `data.xig_recent_searches.recent_searches[]` com `user{...}`, `hashtag`, `keyword`, `place` (os três últimos `null` no que foi visto);
+   - ao **digitar**: `PolarisSearchBoxRefetchableQuery` (doc 27706427925724183), uma chamada por tecla ou pausa → `data.xdt_api__v1__fbsearch__topsearch_connection`: `users[]` (5 vistos; cada um `{position, user{pk,id,username,full_name,is_verified,profile_pic_url,hd_profile_pic_url_info.url,search_social_context,search_social_context_snippet_type,unseen_count}}`), `hashtags[]`, `places[]` (**vazios** na sondagem: forma de hashtag e lugar **não observada**), `rank_token`, `see_more` (`null`), `inform_module` (`null`).
+   - **Paginação:** não há na caixa.
+- **Logado/deslogado:** só logado observado.
+
+## Explorar
+- **Tela e ação:** item "Pesquisa" da navegação leva a `/explore/` (grade do explorar).
+- **Requisição:** `GET /api/v1/discover/topical_explore/`.
+
+| Página | Parâmetros de query (nomes) |
+|---|---|
+| 1ª | `is_nonpersonalized_explore`, `is_prefetch`, `module` |
+| seguintes | `is_nonpersonalized_explore`, `is_prefetch`, `max_id`, `module`, `session_paging_token` |
+
+- **Itens:** `sectional_items[]` (4 na 1ª, 6 na seguinte). O conteúdo muda de lugar: 1ª página em `sectional_items[].layout_content.fill_items[].media` e `layout_content.one_by_two_item.clips.items[].media`; página seguinte em `layout_content.medias[].media` e `layout_content.medias[].clips.items[].media`. `explore_item_info` (`aspect_ratio`, `autoplay`, `num_columns`, `total_num_columns`), `layout_type`, `feed_type` descrevem o layout.
+- **Cursor:** `next_max_id` → `max_id`; `session_paging_token` é devolvido na resposta e reenviado; `more_available` (boolean); `rank_token`; `max_id`; `auto_load_more_enabled`.
+- **Mídia:** as da [tabela de campos](#campos-de-mídia-e-contagens-de-visualização); contagem em `play_count`/`ig_play_count`/`fb_play_count`.
+- **Topo restante (ruído):** `clusters[]`, `status`, `interests`, `tentpole_interest(s)`, `debug_info`, `overlay_info`.
+- **Sem parser nesta sessão.** Respostas grandes (cerca de 130 KB de forma). O conteúdo é personalizado/ranqueado e não serve a um dado do projeto por enquanto.
+- **Logado/deslogado:** só logado observado.
+
+## Cartão de perfil (hover)
+- **Tela e ação:** passar o mouse num nome ou avatar.
+- **Requisição:** `PolarisUserHoverCardContentV2Query` (doc 28949219061332276), variável `userID`.
+- **Raiz:** `data.xig_user_by_igid_v2`: `user_dict` (`pk`, `id`, `username`, `full_name`, `follower_count`, `following_count`, `media_count`, `is_private`, `is_verified`, `friendship_status{...}`, `profile_pic_url`) e `polaris_ordered_timeline_connection.edges[].node.media_dict` (`code`, `id`, `image_versions2.candidates[].url`: prévia das últimas mídias).
+- Traz contagens sem abrir o perfil completo; `parseUserHoverCard` normaliza `user_dict` para `User` (as mídias da prévia ficam de fora). Observado só logado.
+
+## DMs: inbox, conversa e solicitações
+Só mapa; **nenhuma mensagem foi enviada nem aceita** e nada foi digitado. Uma conversa já lida e antiga foi aberta sem mudar o estado de leitura; uma solicitação já lida foi aberta (o Instagram avisa que o remetente não sabe que você viu até você permitir). Texto de mensagem é dado não confiável e **nunca vai para log**.
+
+- **Transporte:** consultas de lista e conversa por GraphQL (`IGD*`, `PolarisDirect*`). **Mensagens em tempo real chegam por WebSocket/MQTT, que o hook não vê.** O que foi mapeado é só o carregamento.
+
+### Inbox
+- **Tela e ação:** clicar em "Mensagens" (`/direct/inbox/`).
+- **Requisições:** `PolarisDirectInboxQuery` (41975842702002867; variável `device_id_for_iris_subscription`, mais provedores `__relay_internal__pv__*`); `IGDThreadDetailQuery` (29373939912287140), **uma por conversa visível** (13 de pré-carga); `PolarisDirectInboxQPInterstitialQuery` (29270957789229065), `IGDThreadListHeaderAccountSwitcherOffMsysQuery` (27105976072392132), `useIGDSystemFolderUnreadThreadCountQuery`, `IGDInboxTrayQuery`, `PolarisViewerSettingsQuery` (ruído).
+- **Raiz:** `data.get_slide_mailbox_for_iris_subscription`: `threads_by_folder.edges[]` (13 conversas) e `threads_by_system_folder_and_ig_inbox_folder.edges[]`; `pinned_threads_v2[]`. A relação entre as duas listas e as abas "Primary"/"General" não foi verificada.
+- **Item** (`edges[].node.as_ig_direct_thread`): `thread_id`, `thread_key`, `thread_fbid`, `id`, `thread_title`, `is_group`, `named`, `is_muted`, `is_pin`, `marked_as_unread`, `folder`, `system_folder`, `messaging_folder_tag`, `last_activity_timestamp_ms` (string), `users[]` (`id`, `username`, `full_name`, `is_verified`, `profile_pic_url`, `friendship_status`), `usersWithoutViewer[].id`, `viewer.id`, `viewer_id`, `slide_read_receipts[]` (`participant_fbid`, `watermark_timestamp_ms`), e a última mensagem em `slide_messages.edges[].node`.
+- **Cursor:** `threads_by_folder.page_info.{end_cursor,has_next_page}` e, por conversa, `slide_messages.page_info`. Paginar a lista de conversas **não foi exercitado** (variável não registrada).
+- **Qual campo é o da URL:** `/direct/t/<thread_id>/`; qual dos ids (`thread_id`, `thread_key`, `thread_fbid`) é o do caminho não foi verificado. O id da conversa **não está no DOM da lista** (cada conversa é um `div[role=button]` sem link).
+
+### Conversa
+- **Tela e ação:** abrir `/direct/t/<thread_id>/`. Ao abrir uma conversa já pré-carregada **não há consulta nova de conteúdo**: ele veio no `IGDThreadDetailQuery` do inbox. Só chegam `IGDInboxHeaderOffMsysQuery`, `IGDSafetyNoticeOpportunityQuery`, `PolarisViewerSettingsQuery` (ruído).
+- **Raiz:** `data.get_slide_thread_nullable.as_ig_direct_thread`: campos de conversa como acima mais `admin_user_ids[]`, `pinned_messages[]`, `ig_thread_capabilities`, `reachability_status`, `thread_subtype`, `input_mode`.
+- **Mensagens:** `slide_messages.edges[].node` (1 a 11 por resposta visto): `id`, `message_id`, `offline_threading_id`, `timestamp_ms` (string), `sender_fbid`, `sender.{id,igid,name,user_dict.{username,full_name,id}}`, `text_body` (string ou `null`), `content.{__typename,text_body,text_fragments[]}`, `content_type`, `igd_snippet`, `reactions[]` (`reaction`, `sender_fbid`, `reaction_timestamp_ms`), `msg_reactions[]`, `replied_to_message_id`, `is_pinned`, `is_reported`, `igd_is_forwarded`, `is_ai_generated`, `tombstone_reason`.
+- **Mídia compartilhada** (post/reel enviado numa DM): `content.xma` (`target_url`, `target_id`, `title_text`, `caption_body_text`, `preview_image.url`, `preview_layout_type`, `cta_buttons[]`).
+- **Cursor de mensagens:** `slide_messages.page_info.{end_cursor,has_next_page,has_previous_page,start_cursor}`; carregar mensagens mais antigas não foi exercitado.
+- **Estado de leitura:** `marked_as_unread`, `slide_read_receipts[]`. Na lista, o texto "Não lido" aparece no DOM.
+
+### Solicitações de mensagem
+- **Tela e ação:** aba **"Pedidos"** (`/direct/requests/`, título "Pedidos de contato"); botão "Solicitações ocultas" leva às ocultas. A visão padrão só mostra pedidos dos **últimos 30 dias** (texto "Os pedidos feitos há mais de 30 dias não são exibidos."); o botão **"Ver todos"** expande os antigos. Na lista expandida aparece um botão **"Delete all <N>"** (em inglês) que apaga todas as solicitações: nunca clicar sem decisão do usuário (ver `docs/dom-map.md`).
+- **Requisições:** abrir a aba dispara `PolarisDirectMessageRequestQuery` (29868172466152931); **"Ver todos"** dispara `IGDMessageRequestOlderRequestsListOffMsysQuery` (28689216734086175); abrir uma solicitação (`/direct/t/<thread_id>/`) dispara `IGDThreadDetailQuery`.
+- **Raízes:** `PolarisDirectMessageRequestQuery` → `data.get_slide_mailbox_for_iris_subscription` **ou** `data.spamMailbox` (as duas raízes apareceram, a chave varia), cada uma com `threads_by_folder.edges[]` (**vazio** na sondagem), `older_requests.edges[].node.id` (1 no principal, 0 no spam). `IGDMessageRequestOlderRequestsListOffMsysQuery` → `data.fetch__SlideMailbox.threads_by_folder.edges[]` (3 conversas), mesma forma de conversa do inbox, com `page_info`.
+- **Cursor:** `threads_by_folder.page_info.{end_cursor,has_next_page}` (`end_cursor` veio `null` na consulta principal).
+- Solicitação aberta: sem compositor; botões "Bloquear", "Excluir" e "Accept" (em inglês).
+
+## Ruído comum a toda página
+Dispara em qualquer navegação; **ignorar** (o filtro do parser/captura não deve tratar como dado):
+
+| Friendly name ou URL | Para que serve |
+|---|---|
+| `PolarisFeedTimelineRootV2Query` (`POST /graphql/query`, 30119249694430012) | feed da home |
+| `PolarisStoriesV3TrayContainerQuery` (38657722893875056) | bandeja de stories |
+| `IGDBadgeCountOffMsysQuery` (28939180542359933), `IGDChatTabsJewelOffMsysQuery` (30197608969842732), `IGDOmniPickerNullStateListQuery` (27657376130569675) | contadores e atalhos de DM (não são o inbox; `IGDBadgeCount...` e `IGDChatTabsJewel...` trazem 13 `threads_by_folder.edges[]` do mailbox) |
+| `QuickPromotionSupportIGSchemaBatchFetchQuery` (28419746257701880) | promoções internas |
+| `PolarisAPIGetFrCookieQuery` (27399811883030165) | cookie |
+| `IGScreenTimeService3SyncCallback_syncMutation` (28932187919723925) | tempo de tela |
+| `logPolarisDirectImmersiveViewerExposureMutation` (29092924643669044) | log de exposição |
+| `POST /api/v1/web/<seg>/<seg>/` (ex.: `/api/v1/web/fxcal/ig_sso_users/`, contas do aparelho) | telemetria e contas vinculadas |
+| `PolarisProfileNoteBubbleQuery`, `PolarisSchoolPartnerProfileBadgeQuery`, `PolarisProfileDirectOrPartnershipInboxMessageEligibilityQuery`, `PolarisClipsAdsPoolQuery` | perfil e reels, ruído |
+
+Palavras de caminho novas vistas (para o filtro de endpoints da captura): `fxcal`, `ig_sso_users`, `topical_explore`; `discover`, `show_many` e `child_comments` já estavam.
+
+## Dados embutidos no HTML
+Em **carga do zero** (`goto`, F5 ou abrir o link em aba nova) alguns dados **não passam pela rede**: vêm no HTML em `<script type="application/json">`, na estrutura `require[...].__bbox.require[...].__bbox.result.data`, com a **mesma forma** da resposta GraphQL equivalente. O hook de rede **não vê** isso; é preciso ler o HTML (ou navegar pela SPA, que sempre usa a rede).
+
+| Página (carga do zero) | O que vem embutido | Raiz em `data` | Preloads |
+|---|---|---|---|
+| `/p/<shortcode>/` | a mídia | `xdt_api__v1__media__shortcode__web_info.items[0]` | `PolarisPostRootQuery` |
+| `/p/<shortcode>/` | primeira página de comentários e grade de mídias relacionadas | comentários: preload `PolarisPostCommentsContainerQuery`; grade: `xdt_api__v1__profile_timeline` (`PolarisDesktopPostPageRelatedMediaGridQuery`) | forma **não digerida** |
+| `/reel/<shortcode>/` → `/reels/<shortcode>/` | primeiros reels do feed | `xdt_api__v1__clips__home__connection_v2` | `PolarisClipsTabDesktopContainerQuery`, `PolarisClipsTabDesktopSeedMediaQuery` |
+| `/<handle>/` (perfil) | **nada** | n/a | n/a |
+
+- No JSON embutido os números são do JS (inteiro ou decimal): trate `number` sem supor inteiro.
+- **Navegação pela SPA** (clicar num link) **sempre** usa a rede: perfil, grade, modal de post, comentários.
+- Consequência para captura: para ler um post ou reel por shortcode, ou se **navega pela SPA** (clicando num link da grade ou da busca) e captura `PolarisPostActionLoadPostQueryShortcodeQuery`, ou se **lê o HTML** da carga do zero. Chamada direta ao endpoint (orçamento `direct_call`) não foi testada nesta sessão.
+
+## Limites observados
+
+| Dado | Limite | Como aparece |
+|---|---|---|
+| Curtidas | ~100 por post (97 numa só resposta, post com ~180 mil curtidas) | sem `page_info`; rolar o diálogo não pede mais; lista cortada |
+| Seguidores de quem você **não** segue | lista cortada em 45 | `should_limit_list_of_followers: true`, `has_more: false`, sem `next_max_id` |
+| Seguindo | 12 por página; paginável | `has_more: true`, `next_max_id` → `max_id`; 6 páginas lidas |
+| Comentários | 15 por página; paginável | botão "Carregar mais comentários"; `next_min_id` → `min_id` |
+| Posts de uma conta | 12 por página | `end_cursor` → `after` |
+| Reels de uma conta | 12 na 1ª, 5 nas seguintes | `end_cursor` |
+| Hashtag e busca por palavra | 8 grupos de 3 mídias por página (24); 3 páginas lidas | `end_cursor`; esgotamento não observado |
+| Caixa de busca | 5 usuários por consulta | sem paginação |
+| Feed de reels | 13 por lote | `end_cursor` |
+
+Fim real das listas (`has_next_page: false`) e profundidade máxima de paginação de posts, reels, hashtag e seguindo **não foram levadas ao fim** (ritmo humano, poucas páginas por tela). O teto de uma lista grande é desconhecido.
+
+## Logado e deslogado
+- **Tudo foi observado logado** (conta profissional; interface em pt-BR com alguns rótulos em inglês). **Deslogado não observado**: o Chrome recusou criar o contexto isolado (`Target.createBrowserContext: Not allowed`). Nada aqui afirma o que um visitante deslogado recebe.
+- **Dependem de quem está logado** (não são propriedades do alvo): `friendship_status` em qualquer `User`, `has_liked`, `has_liked_comment`, `mutual_followers_count`, `profile_context_facepile_users[]`, o corte de seguidores (`should_limit_list_of_followers`) e tudo de DMs.
+- **Exigem estar logado por natureza:** DMs (inbox, conversa, solicitações), buscas recentes, estado de seguir (`show_many`).
+- Conta privada, conta que bloqueou o usuário logado, mídia removida e post com comentários desligados: **não observados**.
+
+## Sinais de bloqueio
+**Não observados** (não dá para provocar com segurança). O que a arquitetura documenta, sem confirmação nesta sondagem: resposta HTTP **429**; JSON com `feedback_required`, `spam` ou `checkpoint_required` (nas APIs REST, com `status: "fail"` e `message`); URL `/challenge/`; diálogo "Tente novamente mais tarde". Detecção na tela: por URL e texto do diálogo, nunca por classe CSS (ver `docs/dom-map.md`). Qualquer um deles abre o disjuntor.
+
+## Parsers
+O formato das respostas do Instagram é conhecido **somente** por `packages/shared/src/ig/`: parsers que normalizam para `User`, `Post` e `Comment`, com fixtures de dados **inventados** (a forma é real, os valores não) e testes que quebram quando o formato muda. Campo ausente vira `null` com um aviso de formato; entrada desconhecida não quebra. Nenhum outro pacote deve ler `xdt_*`, `fetch__*`, `edges` ou `users` direto.
+
+| Parser | Resposta que cobre | Seção |
+|---|---|---|
+| `parseProfilePage` | `PolarisProfilePageContentQuery` | [Perfil](#perfil-user) |
+| `parseUserTimeline` | `PolarisProfilePostsQuery`, `PolarisProfilePostsTabContentQuery_connection` | [Posts](#posts-de-uma-conta) |
+| `parseUserClips` | `PolarisProfileReelsTabContentQuery`, `..._connection` | [Reels](#reels-de-uma-conta) |
+| `parseMediaInfo` | `PolarisPostActionLoadPostQueryShortcodeQuery` e o JSON embutido `xdt_api__v1__media__shortcode__web_info` | [Post por shortcode](#post-e-reel-por-shortcode) |
+| `parseComments` | `GET /api/v1/media/<media_id>/comments/` | [Comentários](#comentários) |
+| `parseChildComments` | `GET .../comments/<comment_id>/child_comments/` | [Respostas](#respostas-a-comentários) |
+| `parseLikers` | `PolarisPostLikedByListDialogQuery` | [Curtidas](#curtidas) |
+| `parseFriendships` | `GET /api/v1/friendships/<user_id>/followers/` e `.../following/` (com o sinal de lista limitada) | [Seguidores](#seguidores), [Seguindo](#seguindo) |
+| `parseUserHoverCard` | `PolarisUserHoverCardContentV2Query` | [Cartão de perfil](#cartão-de-perfil-hover) |
+| `parseTopSearch` | `PolarisSearchBoxRefetchableQuery` | [Busca](#busca) |
+| `parseKeywordSearch` | `PolarisKeywordSearchExplorePageRelayQuery`, `..._PaginationQuery` | [Hashtag](#hashtag), [Busca](#busca) |
+| `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
+
+**Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, sugeridos, e a forma embutida de comentários e grade relacionada em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
+
+## Como atualizar
+Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram parecer ter mudado:
+1. Com o daemon no ar (`pnpm daemon`), a extensão carregada e uma aba logada do Instagram aberta, rodar a sonda **com a saída fora do repositório** (dentro dele a CLI recusa):
+   `pnpm net-probe --navigate <url> --wait 15 --out <pasta fora do repo>`
+   Use a URL da tela afetada (`https://www.instagram.com/<handle>/`, `/p/<shortcode>/`, `/explore/tags/<tag>/`, ...). A sonda grava **só a forma** (chaves, tipos, tamanhos de lista); mesmo assim o arquivo é de uso próprio e **não** entra no repositório. Para telas que dependem de rolagem ou clique, rolar/clicar na própria aba e rodar `pnpm net-probe` sem `--navigate` lê o que já está no buffer.
+2. **Comparar a forma** com a fixture do parser e com esta página: friendly name e doc_id (o doc_id mudar sozinho **não** quebra nada), raiz em `data`, caminho até os itens, cursor, tipos (`null` onde antes havia valor, inteiro virando string, chave renomeada).
+3. **Atualizar o parser** em `packages/shared/src/ig/` e a **fixture** (forma real, valores inventados; nunca handles, ids, URLs de CDN ou texto reais) e rodar `pnpm --filter @insta/shared test`; o teste que quebra com a mudança deve passar a cobrir o formato novo (manter o antigo se ainda circular).
+4. **Atualizar este doc:** doc_id e a data em que foi visto, caminho e limites que mudaram.
+5. Quando for tela de ação, conferir também `docs/dom-map.md` e `packages/extension/src/selectors.ts`.
+
+## Não observado
+- **Deslogado:** nenhuma resposta (contexto isolado recusado).
+- **Avisos de bloqueio e checkpoint:** 429, `feedback_required`, `spam`, `checkpoint_required`, `/challenge/`, "Tente novamente mais tarde".
+- **Paginação de seguidores** (perfil seguido pelo usuário logado) e o cursor da lista.
+- **Paginação até o fim** de posts, reels, hashtag, busca por palavra, seguindo e explorar; tamanho máximo das listas.
+- **Nomes das variáveis** que recebem o cursor em `PolarisProfileReelsTabContentQuery_connection`, `PolarisClipsTabDesktopPaginationQuery` e `PolarisKeywordSearchExplorePageRelayPaginationQuery`; **valores** de `sort_order`, `paging_direction`, `is_chronological` e das demais variáveis (só nomes foram registrados).
+- **Cursor das respostas** a comentários (a origem de `min_id` nas respostas é inferida) e **paginação de conversas e de mensagens** em DMs.
+- **Forma de `hashtags[]` e `places[]`** na busca por caixa (vieram vazios).
+- **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `account_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
+- **Conta privada, mídia removida, comentários desligados, perfil que bloqueou o usuário.**
+- **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
+- **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).
+- **Chamada direta** (`direct_call`) a qualquer endpoint; esta sessão só capturou o que a página baixou.
+- **Forma embutida** dos comentários e da grade relacionada em `/p/<shortcode>/` (existem, não foram digeridas).

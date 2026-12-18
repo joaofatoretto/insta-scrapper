@@ -1,0 +1,50 @@
+{
+  "big_list": true,
+  "follow_ranking_token": "token-inventado",
+  "has_more": true,
+  "hidden_following_account_count": 0,
+  "next_max_id": "12",
+  "page_size": 12,
+  "should_limit_list_of_followers": false,
+  "should_limit_list_of_followings": false,
+  "status": "ok",
+  "use_clickable_see_more": false,
+  "users": [
+    {
+      "account_badges": [],
+      "fbid_v2": "9000000103",
+      "full_name": "Pessoa Exemplo 3",
+      "has_anonymous_profile_picture": false,
+      "id": "2000000003",
+      "is_private": false,
+      "is_verified": false,
+      "latest_reel_media": 0,
+      "pk": "2000000003",
+      "pk_id": "2000000003",
+      "profile_pic_id": "2000000003_1",
+      "profile_pic_url": "https://cdn.example/pessoa3.jpg",
+      "strong_id__": "2000000003",
+      "third_party_downloads_enabled": 0,
+      "username": "conta_exemplo_pessoa3",
+      "is_favorite": false
+    },
+    {
+      "account_badges": [],
+      "fbid_v2": "9000000104",
+      "full_name": "Pessoa Exemplo 4",
+      "has_anonymous_profile_picture": false,
+      "id": "2000000004",
+      "is_private": true,
+      "is_verified": false,
+      "latest_reel_media": 0,
+      "pk": "2000000004",
+      "pk_id": "2000000004",
+      "profile_pic_id": "2000000004_1",
+      "profile_pic_url": "https://cdn.example/pessoa4.jpg",
+      "strong_id__": "2000000004",
+      "third_party_downloads_enabled": 0,
+      "username": "conta_exemplo_pessoa4",
+      "is_favorite": false
+    }
+  ]
+}

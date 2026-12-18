@@ -1,0 +1,110 @@
+{
+  "xdt_api__v1__media__shortcode__web_info": {
+    "items": [
+      {
+        "__typename": "XDTMediaDict",
+        "accessibility_caption": "Descrição inventada",
+        "can_viewer_reshare": true,
+        "caption_is_edited": false,
+        "carousel_media": [
+          {
+            "carousel_parent_id": "3000000000000000005_1000000001",
+            "id": "3000000000000000051_1000000001",
+            "pk": "3000000000000000051",
+            "code": "EXEMPLO51",
+            "image_versions2": {
+              "candidates": [
+                {
+                  "height": 1080,
+                  "url": "https://cdn.example/filho51-1080.jpg",
+                  "width": 1080
+                },
+                {
+                  "height": 540,
+                  "url": "https://cdn.example/filho51-540.jpg",
+                  "width": 540
+                }
+              ]
+            },
+            "media_type": 1,
+            "original_height": 1080,
+            "original_width": 1080,
+            "video_versions": null
+          }
+        ],
+        "carousel_media_count": 1,
+        "carousel_parent_id": null,
+        "clips_metadata": null,
+        "combined_view_count": null,
+        "comments_disabled": null,
+        "display_uri": null,
+        "has_audio": null,
+        "has_liked": false,
+        "is_paid_partnership": false,
+        "like_and_view_counts_disabled": false,
+        "location": null,
+        "media_repost_count": 3,
+        "organic_tracking_token": "token-inventado",
+        "reshare_count": null,
+        "usertags": null,
+        "video_versions": null,
+        "view_count": null,
+        "user": {
+          "__typename": "XDTUserDict",
+          "full_name": "Conta Exemplo",
+          "id": "1000000001",
+          "is_embeds_disabled": false,
+          "is_private": false,
+          "is_unpublished": false,
+          "is_verified": true,
+          "pk": "1000000001",
+          "profile_pic_url": "https://cdn.example/perfil-1000000001.jpg",
+          "show_account_transparency_details": true,
+          "username": "conta_exemplo",
+          "friendship_status": {
+            "blocking": false,
+            "followed_by": false,
+            "following": false,
+            "incoming_request": false,
+            "is_feed_favorite": false,
+            "is_restricted": false,
+            "outgoing_request": false
+          }
+        },
+        "code": "EXEMPLO05",
+        "pk": "3000000000000000005",
+        "id": "3000000000000000005_1000000001",
+        "media_type": 8,
+        "product_type": "carousel_container",
+        "taken_at": 1765000005,
+        "caption": {
+          "created_at": 1765000005,
+          "has_translation": false,
+          "pk": "5000000005",
+          "text": "Carrossel inventado"
+        },
+        "comment_count": 1,
+        "like_count": 2,
+        "original_width": 1080,
+        "original_height": 1080,
+        "image_versions2": {
+          "candidates": [
+            {
+              "height": 1080,
+              "url": "https://cdn.example/carrossel5-1080.jpg",
+              "width": 1080
+            },
+            {
+              "height": 540,
+              "url": "https://cdn.example/carrossel5-540.jpg",
+              "width": 540
+            }
+          ]
+        },
+        "preview_comments": [],
+        "coauthor_producers": [],
+        "commenting_disabled_for_viewer": null
+      }
+    ]
+  }
+}

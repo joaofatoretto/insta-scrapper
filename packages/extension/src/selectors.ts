@@ -1,6 +1,358 @@
 // Seletores do Instagram Web: o único lugar da extensão que conhece o DOM da página.
-// O mapa completo da tela vem na sessão 1.3 (docs/dom-map.md); aqui só o necessário para saber se há sessão aberta.
+// Mapa completo, com o que foi observado e como conferir quando a interface mudar: docs/dom-map.md.
+//
+// Regras (T6 da sessão 1.3):
+//  - por rótulo e papel antes de qualquer outra coisa; atributos estáveis (href, name, role, aria-label, data-lexical-editor,
+//    aria-selected, type); as classes do Instagram são atômicas e ofuscadas e NUNCA entram aqui;
+//  - o rótulo muda de idioma (a interface observada é pt-BR com alguns rótulos em inglês), então todo rótulo é uma lista:
+//    "observed" é o texto visto na tela em 2026-12-18; "hypothesis" é o que se espera em outro idioma ou estado, ainda não visto;
+//  - cada controle diz se foi "observado", "parcial" (visto, mas faltou um detalhe, descrito em "what") ou "hipotese";
+//  - aqui só se ACHA o elemento: clicar, digitar e esperar são das sessões de ação, e passam pelo governador.
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Tipos mínimos do DOM (como PageLike em page.ts): este arquivo é importado por pacotes sem a lib DOM (o typecheck do mcp
+// inclui os testes que usam a extensão), então não nomeia Element nem ParentNode; Element e Document do DOM satisfazem os dois.
+
+/** Nó do DOM, só o necessário para juntar o texto visível. */
+export interface NodeLike {
+  readonly nodeType: number;
+  readonly nodeName: string;
+  readonly textContent: string | null;
+  readonly childNodes: ArrayLike<NodeLike>;
+}
+
+/** O pedaço de um elemento que as funções de busca usam. */
+export interface ElementLike {
+  readonly id: string;
+  readonly tagName: string;
+  readonly textContent: string | null;
+  readonly nodeType: number;
+  readonly nodeName: string;
+  readonly childNodes: ArrayLike<NodeLike>;
+  readonly parentElement: ElementLike | null;
+  readonly children: { readonly length: number };
+  getAttribute(name: string): string | null;
+  hasAttribute(name: string): boolean;
+  closest(selector: string): ElementLike | null;
+  querySelector(selector: string): ElementLike | null;
+  querySelectorAll(selector: string): ArrayLike<ElementLike>;
+  getBoundingClientRect(): { readonly height: number };
+}
+
+/** Onde se busca: um document ou um elemento. */
+export interface RootLike {
+  querySelectorAll(selector: string): ArrayLike<ElementLike>;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Rótulos
+
+/** Lista de rótulos aceitos: o que foi visto (pt-BR e en misturados) e o que é só hipótese a conferir. */
+export interface Labels {
+  readonly observed: readonly string[];
+  readonly hypothesis: readonly string[];
+  /** observed + hypothesis. */
+  readonly all: readonly string[];
+}
+
+function L(observed: readonly string[], hypothesis: readonly string[] = []): Labels {
+  return { observed, hypothesis, all: [...observed, ...hypothesis] };
+}
+
+/**
+ * Rótulos da interface por nome. Rótulo em inglês só está em "observed" onde o Instagram o mostrou assim na conta
+ * observada (abas "Primary" e "General", botão "Accept"); o resto do inglês é hipótese.
+ */
+export const LABELS = {
+  // navegação lateral
+  navHome: L(['Página inicial'], ['Home']),
+  navReels: L(['Reels']),
+  navMessages: L(['Mensagens'], ['Messages']),
+  navSearch: L(['Pesquisa'], ['Search']),
+  // inbox
+  threadList: L(['Lista de tópicos'], ['Thread list', 'Chats']),
+  newMessage: L(['Nova mensagem'], ['New message']),
+  accountSwitcher: L(['Ícone de seta para baixo']),
+  inboxSearchPlaceholder: L(['Pesquisar'], ['Search']),
+  tabRequests: L(['Pedidos'], ['Requests']),
+  tabPrimary: L(['Primary'], ['Principal']),
+  tabGeneral: L(['General'], ['Geral']),
+  unread: L(['Não lido'], ['Unread']),
+  // conversa
+  threadInfo: L(['Informações da conversa'], ['Conversation information', 'Chat info']),
+  threadSend: L([], ['Enviar', 'Send']),
+  // diálogo Nova mensagem
+  newMessageConfirm: L(['Conversa'], ['Chat']),
+  close: L(['Fechar'], ['Close']),
+  back: L(['Voltar'], ['Back']),
+  // solicitações
+  requestsHeading: L(['Pedidos de contato'], ['Message requests']),
+  requestsHidden: L(['Solicitações ocultas'], ['Hidden requests']),
+  requestsSeeAll: L(['Ver todos'], ['See all']),
+  requestsDeleteAll: L(['Delete all'], ['Excluir tudo', 'Excluir todas', 'Excluir todos']),
+  requestBlock: L(['Bloquear'], ['Block']),
+  requestDelete: L(['Excluir'], ['Delete']),
+  requestAccept: L(['Accept'], ['Aceitar', 'Permitir', 'Allow']),
+  // perfil
+  follow: L(['Seguir'], ['Follow']),
+  following: L([], ['Seguindo', 'Following']),
+  requested: L([], ['Solicitado', 'Requested']),
+  followBack: L([], ['Seguir de volta', 'Follow back']),
+  profileMessage: L(['Enviar mensagem'], ['Message']),
+  profileOptions: L(['Opções'], ['Options']),
+  followersCounter: L(['seguidores'], ['followers']),
+  followingCounter: L(['seguindo'], ['following']),
+  // post
+  like: L(['Curtir'], ['Like']),
+  unlike: L([], ['Descurtir', 'Unlike']),
+  comment: L(['Comentar'], ['Comment']),
+  share: L(['Compartilhar', 'Compartilhar post'], ['Share', 'Share post']),
+  save: L(['Salvar'], ['Save']),
+  commentBox: L(['Adicione um comentário...'], ['Add a comment...', 'Add a comment…', 'Adicione um comentário…']),
+  commentSubmit: L(['Postar'], ['Post']),
+  loadMoreComments: L(['Carregar mais comentários'], ['Load more comments']),
+  viewReplies: L(['Ver respostas'], ['View replies', 'View all replies']),
+  // busca
+  searchInput: L(['Entrada da pesquisa'], ['Search input']),
+  // avisos de bloqueio (nenhum observado)
+  blockNotice: L([], ['Tente novamente mais tarde', 'Try again later']),
+} as const satisfies Record<string, Labels>;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Funções puras que montam e aplicam seletores (sem lógica de ação)
+
+/** Texto comparável: sem acento, minúsculo, reticências unicode como "...", espaços colapsados. */
+export function normalizeText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/…/g, '...')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Texto que a pessoa vê num elemento: os nós de texto, sem o que está dentro de svg (os ícones do Instagram trazem um
+ * <title>, que entra no textContent e atrapalha a comparação). Elementos vizinhos são separados por espaço.
+ */
+export function visibleText(el: NodeLike): string {
+  const parts: string[] = [];
+  const walk = (node: NodeLike): void => {
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes[i];
+      if (child === undefined) continue;
+      if (child.nodeType === 3) parts.push(child.textContent ?? '');
+      else if (child.nodeType === 1 && child.nodeName.toLowerCase() !== 'svg') walk(child);
+    }
+  };
+  walk(el);
+  return parts.join(' ');
+}
+
+/** O texto é igual (normalizado) a algum dos rótulos? */
+export function labelMatches(text: string, labels: readonly string[]): boolean {
+  const t = normalizeText(text);
+  return t !== '' && labels.some((l) => normalizeText(l) === t);
+}
+
+/** O texto contém (normalizado) algum dos rótulos? */
+export function labelContained(text: string, labels: readonly string[]): boolean {
+  const t = normalizeText(text);
+  return t !== '' && labels.some((l) => t.includes(normalizeText(l)));
+}
+
+/** Literal de string CSS entre aspas duplas. */
+export function cssString(value: string): string {
+  return '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+}
+
+/**
+ * Seletor "base[attr=rótulo]" para cada rótulo (uma lista separada por vírgula), opcionalmente dentro de um ou mais escopos.
+ * Ex.: labelSelector('svg', 'aria-label', ['Curtir', 'Like']) -> svg[aria-label="Curtir"], svg[aria-label="Like"]
+ */
+export function labelSelector(base: string, attr: string, labels: readonly string[], scope?: string | readonly string[]): string {
+  const scopes = scope === undefined ? [''] : typeof scope === 'string' ? [scope] : scope;
+  const out: string[] = [];
+  for (const s of scopes) for (const l of labels) out.push((s ? s + ' ' : '') + base + '[' + attr + '=' + cssString(l) + ']');
+  return out.join(', ');
+}
+
+/** svg com aria-label igual a um dos rótulos (os ícones de ação do Instagram são svg com aria-label). */
+export function svgLabelSelector(labels: readonly string[], scope?: string | readonly string[]): string {
+  return labelSelector('svg', 'aria-label', labels, scope);
+}
+
+/** Seletor de href: a[href^=...] / a[href$=...] / a[href=...]. */
+export function hrefSelector(op: '=' | '^=' | '$=', value: string): string {
+  return 'a[href' + op + cssString(value) + ']';
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Controles
+
+export type Status = 'observado' | 'parcial' | 'hipotese';
+
+export interface Control {
+  /** Seletor CSS dos candidatos (já inclui o escopo e, nos controles por aria-label, os rótulos). */
+  readonly css: string;
+  /** Como o rótulo entra: 'aria' já está no css; 'text' compara o texto do candidato (exato); 'contains' compara por trecho. */
+  readonly via: 'aria' | 'text' | 'contains' | 'none';
+  /** Rótulos aceitos (pt-BR e en); ausente quando o controle não depende de texto. */
+  readonly labels?: Labels;
+  /** Papel do elemento clicável/alvo. */
+  readonly role: string;
+  /** Quando o candidato é um ícone (svg), o ancestral que recebe o clique: use clickTarget. */
+  readonly clickable?: string;
+  readonly status: Status;
+  /** O que o seletor acha, em uma linha. */
+  readonly what: string;
+}
+
+/** Ancestral que recebe o clique de um ícone: o botão (div[role=button] ou button) ou o link em volta do svg. */
+const CLICKABLE = '[role="button"], button, a[href], [role="link"]';
+
+const ROLE_BUTTON = '[role="button"], button';
+
+const CONTROLS = {
+  // ---- Navegação lateral (todas as páginas; observado) ----
+  navHome: { css: 'a[role="link"][href="/"]', via: 'none', labels: LABELS.navHome, role: 'link', status: 'observado', what: 'Link "Página inicial" da navegação lateral.' },
+  navReels: { css: hrefSelector('^=', '/reels/'), via: 'none', labels: LABELS.navReels, role: 'link', status: 'observado', what: 'Link "Reels" (/reels/).' },
+  navMessages: { css: hrefSelector('^=', '/direct/inbox'), via: 'none', labels: LABELS.navMessages, role: 'link', status: 'observado', what: 'Link "Mensagens" (/direct/inbox/); é o mesmo de loggedInNav.' },
+  navSearch: { css: hrefSelector('=', '/explore/'), via: 'none', labels: LABELS.navSearch, role: 'link', status: 'observado', what: 'Link "Pesquisa" da navegação (/explore/, a grade do explorar; a caixa de busca é searchInput).' },
+
+  // ---- Inbox (/direct/inbox/) ----
+  inboxThreadList: {
+    css: labelSelector('nav', 'aria-label', LABELS.threadList.all) + ', ' + labelSelector('[role="navigation"]', 'aria-label', LABELS.threadList.all),
+    via: 'none',
+    labels: LABELS.threadList,
+    role: 'navigation',
+    status: 'observado',
+    what: 'Coluna da lista de conversas (navigation com aria-label "Lista de tópicos").',
+  },
+  inboxThreadItem: {
+    css: '[role="navigation"] div[role="button"][tabindex="0"]',
+    via: 'none',
+    role: 'button',
+    status: 'parcial',
+    what: 'Candidatos a conversa da lista: div[role=button][tabindex=0] sem link nem href (o id da conversa não está no DOM). Também casa o botão Nova mensagem e o de trocar de conta: use findThreadItems.',
+  },
+  inboxAccountSwitcher: { css: svgLabelSelector(LABELS.accountSwitcher.all), via: 'aria', labels: LABELS.accountSwitcher, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone ao lado do handle no cabeçalho do inbox (troca de conta): nunca clicar; só existe para ser excluído dos itens de conversa.' },
+  inboxTab: { css: '[role="tab"]', via: 'none', role: 'tab', status: 'observado', what: 'Abas do inbox ("Primary", "General", "Pedidos"); aria-selected diz a ativa.' },
+  inboxTabSelected: { css: '[role="tab"][aria-selected="true"]', via: 'none', role: 'tab', status: 'observado', what: 'A aba ativa do inbox.' },
+  inboxTabRequests: { css: '[role="tab"]', via: 'text', labels: LABELS.tabRequests, role: 'tab', status: 'observado', what: 'Aba "Pedidos" (leva a /direct/requests/).' },
+  inboxNewMessage: {
+    css: svgLabelSelector(LABELS.newMessage.all),
+    via: 'aria',
+    labels: LABELS.newMessage,
+    role: 'button',
+    clickable: CLICKABLE,
+    status: 'observado',
+    what: 'Ícone "Nova mensagem" (clicar abre o diálogo de nova mensagem).',
+  },
+  inboxSearch: {
+    css: labelSelector('input', 'placeholder', LABELS.inboxSearchPlaceholder.all),
+    via: 'none',
+    labels: LABELS.inboxSearchPlaceholder,
+    role: 'textbox',
+    status: 'observado',
+    what: 'Campo "Pesquisar" do inbox (placeholder; a busca do explorar usa searchInput, por aria-label).',
+  },
+  inboxUnreadMarker: { css: 'span, div', via: 'text', labels: LABELS.unread, role: 'text', status: 'parcial', what: 'Texto "Não lido" dentro de uma conversa (visto nas solicitações; na aba Primary só o negrito foi notado). Use hasUnreadMarker.' },
+
+  // ---- Conversa (/direct/t/<id>/) ----
+  threadComposer: {
+    css: 'div[role="textbox"][contenteditable="true"][data-lexical-editor="true"]',
+    via: 'none',
+    role: 'textbox',
+    status: 'observado',
+    what: 'Compositor de mensagem (editor Lexical, aria-placeholder "Mensagem..."). Não existe em solicitações ainda não aceitas.',
+  },
+  threadInfo: { css: svgLabelSelector(LABELS.threadInfo.all), via: 'aria', labels: LABELS.threadInfo, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Informações da conversa" (também existe em solicitações).' },
+  threadSend: { css: ROLE_BUTTON, via: 'text', labels: LABELS.threadSend, role: 'button', status: 'hipotese', what: 'Botão "Enviar" do compositor: só aparece com texto digitado, que a sondagem não fez. Use findThreadSend (procura perto do compositor).' },
+
+  // ---- Diálogo Nova mensagem ----
+  newMessageQuery: { css: 'input[name="queryBox"]', via: 'none', role: 'textbox', status: 'observado', what: 'Campo de busca do diálogo Nova mensagem (placeholder "Pesquisar...").' },
+  newMessageRecipient: {
+    css: 'input[type="checkbox"][name="IGDRecipientContactSearchResultCheckbox"]',
+    via: 'none',
+    role: 'checkbox',
+    status: 'observado',
+    what: 'Checkbox de cada contato sugerido; o aria-label é o nome do contato (use recipientCheckboxSelector).',
+  },
+  newMessageConfirm: { css: '[role="dialog"] [role="button"]', via: 'text', labels: LABELS.newMessageConfirm, role: 'button', status: 'observado', what: 'Botão "Conversa" do diálogo; vem com aria-disabled="true" até haver destinatário.' },
+
+  // ---- Diálogos genéricos ----
+  dialog: { css: '[role="dialog"]', via: 'none', role: 'dialog', status: 'observado', what: 'Qualquer diálogo (Nova mensagem, curtidas, seguidores, seguindo).' },
+  dialogClose: { css: svgLabelSelector(LABELS.close.all, '[role="dialog"]'), via: 'aria', labels: LABELS.close, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Fechar" dentro de um diálogo.' },
+  postModalClose: { css: svgLabelSelector(LABELS.close.all), via: 'aria', labels: LABELS.close, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Fechar" do modal de post: fica FORA do [role=dialog] (observado ao vivo). O jeito observado de fechar o modal é a tecla Escape.' },
+  dialogFollow: { css: '[role="dialog"] button', via: 'text', labels: LABELS.follow, role: 'button', status: 'observado', what: 'Botão "Seguir" de cada linha das listas em diálogo (curtidas, seguidores, seguindo). Ler a lista nunca deve clicar nele.' },
+
+  // ---- Solicitações (/direct/requests/) ----
+  requestsHeading: { css: 'h1, h2, [role="heading"]', via: 'text', labels: LABELS.requestsHeading, role: 'heading', status: 'observado', what: 'Título "Pedidos de contato".' },
+  requestsHidden: { css: ROLE_BUTTON, via: 'text', labels: LABELS.requestsHidden, role: 'button', status: 'observado', what: 'Botão "Solicitações ocultas" (leva às ocultas).' },
+  requestsSeeAll: { css: ROLE_BUTTON, via: 'text', labels: LABELS.requestsSeeAll, role: 'button', status: 'observado', what: 'Botão "Ver todos" da lista de solicitações (a visão padrão mostra só os últimos 30 dias; ele expande os antigos).' },
+  // PERIGO: apaga TODAS as solicitações. Reconhecido só para ser evitado; nunca clicar sem decisão explícita do usuário.
+  requestsDeleteAll: { css: ROLE_BUTTON, via: 'contains', labels: LABELS.requestsDeleteAll, role: 'button', status: 'parcial', what: 'Botão "Delete all <N>" da lista expandida (em inglês; "Excluir tudo/todas" é hipótese): APAGA TODAS as solicitações. NUNCA clicar sem decisão do usuário; existe só para ser reconhecido e excluído dos itens.' },
+  requestsItem: {
+    css: '[role="navigation"] :is(button, [role="button"])',
+    via: 'none',
+    role: 'button',
+    status: 'parcial',
+    what: 'Cada solicitação é um botão dentro da navigation (nome, prévia, tempo, "Não lido"); a sondagem não guardou se é button ou div[role=button].',
+  },
+  requestAccept: { css: ROLE_BUTTON, via: 'text', labels: LABELS.requestAccept, role: 'button', status: 'parcial', what: 'Botão "Accept" da solicitação aberta (em inglês na conta observada; "Aceitar" é hipótese). Presença dele sem compositor identifica uma solicitação.' },
+  requestBlock: { css: ROLE_BUTTON, via: 'text', labels: LABELS.requestBlock, role: 'button', status: 'observado', what: 'Botão "Bloquear" da solicitação aberta.' },
+  requestDelete: { css: ROLE_BUTTON, via: 'text', labels: LABELS.requestDelete, role: 'button', status: 'observado', what: 'Botão "Excluir" da solicitação aberta.' },
+
+  // ---- Perfil (/<handle>/) ----
+  profileHeader: { css: 'header', via: 'none', role: 'banner', status: 'observado', what: 'Cabeçalho do perfil: tudo que é do perfil fica dentro dele.' },
+  profileFollow: { css: 'header button[type="button"]', via: 'text', labels: LABELS.follow, role: 'button', status: 'observado', what: 'Botão "Seguir" do cabeçalho (button de verdade; num modal de post, o header do autor tem outro igual, então chame na página do perfil). Os outros estados (Seguindo, Solicitado, Seguir de volta) são hipóteses: ver followState.' },
+  profileMessage: { css: 'header [role="button"]', via: 'text', labels: LABELS.profileMessage, role: 'button', status: 'observado', what: 'Botão "Enviar mensagem" do cabeçalho (div[role=button]).' },
+  profileOptions: { css: svgLabelSelector(LABELS.profileOptions.all, 'header'), via: 'aria', labels: LABELS.profileOptions, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Opções" do cabeçalho (menu com bloquear, denunciar...).' },
+  profileFollowersLink: { css: 'header a[role="link"][href="#"]', via: 'contains', labels: LABELS.followersCounter, role: 'link', status: 'observado', what: 'Contador "N seguidores" (a[role=link] com href="#"; abre diálogo, sem mudar a URL).' },
+  profileFollowingLink: { css: 'header a[role="link"][href="#"]', via: 'contains', labels: LABELS.followingCounter, role: 'link', status: 'observado', what: 'Contador "N seguindo" (mesma forma do de seguidores).' },
+
+  // ---- Post (/p/<sc>/, modal ou página) ----
+  postActions: { css: 'section', via: 'none', role: 'group', status: 'observado', what: 'A section com os botões de ação do post (curtir, comentar, compartilhar, salvar...).' },
+  postLike: {
+    css: svgLabelSelector(LABELS.like.all, 'section'),
+    via: 'aria',
+    labels: LABELS.like,
+    role: 'button',
+    clickable: CLICKABLE,
+    status: 'observado',
+    what: 'Ícone "Curtir" da section de ações (altura 24). O "Curtir" de comentário tem altura 16: use findPostLike, que separa os dois.',
+  },
+  postUnlike: { css: svgLabelSelector(LABELS.unlike.all, 'section'), via: 'aria', labels: LABELS.unlike, role: 'button', clickable: CLICKABLE, status: 'hipotese', what: 'Ícone "Descurtir" (estado curtido): não observado, rótulo esperado.' },
+  postComment: { css: svgLabelSelector(LABELS.comment.all, 'section'), via: 'aria', labels: LABELS.comment, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Comentar" da section de ações.' },
+  postShare: { css: svgLabelSelector(LABELS.share.all, 'section'), via: 'aria', labels: LABELS.share, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Compartilhar" (na página do post) ou "Compartilhar post" (no modal).' },
+  postSave: { css: svgLabelSelector(LABELS.save.all, 'section'), via: 'aria', labels: LABELS.save, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Salvar" da section de ações.' },
+  postCommentBox: { css: labelSelector('textarea', 'aria-label', LABELS.commentBox.all), via: 'aria', labels: LABELS.commentBox, role: 'textbox', status: 'observado', what: 'Caixa de comentário (textarea "Adicione um comentário...").' },
+  postCommentSubmit: { css: ROLE_BUTTON, via: 'text', labels: LABELS.commentSubmit, role: 'button', status: 'parcial', what: 'Botão "Postar" ao lado da caixa (desabilitado com ela vazia). A navegação lateral também tem um "Postar" (criar post): use findCommentSubmit, que parte da caixa.' },
+  postLikedByLink: { css: hrefSelector('$=', '/liked_by/'), via: 'none', role: 'link', status: 'observado', what: 'Link "N curtidas" (href termina em /liked_by/): abre o diálogo de curtidas.' },
+  commentsLoadMore: { css: svgLabelSelector(LABELS.loadMoreComments.all), via: 'aria', labels: LABELS.loadMoreComments, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Carregar mais comentários" (cada clique baixa a próxima página de comentários).' },
+  commentsRepliesToggle: { css: ROLE_BUTTON, via: 'contains', labels: LABELS.viewReplies, role: 'button', status: 'parcial', what: 'Botão "Ver respostas (N)" de um comentário (o texto foi visto; a tag do elemento não foi guardada).' },
+
+  // ---- Busca ----
+  searchInput: { css: labelSelector('input', 'aria-label', LABELS.searchInput.all), via: 'aria', labels: LABELS.searchInput, role: 'searchbox', status: 'parcial', what: 'Caixa de busca do topo (aria-label "Entrada da pesquisa", placeholder "Pesquisar"). Um div[role=button] a cobre e recebe o clique: o alvo certo é o elemento que está no ponto do input (elementFromPoint), não um seletor.' },
+
+  // ---- Bloqueio e checkpoint (nenhum observado: hipóteses conservadoras) ----
+  blockNotice: { css: '[role="dialog"], [role="alert"]', via: 'contains', labels: LABELS.blockNotice, role: 'dialog', status: 'hipotese', what: 'Diálogo ou alerta com o aviso "Tente novamente mais tarde". Nunca visto. Use findBlockNotice.' },
+} as const satisfies Record<string, Control>;
+
+export type ControlName = keyof typeof CONTROLS;
+
+/** Todos os controles, com rótulos, papel e status (usado pelo teste e pelo docs/dom-map.md). */
+export const CONTROL_MAP: Readonly<Record<ControlName, Control>> = CONTROLS;
+
+/** Só o seletor CSS de cada controle, por nome: é o que as sessões de ação usam. */
+const CONTROL_CSS = Object.fromEntries(Object.entries(CONTROLS).map(([name, c]) => [name, c.css])) as { readonly [K in ControlName]: string };
+
+/**
+ * Seletores por nome. Nos controles com via 'text' ou 'contains' (ver CONTROL_MAP), o seletor só lista CANDIDATOS e o texto
+ * decide: sempre passe por findAll/findOne (ou pelas funções find*), nunca pelo primeiro querySelector.
+ */
 export const SELECTORS = {
   /** Campos do formulário de login: os dois juntos só existem na tela de login (a troca de senha não tem username). */
   loginUsername: 'input[name="username"]',
@@ -9,6 +361,7 @@ export const SELECTORS = {
   loggedInNav: 'a[href^="/direct/inbox"]',
   /** Links candidatos da navegação humana (navigate): qualquer link com href; o destino é conferido pelo href resolvido. */
   link: 'a[href]',
+  ...CONTROL_CSS,
 } as const;
 
 /**
@@ -16,3 +369,180 @@ export const SELECTORS = {
  * Só a existência é conferida; o valor nunca é lido para fora nem devolvido.
  */
 export const LOGGED_IN_COOKIE = 'ds_user_id';
+
+/** Caminhos das telas (a URL é a fonte mais estável de "onde estou"). */
+export const PATHS = {
+  inbox: '/direct/inbox/',
+  requests: '/direct/requests/',
+  threadPrefix: '/direct/t/',
+  explore: '/explore/',
+  /** Checkpoint/desafio de conta: abre o disjuntor (hipótese: não observado nesta sondagem). */
+  challenge: '/challenge/',
+  login: '/accounts/login/',
+} as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Achar elementos
+
+/** Elementos que um controle acha dentro de root (css, e o texto quando o controle compara texto). */
+export function findAll(root: RootLike, name: ControlName): ElementLike[] {
+  const c: Control = CONTROLS[name];
+  const found = Array.from(root.querySelectorAll(c.css));
+  if (c.via === 'text') return found.filter((el) => labelMatches(visibleText(el), c.labels?.all ?? []));
+  if (c.via === 'contains') return found.filter((el) => labelContained(visibleText(el), c.labels?.all ?? []));
+  return found;
+}
+
+/** Primeiro elemento de um controle, ou null. */
+export function findOne(root: RootLike, name: ControlName): ElementLike | null {
+  return findAll(root, name)[0] ?? null;
+}
+
+/** Elemento que recebe o clique: para ícone (svg), o ancestral botão ou link; para os demais, o próprio elemento. */
+export function clickTarget(el: ElementLike, name: ControlName): ElementLike {
+  const c: Control = CONTROLS[name];
+  return (c.clickable !== undefined ? el.closest(c.clickable) : null) ?? el;
+}
+
+/** Tamanho do ícone: atributo height (ou width) do svg, senão a altura medida; NaN se nada disso existir. */
+export function iconSize(el: ElementLike): number {
+  const attr = Number.parseFloat(el.getAttribute('height') ?? el.getAttribute('width') ?? '');
+  if (Number.isFinite(attr)) return attr;
+  const h = el.getBoundingClientRect().height;
+  return h > 0 ? h : Number.NaN;
+}
+
+/** Ícones de ação do post têm 24 de altura; o "Curtir" de comentário tem 16. */
+const POST_ICON_MIN_SIZE = 20;
+
+/**
+ * O ícone "Curtir" do post (ou, com state 'liked', o "Descurtir"): o que está na section de ações e tem o tamanho de
+ * ícone de post. O de comentário (altura 16) fica de fora. Sem nenhuma medida disponível, devolve o primeiro da section.
+ */
+export function findPostLike(root: RootLike, state: 'unliked' | 'liked' = 'unliked'): ElementLike | null {
+  const all = findAll(root, state === 'unliked' ? 'postLike' : 'postUnlike');
+  const sized = all.filter((el) => iconSize(el) >= POST_ICON_MIN_SIZE);
+  if (sized.length > 0) return sized[0] ?? null;
+  const unmeasured = all.filter((el) => Number.isNaN(iconSize(el)));
+  return unmeasured[0] ?? null;
+}
+
+/** Estado do botão de seguir pelo texto: 'follow' é observado; os demais são hipóteses de rótulo. */
+export function followState(text: string): 'follow' | 'following' | 'requested' | 'follow_back' | null {
+  if (labelMatches(text, LABELS.follow.all)) return 'follow';
+  if (labelMatches(text, LABELS.followBack.all)) return 'follow_back';
+  if (labelMatches(text, LABELS.requested.all)) return 'requested';
+  if (labelMatches(text, LABELS.following.all)) return 'following';
+  return null;
+}
+
+/** O botão de seguir do cabeçalho do perfil, em qualquer estado conhecido (o "Seguir" observado ou as hipóteses). */
+export function findProfileFollowButton(root: RootLike): { el: ElementLike; state: NonNullable<ReturnType<typeof followState>> } | null {
+  for (const el of Array.from(root.querySelectorAll(CONTROLS.profileFollow.css))) {
+    const state = followState(visibleText(el));
+    if (state !== null) return { el, state };
+  }
+  return null;
+}
+
+/** Itens da lista de conversas: os candidatos de inboxThreadItem sem o botão Nova mensagem nem o de trocar de conta. */
+export function findThreadItems(root: RootLike): ElementLike[] {
+  const out: ElementLike[] = [];
+  for (const el of Array.from(root.querySelectorAll(CONTROLS.inboxThreadItem.css))) {
+    if (el.querySelector(CONTROLS.inboxNewMessage.css) !== null) continue;
+    if (el.querySelector(CONTROLS.inboxAccountSwitcher.css) !== null) continue;
+    if (el.closest('[role="tab"]') !== null) continue;
+    out.push(el);
+  }
+  return out;
+}
+
+/** A conversa (item da lista ou solicitação) tem o texto "Não lido"? */
+export function hasUnreadMarker(thread: ElementLike): boolean {
+  for (const el of Array.from(thread.querySelectorAll('span, div'))) {
+    if (el.children.length === 0 && labelMatches(visibleText(el), LABELS.unread.all)) return true;
+  }
+  return false;
+}
+
+/**
+ * As solicitações da lista: os candidatos de requestsItem sem o Voltar, as "Solicitações ocultas", o "Ver todos" e o
+ * "Delete all" (que também são botões da mesma navigation).
+ */
+export function findRequestItems(root: RootLike): ElementLike[] {
+  const out: ElementLike[] = [];
+  for (const el of Array.from(root.querySelectorAll(CONTROLS.requestsItem.css))) {
+    const text = visibleText(el);
+    if (labelMatches(text, LABELS.requestsHidden.all) || labelMatches(text, LABELS.requestsSeeAll.all)) continue;
+    const t = normalizeText(text);
+    if (LABELS.requestsDeleteAll.all.some((l) => t.startsWith(normalizeText(l)))) continue;
+    if (el.querySelector(svgLabelSelector(LABELS.back.all)) !== null) continue;
+    out.push(el);
+  }
+  return out;
+}
+
+/** Botão de uma solicitação aberta ('accept' | 'block' | 'delete') por rótulo; nunca clicar sem decisão do usuário. */
+export function findRequestButton(root: RootLike, which: 'accept' | 'block' | 'delete'): ElementLike | null {
+  return findOne(root, which === 'accept' ? 'requestAccept' : which === 'block' ? 'requestBlock' : 'requestDelete');
+}
+
+/** Conversa aberta que é uma solicitação ainda não aceita: tem Accept e Bloquear e não tem compositor. */
+export function looksLikeRequestThread(root: RootLike): boolean {
+  return findOne(root, 'threadComposer') === null && findOne(root, 'requestAccept') !== null && findOne(root, 'requestBlock') !== null;
+}
+
+/** Seletor do checkbox de um destinatário pelo nome que aparece no aria-label (o nome vem do Instagram: só em memória). */
+export function recipientCheckboxSelector(displayName: string): string {
+  return 'input[type="checkbox"][name="IGDRecipientContactSearchResultCheckbox"][aria-label=' + cssString(displayName) + ']';
+}
+
+/** O botão (ex.: "Conversa" do diálogo) está desabilitado (sem destinatário escolhido)? */
+export function isDisabled(el: ElementLike): boolean {
+  return el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('disabled');
+}
+
+/** Contador de seguidores/seguindo do cabeçalho do perfil. */
+export function findProfileCounter(root: RootLike, which: 'followers' | 'following'): ElementLike | null {
+  return findOne(root, which === 'followers' ? 'profileFollowersLink' : 'profileFollowingLink');
+}
+
+/** Primeiro ancestral-ou-vizinho, a partir do elemento, que contém um botão de texto igual ao rótulo (até alguns níveis). */
+function nearbyButton(start: ElementLike, css: string, labels: readonly string[]): ElementLike | null {
+  let scope: ElementLike | null = start.parentElement;
+  for (let depth = 0; scope !== null && depth < 6; depth++, scope = scope.parentElement) {
+    const hit = Array.from(scope.querySelectorAll(css)).find((el) => labelMatches(visibleText(el), labels));
+    if (hit !== undefined) return hit;
+  }
+  return null;
+}
+
+/**
+ * O botão "Postar" do comentário: parte da caixa de comentário e sobe até achar um botão com o rótulo (ou desiste depois
+ * de alguns níveis), para não confundir com o "Postar" da navegação lateral, que cria um post.
+ */
+export function findCommentSubmit(root: RootLike): ElementLike | null {
+  const box = findOne(root, 'postCommentBox');
+  return box === null ? null : nearbyButton(box, CONTROLS.postCommentSubmit.css, LABELS.commentSubmit.all);
+}
+
+/** O botão "Enviar" (hipótese) perto do compositor da conversa: sobe do compositor até achar um botão com o rótulo. */
+export function findThreadSend(root: RootLike): ElementLike | null {
+  const box = findOne(root, 'threadComposer');
+  return box === null ? null : nearbyButton(box, CONTROLS.threadSend.css, LABELS.threadSend.all);
+}
+
+/** Aviso de bloqueio na tela (hipótese): diálogo ou alerta com o texto "Tente novamente mais tarde". */
+export function findBlockNotice(root: RootLike): ElementLike | null {
+  return findOne(root, 'blockNotice');
+}
+
+/** O caminho da URL é o de um checkpoint/desafio de conta (hipótese: nunca visto)? */
+export function isChallengePath(pathname: string): boolean {
+  return pathname.startsWith(PATHS.challenge);
+}
+
+/** O caminho é de uma conversa (/direct/t/<id>/)? */
+export function isThreadPath(pathname: string): boolean {
+  return pathname.startsWith(PATHS.threadPrefix) && pathname.length > PATHS.threadPrefix.length;
+}

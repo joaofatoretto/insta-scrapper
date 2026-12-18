@@ -1,0 +1,74 @@
+{
+  "data": {
+    "viewer": {
+      "user": {
+        "id": "1000000099",
+        "pk": "1000000099"
+      }
+    },
+    "xig_user_by_igid_v2": {
+      "id": "1000000001",
+      "polaris_ordered_timeline_connection": {
+        "edges": [
+          {
+            "node": {
+              "__typename": "XDTMediaDict",
+              "id": "3000000000000000001_1000000001",
+              "media_dict": {
+                "code": "EXEMPLO01",
+                "id": "3000000000000000001_1000000001",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "url": "https://cdn.example/post1-1080.jpg"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "user_dict": {
+        "ai_agent_type": null,
+        "fbid_v2": "9000000002",
+        "follower_count": 12345,
+        "following_count": 321,
+        "friendship_status": {
+          "blocking": false,
+          "followed_by": true,
+          "following": false,
+          "incoming_request": false,
+          "is_bestie": false,
+          "is_feed_favorite": false,
+          "is_restricted": false,
+          "outgoing_request": false
+        },
+        "full_name": "Conta Exemplo",
+        "hd_profile_pic_url_info": {
+          "url": "https://cdn.example/perfil-hd.jpg"
+        },
+        "id": "1000000001",
+        "is_private": false,
+        "is_unpublished": false,
+        "is_verified": true,
+        "live_broadcast_id": null,
+        "media_count": 42,
+        "pk": "1000000001",
+        "profile_pic_url": "https://cdn.example/perfil.jpg",
+        "shouldRemoveMessageButtonRiskyInteraction": false,
+        "show_text_post_app_badge": false,
+        "supervision_info": null,
+        "text_post_app_badge_label": null,
+        "username": "conta_exemplo"
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "data": {
+    "fetch__XDTMediaDict": {
+      "id": "3000000000000000001_1000000001",
+      "likers_connection": {
+        "edges": [
+          {
+            "latest_reel_media": 0,
+            "node": {
+              "friendship_status": {
+                "blocking": false,
+                "followed_by": false,
+                "following": false,
+                "incoming_request": false,
+                "is_bestie": false,
+                "is_feed_favorite": false,
+                "is_restricted": false,
+                "outgoing_request": false
+              },
+              "full_name": "Pessoa Exemplo 1",
+              "hd_profile_pic_url_info": {
+                "url": "https://cdn.example/pessoa1-hd.jpg"
+              },
+              "id": "2000000001",
+              "is_unpublished": false,
+              "is_verified": false,
+              "live_broadcast_id": null,
+              "pk": "2000000001",
+              "profile_pic_url": "https://cdn.example/pessoa1.jpg",
+              "social_context": null,
+              "supervision_info": null,
+              "username": "conta_exemplo_pessoa1"
+            }
+          },
+          {
+            "latest_reel_media": 0,
+            "node": {
+              "friendship_status": {
+                "blocking": false,
+                "followed_by": false,
+                "following": false,
+                "incoming_request": false,
+                "is_bestie": false,
+                "is_feed_favorite": false,
+                "is_restricted": false,
+                "outgoing_request": false
+              },
+              "full_name": "Pessoa Exemplo 2",
+              "hd_profile_pic_url_info": {
+                "url": "https://cdn.example/pessoa2-hd.jpg"
+              },
+              "id": "2000000002",
+              "is_unpublished": false,
+              "is_verified": false,
+              "live_broadcast_id": null,
+              "pk": "2000000002",
+              "profile_pic_url": "https://cdn.example/pessoa2.jpg",
+              "social_context": null,
+              "supervision_info": null,
+              "username": "conta_exemplo_pessoa2"
+            }
+          },
+          {
+            "latest_reel_media": 0,
+            "node": {
+              "friendship_status": {
+                "blocking": false,
+                "followed_by": false,
+                "following": false,
+                "incoming_request": false,
+                "is_bestie": false,
+                "is_feed_favorite": false,
+                "is_restricted": false,
+                "outgoing_request": false
+              },
+              "full_name": "Pessoa Exemplo 3",
+              "hd_profile_pic_url_info": {
+                "url": "https://cdn.example/pessoa3-hd.jpg"
+              },
+              "id": "2000000003",
+              "is_unpublished": false,
+              "is_verified": false,
+              "live_broadcast_id": null,
+              "pk": "2000000003",
+              "profile_pic_url": "https://cdn.example/pessoa3.jpg",
+              "social_context": null,
+              "supervision_info": null,
+              "username": "conta_exemplo_pessoa3"
+            }
+          }
+        ],
+        "fb_like_count": null
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

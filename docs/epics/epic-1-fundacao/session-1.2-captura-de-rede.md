@@ -110,3 +110,11 @@ Subcoordenador da sessão (execução autônoma). T1 a T5 feitas, cada uma marca
 - Saída no scratchpad, fora do repositório. Conferi o arquivo: só caminhos redigidos, `docId`, `friendlyName` e tipos e tamanhos; nenhum handle, URL de CDN ou valor (busca por handle, `http` e domínios de CDN sem resultado).
 - A página seguiu funcionando: perfil carregado com a grade de posts, `fetch` e `XMLHttpRequest.prototype.open` continuam com `toString` nativo, o único erro no console é do próprio Instagram (política de permissões para `unload`).
 - Não exercitado: rolagem e vídeo com a aba visível (a aba do Playwright fica em segundo plano e não redesenha). Fica para a sessão 1.3, que vai rolar as telas.
+
+### 2026-12-18 — Claude (coordenador da execução 2)
+
+#### Revisão para a execução 2 (sessões 1.3 a 1.5)
+- Reli o registro, as tarefas (5 de 5 marcadas) e o diff do commit `b19df2c` (hook de fetch e XHR, buffer, canal com nonce, `net_wait`, sonda e navegação): bate com o Pronto quando.
+- Rodei de novo na raiz: `pnpm -r build` ok; `pnpm -r typecheck` ok nos 4 pacotes; `pnpm -r test` com 338 verdes (shared 48, daemon 53, extension 221, mcp 16).
+- A checagem ao vivo já registrada acima (sonda num perfil real, só forma, página funcionando) cobre o segundo item do Pronto quando.
+- Aceita por mim para esta execução: as dependentes podem começar. Continua em `review`; só o usuário marca `done`.

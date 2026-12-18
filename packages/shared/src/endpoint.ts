@@ -1,7 +1,7 @@
 // Endpoint de uma URL capturada sem dados: caminho com segmentos redigidos e só os NOMES dos parâmetros da query.
 // Seguro por padrão: um segmento só sobrevive se for uma palavra conhecida das APIs web; um handle no caminho nunca aparece.
 
-/** Palavras de caminho das APIs web do Instagram mantidas como estão (a sessão 1.3 amplia). Qualquer outra vira :seg. */
+/** Palavras de caminho das APIs web do Instagram mantidas como estão. Qualquer outra vira :seg. */
 export const ENDPOINT_WORDS: readonly string[] = [
   'api', 'v1', 'graphql', 'query', 'graphql_www', 'web', 'ajax',
   'users', 'user', 'web_profile_info', 'usernameinfo', 'info', 'web_info', 'search', 'topsearch', 'fbsearch', 'top_serp',
@@ -11,6 +11,8 @@ export const ENDPOINT_WORDS: readonly string[] = [
   'clips', 'reels', 'highlights', 'highlights_tray', 'stories', 'story',
   'direct_v2', 'inbox', 'pending_inbox', 'threads', 'items',
   'accounts', 'edit', 'current_user', 'news', 'notifications', 'activity', 'saved', 'collections', 'explore',
+  // Sessão 1.3 (sondagem): /api/v1/web/fxcal/ig_sso_users/ (contas do aparelho) e /api/v1/discover/topical_explore/.
+  'fxcal', 'ig_sso_users', 'topical_explore',
 ];
 
 const WORDS = new Set(ENDPOINT_WORDS);

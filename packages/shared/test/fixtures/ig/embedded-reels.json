@@ -1,0 +1,102 @@
+{
+  "xdt_api__v1__clips__home__connection_v2": {
+    "edges": [
+      {
+        "cursor": "cursor_inventado_edge1",
+        "node": {
+          "__typename": "XDTClipsItem",
+          "media": {
+            "__typename": "XDTMediaDict",
+            "caption": {
+              "has_translation": false,
+              "pk": "5000000011",
+              "text": "Reel do feed inventado 1 #feed_exemplo"
+            },
+            "carousel_media": null,
+            "carousel_media_count": null,
+            "clips_metadata": null,
+            "code": "EXEMPLOCF1",
+            "comment_count": 1,
+            "comments_disabled": null,
+            "has_audio": true,
+            "id": "3000000000000000201_1000000002",
+            "image_versions2": {
+              "candidates": [
+                {
+                  "height": 1280,
+                  "url": "https://cdn.example/feed1-1080.jpg",
+                  "width": 720
+                },
+                {
+                  "height": 640,
+                  "url": "https://cdn.example/feed1-540.jpg",
+                  "width": 360
+                }
+              ]
+            },
+            "is_paid_partnership": false,
+            "like_and_view_counts_disabled": false,
+            "like_count": 50,
+            "location": null,
+            "media_repost_count": 0,
+            "media_type": 2,
+            "original_height": 1280,
+            "original_width": 720,
+            "owner_id": {
+              "id": "1000000002",
+              "pk": "1000000002"
+            },
+            "pk": "3000000000000000201",
+            "product_type": "clips",
+            "reshare_count": 1,
+            "taken_at": 1765000101,
+            "user": {
+              "__typename": "XDTUserDict",
+              "full_name": "Conta Exemplo 2",
+              "id": "1000000002",
+              "is_embeds_disabled": false,
+              "is_private": false,
+              "is_unpublished": false,
+              "is_verified": true,
+              "pk": "1000000002",
+              "profile_pic_url": "https://cdn.example/perfil-1000000002.jpg",
+              "show_account_transparency_details": true,
+              "username": "conta_exemplo_2",
+              "friendship_status": {
+                "following": false,
+                "is_feed_favorite": false
+              }
+            },
+            "video_dash_manifest": "<MPD/>",
+            "video_versions": [
+              {
+                "height": 1280,
+                "type": 101,
+                "url": "https://cdn.example/feed1-720.mp4",
+                "width": 720
+              },
+              {
+                "height": 640,
+                "type": 103,
+                "url": "https://cdn.example/feed1-360.mp4",
+                "width": 360
+              }
+            ],
+            "view_count": 1000,
+            "coauthor_producers": [],
+            "has_liked": false,
+            "commenting_disabled_for_viewer": null,
+            "usertags": null
+          }
+        }
+      }
+    ],
+    "gating": null,
+    "page_info": {
+      "end_cursor": "cursor_inventado_feed0",
+      "has_next_page": true,
+      "has_previous_page": false,
+      "start_cursor": null
+    }
+  }
+}

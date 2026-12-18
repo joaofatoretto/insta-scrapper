@@ -124,6 +124,15 @@ describe('endpointOf: caminho redigido e só nomes da query', () => {
     ['https://www.instagram.com/api/graphql?doc_id=1&variables=%7B%22u%22%3A%22x%22%7D', '/api/graphql?doc_id&variables'],
     ['https://www.instagram.com/api/v1/x/?a=1&a=2&nome%20estranho=3&valor.inventado@example.com=4', '/api/v1/:seg/?:param&a'],
     ['nao e url', ':url'],
+    // Palavras vistas na sondagem da sessão 1.3.
+    ['https://www.instagram.com/api/v1/web/fxcal/ig_sso_users/', '/api/v1/web/fxcal/ig_sso_users/'],
+    [
+      'https://www.instagram.com/api/v1/discover/topical_explore/?is_nonpersonalized_explore=true&is_prefetch=false&module=explore_popular',
+      '/api/v1/discover/topical_explore/?is_nonpersonalized_explore&is_prefetch&module',
+    ],
+    ['https://www.instagram.com/api/v1/media/3000000000000000001/comments/7000000001/child_comments/?min_id=x&paging_direction=y', '/api/v1/media/:id/comments/:id/child_comments/?min_id&paging_direction'],
+    ['https://www.instagram.com/api/v1/friendships/1000000001/following/?count=12&max_id=12', '/api/v1/friendships/:id/following/?count&max_id'],
+    ['https://www.instagram.com/api/v1/friendships/show_many/', '/api/v1/friendships/show_many/'],
   ])('%s -> %s', (url, expected) => {
     expect(endpointOf(url)).toBe(expected);
   });

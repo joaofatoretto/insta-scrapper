@@ -1,0 +1,140 @@
+{
+  "data": {
+    "xdt_api__v1__media__shortcode__web_info": {
+      "items": [
+        {
+          "accessibility_caption": null,
+          "can_viewer_reshare": true,
+          "caption": {
+            "created_at": 1765000004,
+            "has_translation": false,
+            "pk": "5000000004",
+            "text": "Vídeo inventado #tag_exemplo @Conta_Exemplo_3"
+          },
+          "caption_is_edited": false,
+          "carousel_media": null,
+          "carousel_media_count": null,
+          "clips_metadata": {
+            "audio_type": "original_sounds",
+            "is_shared_to_fb": false,
+            "music_info": null,
+            "original_sound_info": {
+              "audio_asset_id": "9000000003",
+              "consumption_info": {
+                "should_mute_audio_reason": "",
+                "should_mute_audio_reason_type": null
+              },
+              "ig_artist": {
+                "id": "1000000001",
+                "username": "conta_exemplo"
+              },
+              "original_audio_title": "Áudio original",
+              "should_mute_audio": false
+            },
+            "originality_info": null
+          },
+          "code": "EXEMPLO04",
+          "comment_count": 3,
+          "comments_disabled": null,
+          "has_audio": true,
+          "has_liked": false,
+          "id": "3000000000000000004_1000000001",
+          "image_versions2": {
+            "candidates": [
+              {
+                "height": 1280,
+                "url": "https://cdn.example/video4-1080.jpg",
+                "width": 720
+              },
+              {
+                "height": 640,
+                "url": "https://cdn.example/video4-540.jpg",
+                "width": 360
+              }
+            ]
+          },
+          "is_paid_partnership": false,
+          "like_and_view_counts_disabled": true,
+          "like_count": 0,
+          "location": null,
+          "media_type": 2,
+          "organic_tracking_token": "token-inventado",
+          "original_height": 1280,
+          "original_width": 720,
+          "owner": {
+            "full_name": "Conta Exemplo",
+            "id": "1000000001",
+            "is_private": false,
+            "is_verified": true,
+            "profile_pic_url": "https://cdn.example/perfil.jpg",
+            "username": "conta_exemplo"
+          },
+          "pk": "3000000000000000004",
+          "product_type": "clips",
+          "taken_at": 1765000004,
+          "user": {
+            "full_name": "Conta Exemplo",
+            "friendship_status": {
+              "blocking": false,
+              "followed_by": false,
+              "following": true,
+              "incoming_request": false,
+              "is_feed_favorite": false,
+              "is_restricted": false,
+              "muting": false,
+              "outgoing_request": false
+            },
+            "id": "1000000001",
+            "is_private": false,
+            "is_verified": true,
+            "profile_pic_url": "https://cdn.example/perfil.jpg",
+            "username": "conta_exemplo"
+          },
+          "video_dash_manifest": null,
+          "video_versions": [
+            {
+              "height": 1280,
+              "type": 101,
+              "url": "https://cdn.example/video4-720.mp4",
+              "width": 720
+            },
+            {
+              "height": 640,
+              "type": 103,
+              "url": "https://cdn.example/video4-360.mp4",
+              "width": 360
+            }
+          ],
+          "view_count": null,
+          "coauthor_producers": [],
+          "commenting_disabled_for_viewer": null,
+          "usertags": {
+            "in": [
+              {
+                "position": [
+                  0.5,
+                  0.5
+                ],
+                "user": {
+                  "full_name": "Pessoa Exemplo 6",
+                  "id": "2000000006",
+                  "is_verified": false,
+                  "pk": "2000000006",
+                  "profile_pic_url": "https://cdn.example/pessoa6.jpg",
+                  "username": "conta_exemplo_pessoa6"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}
