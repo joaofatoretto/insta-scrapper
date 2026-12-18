@@ -1,0 +1,467 @@
+// Repositório do banco: grava os modelos normalizados do Instagram (packages/shared/src/ig/models.ts), as arestas, os jobs
+// e o espelho da auditoria. Chave = id numérico do Instagram; o handle é só um campo (muda e é atualizado). Um campo que
+// chega null nunca apaga um valor já conhecido (COALESCE): respostas diferentes trazem subconjuntos diferentes. Limite
+// disso: um valor que o Instagram REMOVEU (bio apagada, legenda tirada, link externo removido) chega como null e o valor
+// antigo fica no banco até chegar outro não nulo. Strings vazias contam como valor e substituem.
+import type { Media, Post, User } from '@insta/shared/ig';
+import type { AuditRecord } from '../audit';
+import type { Clock } from '../governor/clock';
+import type { EdgeKind, JobProgress, JobRecord, JobStatus } from '../jobs/types';
+import type { Db } from './database';
+
+/** Id de usuário (string numérica). */
+export const USER_ID_PATTERN = /^[0-9]{1,32}$/;
+/** Id de mídia: '<pk>_<id do dono>' ou só o pk. */
+export const POST_ID_PATTERN = /^[0-9]{1,32}(?:_[0-9]{1,32})?$/;
+/** Shortcode da URL /p/<code>/. */
+export const SHORTCODE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+type Bind = string | number | null;
+
+const int = (v: number | null | undefined): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
+const real = (v: number | null | undefined): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const bool = (v: boolean | null | undefined): number | null => (v === true ? 1 : v === false ? 0 : null);
+const str = (v: string | null | undefined): string | null => (typeof v === 'string' ? v : null);
+
+export interface UserRow {
+  id: string;
+  username: string | null;
+  full_name: string | null;
+  biography: string | null;
+  follower_count: number | null;
+  following_count: number | null;
+  media_count: number | null;
+  is_private: number | null;
+  is_verified: number | null;
+  is_business: number | null;
+  category: string | null;
+  external_url: string | null;
+  profile_pic_url: string | null;
+  first_seen_at: number;
+  updated_at: number;
+}
+
+export interface PostRow {
+  id: string;
+  shortcode: string | null;
+  owner_id: string | null;
+  media_type: string | null;
+  product_type: string | null;
+  caption: string | null;
+  taken_at: number | null;
+  like_count: number | null;
+  comment_count: number | null;
+  play_count: number | null;
+  view_count: number | null;
+  first_seen_at: number;
+  updated_at: number;
+}
+
+export interface MediaRow {
+  post_id: string;
+  position: number;
+  id: string | null;
+  media_type: string | null;
+  image_url: string | null;
+  video_url: string | null;
+  width: number | null;
+  height: number | null;
+  duration_s: number | null;
+}
+
+export interface EdgeRow {
+  kind: EdgeKind;
+  src_id: string;
+  dst_id: string;
+  first_seen_at: number;
+  last_seen_at: number;
+  source_job_id: string | null;
+}
+
+export interface JobItemRow {
+  seq: number;
+  kind: 'user' | 'post' | 'edge';
+  ref_id: string;
+}
+
+interface JobDbRow {
+  id: string;
+  type: string;
+  status: JobStatus;
+  params: string;
+  cursor: string | null;
+  progress: string | null;
+  summary: string | null;
+  pause_reason: string | null;
+  error_code: string | null;
+  retry_at: number | null;
+  result_path: string | null;
+  rev: number;
+  created_at: number;
+  started_at: number | null;
+  updated_at: number;
+  finished_at: number | null;
+}
+
+/** Campos de um job que a fila muda. undefined = não mexe; null = limpa. */
+export interface JobPatch {
+  status?: JobStatus;
+  cursor?: unknown;
+  progress?: JobProgress | null;
+  summary?: Record<string, unknown> | null;
+  pauseReason?: string | null;
+  errorCode?: string | null;
+  retryAt?: number | null;
+  resultPath?: string | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+}
+
+const JOB_COLUMNS: Record<keyof JobPatch, string> = {
+  status: 'status',
+  cursor: 'cursor',
+  progress: 'progress',
+  summary: 'summary',
+  pauseReason: 'pause_reason',
+  errorCode: 'error_code',
+  retryAt: 'retry_at',
+  resultPath: 'result_path',
+  startedAt: 'started_at',
+  finishedAt: 'finished_at',
+};
+const JSON_FIELDS = new Set<keyof JobPatch>(['cursor', 'progress', 'summary']);
+
+function parseJson(text: string | null): unknown {
+  if (text === null) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function toJob(r: JobDbRow): JobRecord {
+  return {
+    id: r.id,
+    type: r.type,
+    status: r.status,
+    params: parseJson(r.params),
+    cursor: parseJson(r.cursor),
+    progress: parseJson(r.progress) as JobProgress | null,
+    summary: parseJson(r.summary) as Record<string, unknown> | null,
+    pauseReason: r.pause_reason,
+    errorCode: r.error_code,
+    retryAt: r.retry_at,
+    resultPath: r.result_path,
+    rev: r.rev,
+    createdAt: r.created_at,
+    startedAt: r.started_at,
+    updatedAt: r.updated_at,
+    finishedAt: r.finished_at,
+  };
+}
+
+/** Linhas de mídia de um post: os filhos do carrossel (posição 0..n-1) ou a própria mídia na posição 0. */
+export function mediaRowsOf(post: Post): Omit<MediaRow, 'post_id'>[] {
+  const list: Media[] = post.media.children.length > 0 ? post.media.children : [post.media];
+  return list.map((m, position) => ({
+    position,
+    id: str(m.id),
+    media_type: str(m.kind),
+    image_url: str(m.imageUrl),
+    video_url: str(m.videoUrl),
+    width: int(m.width),
+    height: int(m.height),
+    // A duração vem no post (video_duration), só para a mídia única de vídeo.
+    duration_s: post.media.children.length === 0 && m.kind === 'video' ? real(post.videoDuration) : null,
+  }));
+}
+
+export class Store {
+  readonly #db: Db;
+  readonly #clock: Clock;
+
+  constructor(db: Db, clock: Clock) {
+    this.#db = db;
+    this.#clock = clock;
+  }
+
+  get db(): Db {
+    return this.#db;
+  }
+
+  transaction<T>(fn: () => T): T {
+    return this.#db.transaction(fn);
+  }
+
+  #run(sql: string, ...params: Bind[]): { changes: number | bigint } {
+    return this.#db.sql.prepare(sql).run(...params);
+  }
+
+  #get<T>(sql: string, ...params: Bind[]): T | undefined {
+    return this.#db.sql.prepare(sql).get(...params) as T | undefined;
+  }
+
+  #all<T>(sql: string, ...params: Bind[]): T[] {
+    return this.#db.sql.prepare(sql).all(...params) as T[];
+  }
+
+  // Instagram ----------------------------------------------------------------------------------------------------------
+
+  /** Grava ou atualiza um usuário pelo id. Sem id válido = não grava (null). Devolve o id. */
+  upsertUser(u: User): string | null {
+    const id = u.id;
+    if (id === null || !USER_ID_PATTERN.test(id)) return null;
+    const now = this.#clock.now();
+    this.#run(
+      `INSERT INTO users (id, username, full_name, biography, follower_count, following_count, media_count, is_private, is_verified,
+         is_business, category, external_url, profile_pic_url, first_seen_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         username = COALESCE(excluded.username, users.username),
+         full_name = COALESCE(excluded.full_name, users.full_name),
+         biography = COALESCE(excluded.biography, users.biography),
+         follower_count = COALESCE(excluded.follower_count, users.follower_count),
+         following_count = COALESCE(excluded.following_count, users.following_count),
+         media_count = COALESCE(excluded.media_count, users.media_count),
+         is_private = COALESCE(excluded.is_private, users.is_private),
+         is_verified = COALESCE(excluded.is_verified, users.is_verified),
+         is_business = COALESCE(excluded.is_business, users.is_business),
+         category = COALESCE(excluded.category, users.category),
+         external_url = COALESCE(excluded.external_url, users.external_url),
+         profile_pic_url = COALESCE(excluded.profile_pic_url, users.profile_pic_url),
+         updated_at = excluded.updated_at`,
+      id, str(u.username), str(u.fullName), str(u.biography), int(u.followerCount), int(u.followingCount), int(u.mediaCount),
+      bool(u.isPrivate), bool(u.isVerified), bool(u.isBusiness), str(u.category), str(u.externalUrl), str(u.profilePicUrl), now, now,
+    );
+    return id;
+  }
+
+  /**
+   * Grava ou atualiza um post e suas mídias. O dono é gravado antes (desconhecido = vira um usuário só com o que veio).
+   * Sem id válido = não grava (null). Shortcode que estava em outro id passa para este (o antigo fica sem).
+   */
+  upsertPost(p: Post): string | null {
+    const id = p.id;
+    if (id === null || !POST_ID_PATTERN.test(id)) return null;
+    return this.#db.transaction(() => {
+      const now = this.#clock.now();
+      const ownerId = p.owner ? this.upsertUser(p.owner) : null;
+      const shortcode = p.shortcode !== null && SHORTCODE_PATTERN.test(p.shortcode) ? p.shortcode : null;
+      if (shortcode !== null) this.#run('UPDATE posts SET shortcode = NULL WHERE shortcode = ? AND id <> ?', shortcode, id);
+      this.#run(
+        `INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count,
+           view_count, first_seen_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           shortcode = COALESCE(excluded.shortcode, posts.shortcode),
+           owner_id = COALESCE(excluded.owner_id, posts.owner_id),
+           media_type = COALESCE(excluded.media_type, posts.media_type),
+           product_type = COALESCE(excluded.product_type, posts.product_type),
+           caption = COALESCE(excluded.caption, posts.caption),
+           taken_at = COALESCE(excluded.taken_at, posts.taken_at),
+           like_count = COALESCE(excluded.like_count, posts.like_count),
+           comment_count = COALESCE(excluded.comment_count, posts.comment_count),
+           play_count = COALESCE(excluded.play_count, posts.play_count),
+           view_count = COALESCE(excluded.view_count, posts.view_count),
+           updated_at = excluded.updated_at`,
+        id, shortcode, ownerId, str(p.media.kind), str(p.productType), str(p.caption), int(p.takenAt), int(p.likeCount),
+        int(p.commentCount), int(p.playCount), int(p.viewCount), now, now,
+      );
+      const rows = mediaRowsOf(p);
+      for (const m of rows) {
+        this.#run(
+          `INSERT INTO media (post_id, position, id, media_type, image_url, video_url, width, height, duration_s)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (post_id, position) DO UPDATE SET
+             id = COALESCE(excluded.id, media.id),
+             media_type = COALESCE(excluded.media_type, media.media_type),
+             image_url = COALESCE(excluded.image_url, media.image_url),
+             video_url = COALESCE(excluded.video_url, media.video_url),
+             width = COALESCE(excluded.width, media.width),
+             height = COALESCE(excluded.height, media.height),
+             duration_s = COALESCE(excluded.duration_s, media.duration_s)`,
+          id, m.position, m.id, m.media_type, m.image_url, m.video_url, m.width, m.height, m.duration_s,
+        );
+      }
+      // Carrossel com os filhos nesta resposta: posições acima do tamanho atual (o dono tirou itens) saem. Sem filhos na
+      // resposta (forma que não traz carousel_media), as linhas que já existiam ficam.
+      if (p.media.children.length > 0) this.#run('DELETE FROM media WHERE post_id = ? AND position >= ?', id, rows.length);
+      return id;
+    });
+  }
+
+  /** Aresta (curtiu/comentou: usuário → post; segue: usuário → usuário). Repetida só atualiza last_seen_at. */
+  addEdge(kind: EdgeKind, srcId: string, dstId: string, sourceJobId: string | null = null): boolean {
+    if (!['liked', 'commented', 'follows'].includes(kind) || !USER_ID_PATTERN.test(srcId)) return false;
+    if (!(kind === 'follows' ? USER_ID_PATTERN : POST_ID_PATTERN).test(dstId)) return false;
+    const now = this.#clock.now();
+    this.#run(
+      `INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (kind, src_id, dst_id) DO UPDATE SET last_seen_at = excluded.last_seen_at,
+         source_job_id = COALESCE(edges.source_job_id, excluded.source_job_id)`,
+      kind, srcId, dstId, now, now, sourceJobId,
+    );
+    return true;
+  }
+
+  getUser(id: string): UserRow | null {
+    return this.#get<UserRow>('SELECT * FROM users WHERE id = ?', id) ?? null;
+  }
+
+  /** Usuários com este handle agora (pode haver mais de um: handle reaproveitado). Mais recente primeiro. */
+  usersByUsername(username: string): UserRow[] {
+    return this.#all<UserRow>('SELECT * FROM users WHERE username = ? ORDER BY updated_at DESC', username);
+  }
+
+  getPost(id: string): PostRow | null {
+    return this.#get<PostRow>('SELECT * FROM posts WHERE id = ?', id) ?? null;
+  }
+
+  getMedia(postId: string): MediaRow[] {
+    return this.#all<MediaRow>('SELECT * FROM media WHERE post_id = ? ORDER BY position', postId);
+  }
+
+  edges(kind: EdgeKind, dstId: string): EdgeRow[] {
+    return this.#all<EdgeRow>('SELECT * FROM edges WHERE kind = ? AND dst_id = ? ORDER BY first_seen_at, src_id', kind, dstId);
+  }
+
+  counts(): { users: number; posts: number; media: number; edges: number } {
+    const c = (t: string) => (this.#get<{ n: number }>('SELECT COUNT(*) AS n FROM ' + t)?.n ?? 0);
+    return { users: c('users'), posts: c('posts'), media: c('media'), edges: c('edges') };
+  }
+
+  // Auditoria (espelho do JSONL) -----------------------------------------------------------------------------------------
+
+  /** Acrescenta uma linha já validada pela lista branca (auditRecordSchema). */
+  insertAudit(rec: AuditRecord): void {
+    this.#run(
+      `INSERT INTO audit (ts, event, class, target, result, code, source, grant_id, job_id, waited_ms, retry_at, closes_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      rec.ts, rec.event, rec.class ?? null, rec.target ?? null, rec.result ?? null, rec.code ?? null, rec.source ?? null,
+      rec.grant ?? null, rec.job ?? null, rec.waitedMs ?? null, rec.retryAt ?? null, rec.closesAt ?? null,
+    );
+  }
+
+  /** Linhas da auditoria de um job (o que ele fez), em ordem. */
+  auditOfJob(jobId: string): AuditRecord[] {
+    const rows = this.#all<Record<string, unknown>>('SELECT * FROM audit WHERE job_id = ? ORDER BY id', jobId);
+    return rows.map(auditFromRow);
+  }
+
+  // Jobs -----------------------------------------------------------------------------------------------------------------
+
+  insertJob(id: string, type: string, params: unknown): JobRecord {
+    const now = this.#clock.now();
+    this.#run(
+      'INSERT INTO jobs (id, type, status, params, rev, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
+      id, type, 'queued', JSON.stringify(params ?? null), now, now,
+    );
+    return this.getJob(id)!;
+  }
+
+  getJob(id: string): JobRecord | null {
+    const r = this.#get<JobDbRow>('SELECT * FROM jobs WHERE id = ?', id);
+    return r ? toJob(r) : null;
+  }
+
+  /** Jobs mais novos primeiro; status filtra. */
+  listJobs(opts: { status?: JobStatus | readonly JobStatus[]; limit?: number } = {}): JobRecord[] {
+    const limit = Math.max(1, Math.min(1_000, Math.floor(opts.limit ?? 100)));
+    const statuses = opts.status === undefined ? [] : Array.isArray(opts.status) ? [...opts.status] : [opts.status as JobStatus];
+    const where = statuses.length > 0 ? ' WHERE status IN (' + statuses.map(() => '?').join(', ') + ')' : '';
+    return this.#all<JobDbRow>('SELECT * FROM jobs' + where + ' ORDER BY created_at DESC, rowid DESC LIMIT ' + limit, ...statuses).map(toJob);
+  }
+
+  /**
+   * Muda um job (rev + 1, updated_at agora). expect: só muda se o status atual for um destes (senão devolve null e nada
+   * muda). Devolve o job atualizado.
+   */
+  updateJob(id: string, patch: JobPatch, expect?: readonly JobStatus[]): JobRecord | null {
+    const sets: string[] = [];
+    const values: Bind[] = [];
+    for (const key of Object.keys(patch) as (keyof JobPatch)[]) {
+      const v = patch[key];
+      if (v === undefined) continue;
+      sets.push(JOB_COLUMNS[key] + ' = ?');
+      values.push(JSON_FIELDS.has(key) ? (v === null ? null : JSON.stringify(v)) : (v as Bind));
+    }
+    sets.push('rev = rev + 1', 'updated_at = ?');
+    values.push(this.#clock.now());
+    let sql = 'UPDATE jobs SET ' + sets.join(', ') + ' WHERE id = ?';
+    values.push(id);
+    if (expect && expect.length > 0) {
+      sql += ' AND status IN (' + expect.map(() => '?').join(', ') + ')';
+      values.push(...expect);
+    }
+    const r = this.#run(sql, ...values);
+    return Number(r.changes) > 0 ? this.getJob(id) : null;
+  }
+
+  /** Acrescenta itens ao resultado do job (seq continua do último). */
+  addJobItems(jobId: string, items: readonly { kind: JobItemRow['kind']; refId: string }[]): void {
+    if (items.length === 0) return;
+    let seq = this.#get<{ m: number | null }>('SELECT MAX(seq) AS m FROM job_items WHERE job_id = ?', jobId)?.m ?? 0;
+    const stmt = this.#db.sql.prepare('INSERT INTO job_items (job_id, seq, kind, ref_id) VALUES (?, ?, ?, ?)');
+    for (const it of items) stmt.run(jobId, ++seq, it.kind, it.refId);
+  }
+
+  /** Contagem de itens do job por tipo (distintos por ref). */
+  jobItemCounts(jobId: string): { users: number; posts: number; edges: number } {
+    const rows = this.#all<{ kind: string; n: number }>(
+      'SELECT kind, COUNT(DISTINCT ref_id) AS n FROM job_items WHERE job_id = ? GROUP BY kind', jobId,
+    );
+    const get = (k: string) => rows.find((r) => r.kind === k)?.n ?? 0;
+    return { users: get('user'), posts: get('post'), edges: get('edge') };
+  }
+
+  /** Total de itens distintos do resultado (o mesmo usuário visto duas vezes conta uma): bate com jobItemCounts. */
+  jobItemTotal(jobId: string): number {
+    return this.#get<{ n: number }>('SELECT COUNT(*) AS n FROM (SELECT DISTINCT kind, ref_id FROM job_items WHERE job_id = ?)', jobId)?.n ?? 0;
+  }
+
+  /** Mídias (linhas de media) dos posts distintos do resultado do job. */
+  jobMediaCount(jobId: string): number {
+    return this.#get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM media WHERE post_id IN (SELECT DISTINCT ref_id FROM job_items WHERE job_id = ? AND kind = 'post')", jobId,
+    )?.n ?? 0;
+  }
+
+  /** Amostra dos itens distintos do job, na ordem da primeira vez que apareceram (seq = a primeira). limit até 1000. */
+  jobItems(jobId: string, opts: { kind?: JobItemRow['kind']; limit?: number; afterSeq?: number } = {}): JobItemRow[] {
+    const limit = Math.max(1, Math.min(1_000, Math.floor(opts.limit ?? 20)));
+    const params: Bind[] = [jobId];
+    let sql = 'SELECT MIN(seq) AS seq, kind, ref_id FROM job_items WHERE job_id = ?';
+    if (opts.kind) {
+      sql += ' AND kind = ?';
+      params.push(opts.kind);
+    }
+    params.push(opts.afterSeq ?? 0);
+    return this.#all<JobItemRow>(sql + ' GROUP BY kind, ref_id HAVING MIN(seq) > ? ORDER BY seq LIMIT ' + limit, ...params);
+  }
+
+  /** Próximo job a rodar: o mais antigo entre 'queued' e 'waiting' com retry_at vencido. */
+  nextRunnable(now: number): JobRecord | null {
+    const r = this.#get<JobDbRow>(
+      `SELECT * FROM jobs WHERE status = 'queued' OR (status = 'waiting' AND (retry_at IS NULL OR retry_at <= ?))
+       ORDER BY created_at, rowid LIMIT 1`,
+      now,
+    );
+    return r ? toJob(r) : null;
+  }
+
+  /** Menor retry_at entre os 'waiting' (quando o runner precisa acordar), ou null. */
+  nextRetryAt(): number | null {
+    return this.#get<{ t: number | null }>("SELECT MIN(retry_at) AS t FROM jobs WHERE status = 'waiting'")?.t ?? null;
+  }
+}
+
+function auditFromRow(r: Record<string, unknown>): AuditRecord {
+  const out: Record<string, unknown> = { ts: r.ts, event: r.event };
+  const map: [string, string][] = [
+    ['class', 'class'], ['target', 'target'], ['result', 'result'], ['code', 'code'], ['source', 'source'], ['grant_id', 'grant'],
+    ['job_id', 'job'], ['waited_ms', 'waitedMs'], ['retry_at', 'retryAt'], ['closes_at', 'closesAt'],
+  ];
+  for (const [col, key] of map) if (r[col] !== null && r[col] !== undefined) out[key] = r[col];
+  return out as AuditRecord;
+}

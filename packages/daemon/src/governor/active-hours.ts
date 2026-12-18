@@ -1,17 +1,25 @@
 // Horário ativo num fuso IANA, sem dependências: hora local por Intl e o próximo limite (início ou fim) em epoch ms.
+// Padrão (decisão do usuário em 18/12/2026): SEM janela, o dia inteiro (window null). Uma janela é opcional, na config.
+
+/** Janela diária, 'HH:MM' local; end antes de start = a janela cruza a meia-noite. */
+export interface ActiveWindow {
+  start: string;
+  end: string;
+}
 
 export interface ActiveHours {
-  /** 'HH:MM' local. */
-  start: string;
-  /** 'HH:MM' local; antes de start = a janela cruza a meia-noite. */
-  end: string;
+  /** null = sem janela: o dia inteiro é horário ativo (nunca recusa por horário). */
+  window: ActiveWindow | null;
+  /** Fuso da janela e do dia dos arquivos de auditoria. */
   timeZone: string;
 }
 
 export interface ActiveHoursStatus {
+  /** A janela em vigor; null = dia inteiro. */
+  window: ActiveWindow | null;
   inside: boolean;
-  /** Próxima troca (fim, se dentro; início, se fora), em epoch ms. */
-  nextChangeAt: number;
+  /** Próxima troca (fim, se dentro; início, se fora), em epoch ms; null sem janela (nunca troca). */
+  nextChangeAt: number | null;
   timeZone: string;
 }
 
@@ -74,8 +82,9 @@ export function nextLocalTime(t: number, target: number, timeZone: string): numb
 }
 
 export function activeHoursStatus(t: number, h: ActiveHours): ActiveHoursStatus {
-  const start = parseHHMM(h.start);
-  const end = parseHHMM(h.end);
+  if (h.window === null) return { window: null, inside: true, nextChangeAt: null, timeZone: h.timeZone };
+  const start = parseHHMM(h.window.start);
+  const end = parseHHMM(h.window.end);
   const inside = insideWindow(localMinuteOfDay(t, h.timeZone), start, end);
-  return { inside, nextChangeAt: nextLocalTime(t, inside ? end : start, h.timeZone), timeZone: h.timeZone };
+  return { window: { ...h.window }, inside, nextChangeAt: nextLocalTime(t, inside ? end : start, h.timeZone), timeZone: h.timeZone };
 }

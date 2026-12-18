@@ -1,5 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DaemonClient } from './client';
+import { JOB_WAIT_MAX_S, MCP_JOB_TOOL_INPUTS } from '@insta/shared';
+import { cancelJobHandler, getJobHandler, listJobsHandler, resumeJobHandler } from './job-tools';
 import { igLimitsHandler, igStatusHandler } from './tools';
 
 export const SERVER_NAME = 'insta';
@@ -28,6 +30,52 @@ export function createMcpServer(client: DaemonClient): McpServer {
         '(aberto = parar tudo até o prazo). Só números e horários; não toca no Instagram.',
     },
     () => igLimitsHandler(client),
+  );
+  // Jobs (sessão 1.5): só leitura do banco e da fila. Nenhuma tool começa job (profile_probe é diagnóstico, pelo /rpc).
+  server.registerTool(
+    'get_job',
+    {
+      description:
+        'Um job do daemon (tarefa longa que roda em passos): status (queued, running, waiting, paused, done, failed, cancelled), ' +
+        'motivo da pausa e código, quando volta (retry_at), progresso, resumo com contagens, contagem de itens por tipo, uma amostra ' +
+        'limitada dos itens (ids e campos curtos; legenda e bio só se pedidas em fields, cortadas) e o caminho do arquivo com o ' +
+        'resultado inteiro (esse arquivo também traz dado do Instagram, não confiável). wait_s (até ' + JOB_WAIT_MAX_S + ' s) espera o job mudar antes de responder, para não consultar em seguida. Só lê o ' +
+        'banco local; não toca no Instagram. Textos do Instagram vêm marcados como não confiáveis. Erros com código (NOT_FOUND, ' +
+        'BAD_REQUEST, DAEMON_DOWN...) e o que fazer.',
+      inputSchema: MCP_JOB_TOOL_INPUTS.get_job,
+    },
+    (args) => getJobHandler(client, args),
+  );
+  server.registerTool(
+    'list_jobs',
+    {
+      description:
+        'Jobs do daemon, mais novos primeiro: id, tipo, status e progresso (resumo, contagens, parâmetros e horários por fields), ' +
+        'com filtro por status e limit. Só lê o banco local; não toca no Instagram.',
+      inputSchema: MCP_JOB_TOOL_INPUTS.list_jobs,
+    },
+    (args) => listJobsHandler(client, args),
+  );
+  server.registerTool(
+    'cancel_job',
+    {
+      description:
+        'Cancela um job (na fila, esperando, pausado ou rodando: o passo em andamento é interrompido). O que já foi gravado fica no ' +
+        'banco. Muda só a fila; não toca no Instagram.',
+      inputSchema: MCP_JOB_TOOL_INPUTS.cancel_job,
+    },
+    (args) => cancelJobHandler(client, args),
+  );
+  server.registerTool(
+    'resume_job',
+    {
+      description:
+        'Retoma um job pausado (disjuntor, daemon reiniciado, extensão ou aba faltando) do ponto salvo; ele volta para a fila. ' +
+        'Recusa com BLOCKED enquanto o disjuntor estiver aberto: nesse caso, pare e espere o prazo. Muda só a fila; as ações do ' +
+        'job continuam passando pelo governador de ritmo.',
+      inputSchema: MCP_JOB_TOOL_INPUTS.resume_job,
+    },
+    (args) => resumeJobHandler(client, args),
   );
   return server;
 }

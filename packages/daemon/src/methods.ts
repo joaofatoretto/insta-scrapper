@@ -12,6 +12,8 @@ import type { ExtensionLink } from './extension-link';
 import type { Breaker } from './governor/breaker';
 import type { EntryScanner } from './scan';
 import type { Denial, Governor } from './governor/governor';
+import type { Store } from './db/store';
+import type { JobQueue } from './jobs/queue';
 
 /** O que um método do /rpc pode usar. Sessões futuras somam aqui (banco, jobs). */
 export interface MethodContext {
@@ -22,6 +24,17 @@ export interface MethodContext {
   breaker: Breaker;
   /** Varredura das respostas capturadas (cada uma examinada uma vez). */
   scanner: EntryScanner;
+  /** Banco local (sessão 1.5). */
+  store: Store;
+  /** Fila de jobs (sessão 1.5): start, get, list, cancel, resume, waitForChange. */
+  jobs: JobQueue;
+  /**
+   * Só nas chamadas de um job: aborta quando o job é cancelado ou pausado. O navigate o passa ao governor.acquire, para
+   * soltar a espera da pausa humana. Pelo /rpc não há signal (nada muda).
+   */
+  signal?: AbortSignal;
+  /** Só nas chamadas de um job: o id dele, para a auditoria ligar as ações ao job. */
+  jobId?: string;
 }
 
 
@@ -169,7 +182,12 @@ const navigate: MethodHandler = async (params, ctx) => {
   if (!p.ok) return p.error;
   // Sem extensão não há navegação: não gasta orçamento nem pausa.
   if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
-  const grant = await ctx.governor.acquire('page_view', { target: pageRouteOf(p.data.url), maxWaitMs: NAVIGATE_MAX_PACING_MS });
+  const grant = await ctx.governor.acquire('page_view', {
+    target: pageRouteOf(p.data.url),
+    maxWaitMs: NAVIGATE_MAX_PACING_MS,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
+  });
   if (!grant.ok) return denialResponse(grant);
   const timeoutMs = (p.data.timeoutMs ?? NAVIGATE_DEFAULT_TIMEOUT_MS) + NAVIGATE_DAEMON_MARGIN_MS;
   let res: RpcResponse | undefined;

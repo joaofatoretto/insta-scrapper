@@ -30,6 +30,15 @@ export const AUDIT_EVENTS = [
   'breaker_closed',
   /** Reset manual pelo usuário (pnpm breaker reset). */
   'breaker_reset',
+  // Jobs (sessão 1.5): job = uuid; code = código conhecido (pausa, espera, falha); retryAt na espera.
+  'job_created',
+  'job_started',
+  'job_paused',
+  'job_resumed',
+  'job_waiting',
+  'job_cancelled',
+  'job_done',
+  'job_failed',
 ] as const;
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];
 
@@ -49,6 +58,8 @@ export const auditRecordSchema = z
     code: z.string().refine((c) => KNOWN_CODES.has(c)).optional(),
     source: z.enum(BLOCK_SOURCES).optional(),
     grant: z.string().uuid().optional(),
+    /** Id do job (uuid) nos eventos job_*. */
+    job: z.string().uuid().optional(),
     waitedMs: z.number().int().nonnegative().optional(),
     retryAt: z.number().int().nonnegative().nullable().optional(),
     closesAt: z.number().int().nonnegative().optional(),
@@ -66,6 +77,7 @@ export interface AuditInput {
   code?: ErrorCodeValue | BlockCode | string;
   source?: BlockSource;
   grant?: string;
+  job?: string;
   waitedMs?: number;
   retryAt?: number | null;
   closesAt?: number;
@@ -105,6 +117,11 @@ export interface AuditLogOptions {
   clock?: Clock;
   /** Log do daemon (só a falha, sem conteúdo). */
   log?: (msg: string) => void;
+  /**
+   * Espelho (a tabela audit do banco, sessão 1.5): recebe a MESMA linha já validada. O JSONL continua sendo a fonte; uma
+   * falha do espelho nunca quebra a ação nem impede o JSONL (e vice-versa).
+   */
+  sink?: (rec: AuditRecord) => void;
 }
 
 export class AuditLog {
@@ -114,12 +131,20 @@ export class AuditLog {
   readonly #log: (msg: string) => void;
   readonly #fixed = new Set<string>();
   #failing = false;
+  #sink: ((rec: AuditRecord) => void) | undefined;
+  #sinkFailing = false;
 
   constructor(opts: AuditLogOptions) {
     this.#dataDir = opts.dataDir;
     this.#timeZone = opts.timeZone;
     this.#clock = opts.clock ?? systemClock;
     this.#log = opts.log ?? (() => {});
+    this.#sink = opts.sink;
+  }
+
+  /** Liga (ou desliga, com undefined) o espelho depois de criado. */
+  setSink(sink: ((rec: AuditRecord) => void) | undefined): void {
+    this.#sink = sink;
   }
 
   /** Monta a linha só com os campos da lista branca, valida e acrescenta ao arquivo do dia. Nunca lança; false = não gravou. */
@@ -133,6 +158,7 @@ export class AuditLog {
       if (input.code !== undefined && KNOWN_CODES.has(input.code)) rec.code = input.code;
       if (input.source !== undefined) rec.source = input.source;
       if (input.grant !== undefined) rec.grant = input.grant;
+      if (input.job !== undefined) rec.job = input.job;
       if (input.waitedMs !== undefined) rec.waitedMs = input.waitedMs;
       if (input.retryAt !== undefined) rec.retryAt = input.retryAt;
       if (input.closesAt !== undefined) rec.closesAt = input.closesAt;
@@ -141,6 +167,7 @@ export class AuditLog {
         this.#log('auditoria: linha fora do formato descartada (' + input.event + ')');
         return false;
       }
+      this.#mirror(parsed.data);
       const path = auditPath(this.#dataDir, localDate(now, this.#timeZone));
       ensurePrivateDir(auditDir(this.#dataDir));
       appendFileSync(path, JSON.stringify(parsed.data) + '\n', { mode: 0o600 });
@@ -162,23 +189,42 @@ export class AuditLog {
       return false;
     }
   }
+
+  #mirror(rec: AuditRecord): void {
+    if (!this.#sink) return;
+    try {
+      this.#sink(rec);
+      if (this.#sinkFailing) {
+        this.#sinkFailing = false;
+        this.#log('auditoria: espelho no banco gravando de novo');
+      }
+    } catch (err) {
+      if (!this.#sinkFailing) {
+        this.#sinkFailing = true;
+        this.#log('auditoria: falha ao gravar no banco (' + ((err as NodeJS.ErrnoException).code ?? 'erro') + '); o JSONL segue');
+      }
+    }
+  }
 }
 
 // Ligações com o governador e o disjuntor ----------------------------------------------------------------------------
 
+/** O job que pediu a ação (uuid), para ligar a linha ao job na auditoria. */
+const jobOf = (r: { jobId?: string }): { job?: string } => (r.jobId !== undefined ? { job: r.jobId } : {});
+
 /** Licença ou recusa do governador. A recusa sempre é auditada (com code e retryAt): é o que mostra o freio agindo. */
 export function auditDecision(audit: AuditLog, r: AcquireResult, target: string | undefined): void {
   if (r.ok) {
-    audit.write({ event: 'action_granted', class: r.cls, target: r.target ?? null, grant: r.id, waitedMs: r.waitedMs });
+    audit.write({ event: 'action_granted', class: r.cls, target: r.target ?? null, grant: r.id, waitedMs: r.waitedMs, ...jobOf(r) });
   } else {
-    audit.write({ event: 'action_denied', class: r.cls, target: target ?? null, code: r.code, retryAt: r.retryAt });
+    audit.write({ event: 'action_denied', class: r.cls, target: target ?? null, code: r.code, retryAt: r.retryAt, ...jobOf(r) });
   }
 }
 
 /** Fim de uma ação licenciada: ok, ou error com o código (códigos desconhecidos ficam sem code). */
 export function auditCompletion(audit: AuditLog, g: Grant, outcome: string): void {
   audit.write({
-    event: 'action_completed', class: g.cls, target: g.target ?? null, grant: g.id,
+    event: 'action_completed', class: g.cls, target: g.target ?? null, grant: g.id, ...jobOf(g),
     ...(outcome === 'ok' ? { result: 'ok' as const } : { result: 'error' as const, code: outcome }),
   });
 }

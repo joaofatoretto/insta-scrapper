@@ -62,15 +62,21 @@ export const governorConfigSchema = z
     longPause: z.object({ probability: z.number().min(0).max(1), spec: delaySpecSchema }).strict(),
     /** Blocos de uso: duração de um bloco e do descanso entre blocos. */
     usageBlocks: z.object({ block: delaySpecSchema, break: delaySpecSchema }).strict(),
-    /** Horário ativo, 'HH:MM' no fuso timeZone (IANA). end antes de start = janela que cruza a meia-noite. */
+    /**
+     * Horário ativo. window null (padrão) = sem janela, o dia inteiro. window { start, end } = só dentro dela, 'HH:MM' no
+     * fuso timeZone (IANA); end antes de start = janela que cruza a meia-noite. timeZone também decide o dia dos arquivos
+     * de auditoria.
+     */
     activeHours: z
       .object({
-        start: z.string().regex(HHMM, 'formato HH:MM'),
-        end: z.string().regex(HHMM, 'formato HH:MM'),
+        window: z
+          .object({ start: z.string().regex(HHMM, 'formato HH:MM'), end: z.string().regex(HHMM, 'formato HH:MM') })
+          .strict()
+          .refine((w) => w.start !== w.end, { message: 'start e end iguais (para o dia inteiro, use window: null)', path: ['end'] })
+          .nullable(),
         timeZone: z.string().min(1).max(64).refine(validTimeZone, 'fuso horário desconhecido (use um nome IANA, ex.: America/Sao_Paulo)'),
       })
-      .strict()
-      .refine((h) => h.start !== h.end, { message: 'start e end iguais', path: ['end'] }),
+      .strict(),
     /** Disjuntor: prazo = min(maxHours, baseHours + stepHours x (aberturas na janela - 1)). */
     breaker: z
       .object({
@@ -123,7 +129,8 @@ export function defaultGovernorConfig(timeZone: string = systemTimeZone()): Gove
     },
     longPause: { probability: 0.05, spec: spec(180_000, 60_000, 900_000) },
     usageBlocks: { block: spec(35 * 60_000, 15 * 60_000, 60 * 60_000, 0.35), break: spec(15 * 60_000, 5 * 60_000, 45 * 60_000) },
-    activeHours: { start: '09:00', end: '21:00', timeZone },
+    // Sem janela (decisão do usuário em 18/12/2026): o governador não recusa por horário. Janela opcional na config.
+    activeHours: { window: null, timeZone },
     breaker: { baseHours: 24, stepHours: 12, maxHours: 48, repeatWindowDays: 30 },
   };
 }
@@ -167,6 +174,14 @@ function describeIssues(error: z.ZodError, prefix: string): string {
 export function resolveGovernorConfig(override: unknown, base: GovernorConfig = defaultGovernorConfig(), source = 'governor'): GovernorConfig {
   if (override === undefined) return base;
   if (!isPlainObject(override)) throw new GovernorConfigError(source + ': precisa ser um objeto');
+  // Formato antigo (start/end direto em activeHours): recusa com o formato novo na mensagem, em vez de ignorar a janela.
+  const ah = override.activeHours;
+  if (isPlainObject(ah) && (Object.hasOwn(ah, 'start') || Object.hasOwn(ah, 'end'))) {
+    throw new GovernorConfigError(
+      'config inválida: ' + source + '.activeHours: start e end ficam em window (ex.: "window": { "start": "09:00", "end": "21:00" }); ' +
+        'sem window ou com window null o horário ativo é o dia inteiro',
+    );
+  }
   const r = governorConfigSchema.safeParse(deepMerge(base, override));
   if (!r.success) throw new GovernorConfigError('config inválida: ' + describeIssues(r.error, source));
   return r.data;

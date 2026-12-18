@@ -22,10 +22,10 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-/** Daemon com relógio falso e horário ativo 00:00–23:59 em São Paulo (UTC-3); override parcial por cima. */
+/** Daemon com relógio falso, sem janela de horário e fuso de São Paulo (UTC-3); override parcial por cima. */
 async function start(over: unknown = {}, clock = new FakeClock(Date.UTC(2026, 0, 15, 2, 30))) {
   const governorConfig = resolveGovernorConfig(
-    { activeHours: { start: '00:00', end: '23:59', timeZone: SP }, ...(over as object) },
+    { activeHours: { window: null, timeZone: SP }, ...(over as object) },
     testGovernorConfig(),
   );
   td = await startTestDaemon({ governorConfig, clock });

@@ -1,0 +1,113 @@
+// Tipos da fila de jobs (sessão 1.5). Um job é uma tarefa longa (listas, varreduras) feita em passos curtos (step); depois
+// de cada passo o progresso, o cursor e os dados vão ao banco numa transação, e o job pode parar e retomar dali.
+import type { RpcResponse } from '@insta/shared';
+import type { Post, User } from '@insta/shared/ig';
+import type { z } from 'zod';
+import type { Store } from '../db/store';
+
+import { FINAL_JOB_STATUSES, JOB_STATUSES } from '@insta/shared';
+import type { JobStatusValue } from '@insta/shared';
+
+export { JOB_STATUSES };
+export type JobStatus = JobStatusValue;
+
+/** Estados finais: nada mais acontece com o job. */
+export const FINAL_STATUSES: readonly JobStatus[] = FINAL_JOB_STATUSES;
+
+/**
+ * Por que um job está pausado: 'breaker' (o disjuntor abriu), 'restart' (o daemon reiniciou com ele rodando) ou o código
+ * de erro que precisa do usuário (EXTENSION_NOT_CONNECTED, NO_IG_TAB, NOT_LOGGED_IN...). Pausado nunca retoma sozinho.
+ */
+export type PauseReason = 'breaker' | 'restart' | string;
+
+export interface JobProgress {
+  done: number;
+  /** null = total desconhecido. */
+  total: number | null;
+  /** O que done conta (ex.: 'páginas', 'perfis'). */
+  unit: string;
+}
+
+/** Um job como está no banco (params, cursor, progress e summary já lidos do JSON). */
+export interface JobRecord {
+  id: string;
+  type: string;
+  status: JobStatus;
+  params: unknown;
+  cursor: unknown;
+  progress: JobProgress | null;
+  summary: Record<string, unknown> | null;
+  pauseReason: PauseReason | null;
+  /** Código conhecido (ErrorCode ou BlockCode); nunca uma mensagem. */
+  errorCode: string | null;
+  /** waiting: quando o runner volta (epoch ms). */
+  retryAt: number | null;
+  /** <dataDir>/jobs/<id>.jsonl, uma linha por item (ids e campos normalizados). */
+  resultPath: string | null;
+  /** Cresce a cada mudança (status, progresso...): é o que waitForChange compara. */
+  rev: number;
+  createdAt: number;
+  startedAt: number | null;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
+/** Item que um passo produz: vai ao banco (users/posts/edges) e ao job_items, na mesma transação do cursor. */
+export type JobItem =
+  | { kind: 'user'; user: User }
+  | { kind: 'post'; post: Post }
+  | { kind: 'edge'; edge: { kind: EdgeKind; srcId: string; dstId: string } };
+
+export type EdgeKind = 'liked' | 'commented' | 'follows';
+
+/** O que um passo devolve. done presente = o job terminou (summary). */
+export interface StepResult {
+  /** Cursor para o próximo passo (JSON). Retomar = chamar step com o último cursor salvo. */
+  cursor: unknown;
+  progress: JobProgress;
+  items?: JobItem[];
+  /** Resumo final (só números e códigos: nada de conteúdo do Instagram). */
+  done?: Record<string, unknown>;
+}
+
+/** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
+export const JOB_RPC_METHODS: readonly string[] = ['navigate', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping'];
+
+export interface StepContext {
+  /** Id do job (para quem precisa marcar a origem, ex.: arestas). */
+  jobId: string;
+  /** Aborta quando o job é cancelado, pausado (disjuntor) ou o daemon fecha: pare e devolva/lance o quanto antes. */
+  signal: AbortSignal;
+  /**
+   * Um método do /rpc pelo registro do daemon (navigate passa pelo governador). Só JOB_RPC_METHODS. Com o signal abortado,
+   * lança JobInterrupt sem chegar ao método.
+   */
+  rpc(method: string, params?: unknown): Promise<RpcResponse>;
+  /** rpc que devolve o result, ou lança JobInterrupt com o código do erro (o runner decide: espera, pausa ou falha). */
+  call(method: string, params?: unknown): Promise<unknown>;
+  /** Só leitura do banco. Os dados de um passo vão pelo StepResult (gravados na transação do commit, nunca depois do aborto). */
+  read: Readonly<Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges'>>;
+  now(): number;
+}
+
+/** Um tipo de job: params validados por zod e o passo. */
+export interface JobType<P = unknown> {
+  type: string;
+  paramsSchema: z.ZodType<P>;
+  /** Um passo curto. cursor null = primeiro passo. Lançar JobInterrupt para esperar/pausar/falhar com um código. */
+  step(ctx: StepContext, job: { id: string; params: P; cursor: unknown }): Promise<StepResult>;
+}
+
+/**
+ * Parada de um passo com código conhecido. O runner decide pelo código: recusa do governador com retryAt = waiting;
+ * BLOCKED = paused (breaker); extensão/aba/login = paused (precisa do usuário); o resto = failed com o código.
+ */
+export class JobInterrupt extends Error {
+  override name = 'JobInterrupt';
+  constructor(
+    readonly code: string,
+    readonly retryAt: number | null = null,
+  ) {
+    super(code);
+  }
+}

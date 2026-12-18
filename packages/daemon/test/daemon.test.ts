@@ -532,7 +532,7 @@ describe('navigate', () => {
 
   it('navigate fora do horário ativo: OUTSIDE_ACTIVE_HOURS com retryAt, sem chegar à extensão', async () => {
     // offsetClock dos testes começa ao meio-dia UTC: uma janela 02:00–03:00 UTC está fechada.
-    const s = await start({ governorConfig: resolveGovernorConfig({ activeHours: { start: '02:00', end: '03:00', timeZone: 'UTC' } }, testGovernorConfig()) });
+    const s = await start({ governorConfig: resolveGovernorConfig({ activeHours: { window: { start: '02:00', end: '03:00' }, timeZone: 'UTC' } }, testGovernorConfig()) });
     const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => RESULT } });
     const r = await rpcCall(s.port, s.token, Method.navigate, { url: 'https://www.instagram.com/' });
     expect(r.json.error).toMatchObject({ code: ErrorCode.OUTSIDE_ACTIVE_HOURS, retryAt: Date.UTC(2026, 0, 16, 2) });

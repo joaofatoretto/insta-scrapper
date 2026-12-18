@@ -37,6 +37,17 @@ export const Method = {
   local_guard_reset: 'local_guard_reset',
   /** Uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor (resolvido pelo daemon; tool ig_limits). */
   limits: 'limits',
+  // Jobs (sessão 1.5), resolvidos pelo daemon. job_start não tem tool MCP (profile_probe é diagnóstico).
+  /** Cria um job na fila (tipo e params). */
+  job_start: 'job_start',
+  /** Um job: status, progresso, resumo, contagens e amostra; wait_s espera mudar (tool get_job). */
+  job_get: 'job_get',
+  /** Jobs mais novos primeiro (tool list_jobs). */
+  job_list: 'job_list',
+  /** Cancela um job (tool cancel_job). */
+  job_cancel: 'job_cancel',
+  /** Retoma um job pausado do cursor salvo; recusa com o disjuntor aberto (tool resume_job). */
+  job_resume: 'job_resume',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
@@ -272,7 +283,13 @@ export type ClassLimitsResult = z.infer<typeof classLimitsSchema>;
 export const limitsResultSchema = z.object({
   at: count,
   classes: z.object(Object.fromEntries(ACTION_CLASSES.map((c) => [c, classLimitsSchema])) as Record<ActionClass, typeof classLimitsSchema>),
-  activeHours: z.object({ inside: z.boolean(), nextChangeAt: count, timeZone: z.string().min(1).max(64) }),
+  /** window null = sem janela (o dia inteiro; nextChangeAt null). */
+  activeHours: z.object({
+    window: z.object({ start: z.string().regex(/^\d{2}:\d{2}$/), end: z.string().regex(/^\d{2}:\d{2}$/) }).nullable(),
+    inside: z.boolean(),
+    nextChangeAt: count.nullable(),
+    timeZone: z.string().min(1).max(64),
+  }),
   rest: z.object({ resting: z.boolean(), until: count.nullable() }),
   breaker: breakerSnapshotSchema,
 });

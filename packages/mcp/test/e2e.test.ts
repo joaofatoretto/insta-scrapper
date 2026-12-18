@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { DEFAULT_PORT, EXTENSION_ID, ErrorCode } from '@insta/shared';
-import { rpcCall, startTestDaemon } from '@insta/daemon/testing';
+import { resolveGovernorConfig } from '@insta/daemon';
+import { rpcCall, startTestDaemon, testGovernorConfig } from '@insta/daemon/testing';
 import type { TestDaemon } from '@insta/daemon/testing';
 import { Connection } from '@insta/extension/connection';
 import type { SocketLike } from '@insta/extension/connection';
@@ -154,10 +155,10 @@ function openTab(chrome: FakeChrome, opts: { loggedIn?: boolean; url?: string; a
 }
 
 describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)', () => {
-  it('o servidor MCP expõe as tools ig_status e ig_limits', async () => {
+  it('o servidor MCP expõe as tools ig_status, ig_limits e as de job', async () => {
     const r = await rig({ connectExtension: false });
     const { tools } = await r.mcp.listTools();
-    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits']);
+    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job']);
   });
 
   it('aba aberta, logada e visível: conectado + logado + URL + visível', async () => {
@@ -197,9 +198,9 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     expect(hint).not.toContain('breaker_reset');
   });
 
-  it('o MCP não expõe o reset do disjuntor: só ig_status e ig_limits, e nenhum uso de breaker_reset no código', async () => {
+  it('o MCP não expõe o reset do disjuntor: nenhuma tool de reset e nenhum uso de breaker_reset no código', async () => {
     const r = await rig({ connectExtension: false });
-    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits']);
+    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job']);
     const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
     for (const f of readdirSync(src)) expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/breaker_reset|local_guard_reset|BREAKER_RESET/);
   });
@@ -214,6 +215,19 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     expect(t).toContain('Não tente contornar');
     expect(t).not.toMatch(/pnpm breaker|breaker_reset/);
     expect(t.split('\n').filter((l) => /^[a-z_]+: hora /.test(l))).toHaveLength(8);
+  });
+
+  it('ig_limits mostra o horário ativo: dia inteiro por padrão; com janela na config, a janela, dentro ou fora e a próxima troca', async () => {
+    const r = await rig({ connectExtension: false });
+    const out = (await r.mcp.callTool({ name: 'ig_limits', arguments: {} })) as { content: { text: string }[] };
+    expect(out.content[0]!.text).toContain('Horário ativo: dia inteiro (sem janela; fuso UTC)');
+    // Relógio dos testes ao meio-dia UTC: a janela 22:00–06:00 está fechada e abre às 22:00.
+    const governorConfig = resolveGovernorConfig({ activeHours: { window: { start: '22:00', end: '06:00' } } }, testGovernorConfig());
+    const td = await startTestDaemon({ extensionId: EXTENSION_ID, governorConfig });
+    cleanups.push(() => td.close());
+    const mcp = await connectMcp(new DaemonClient({ port: td.port, configDir: td.configDir }));
+    const t = ((await mcp.callTool({ name: 'ig_limits', arguments: {} })) as { content: { text: string }[] }).content[0]!.text;
+    expect(t).toContain('Horário ativo: 22:00–06:00 (UTC), fora, começa em ' + new Date(Date.UTC(2026, 0, 15, 22)).toISOString());
   });
 
   it('sem aba do Instagram: NO_IG_TAB com a instrução de abrir o site', async () => {

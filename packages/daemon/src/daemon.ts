@@ -19,6 +19,13 @@ import type { ExtensionLink } from './extension-link';
 import { MethodRegistry, registerBuiltinMethods } from './methods';
 import type { MethodContext } from './methods';
 import { bearerToken, hostAllowed, tokensEqual } from './security';
+import { systemClock } from './governor/clock';
+import { openDatabase, Store } from './db/index';
+import type { Db } from './db/index';
+import { JobQueue, builtinJobRegistry } from './jobs/index';
+import { registerJobMethods } from './jobs/methods';
+import type { JobType } from './jobs/index';
+import { join } from 'node:path';
 
 export interface DaemonOptions {
   /** 0 = porta livre aleatória (testes). */
@@ -42,6 +49,8 @@ export interface DaemonOptions {
   maxWsPayloadBytes?: number;
   /** Recebe só eventos: nunca conteúdo de mensagens, URLs do Instagram ou o token. */
   logger?: (msg: string) => void;
+  /** Tipos de job além dos embutidos (testes; sessões futuras registram em daemon.jobs.registry). */
+  jobTypes?: JobType<any>[];
 }
 
 export interface Daemon {
@@ -61,6 +70,11 @@ export interface Daemon {
   readonly breaker: Breaker;
   /** Log de auditoria (<dataDir>/audit/AAAA-MM-DD.jsonl): licenças, recusas, resultados e o disjuntor. */
   readonly audit: AuditLog;
+  /** Banco local (<dataDir>/insta.db, sessão 1.5). */
+  readonly db: Db;
+  readonly store: Store;
+  /** Fila de jobs (um por vez; pausa com o disjuntor; retoma do cursor). */
+  readonly jobs: JobQueue;
   listen(): Promise<number>;
   close(): Promise<void>;
 }
@@ -135,8 +149,30 @@ export function createDaemon(options: DaemonOptions): Daemon {
     log,
     onSignal: (s) => breaker.trip({ code: s.code, source: s.source, at: s.at, replay: s.queued === true }),
   });
-  const methods = registerBuiltinMethods(new MethodRegistry());
-  const ctx: MethodContext = { extension, governor, breaker, scanner: new EntryScanner(breaker) };
+  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume.
+  const methods = registerJobMethods(registerBuiltinMethods(new MethodRegistry()));
+  // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
+  // versão futura = DatabaseError, e o daemon não sobe.
+  const clock = options.clock ?? systemClock;
+  const db = openDatabase(options.dataDir);
+  const store = new Store(db, clock);
+  audit.setSink((rec) => {
+    if (db.open) store.insertAudit(rec);
+  });
+  const registry = builtinJobRegistry();
+  for (const t of options.jobTypes ?? []) registry.register(t);
+  // O job age só pelos métodos do registro (navigate pede licença ao governador); JobQueue limita a JOB_RPC_METHODS.
+  const jobs = new JobQueue({
+    store,
+    registry,
+    dispatch: (method, params, job) => methods.dispatch(method, params, { ...ctx, signal: job.signal, jobId: job.jobId }),
+    breaker,
+    resultsDir: join(options.dataDir, 'jobs'),
+    clock,
+    log,
+    audit,
+  });
+  const ctx: MethodContext = { extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs };
 
   function sendJson(res: http.ServerResponse, status: number, body: unknown, closeAfter = false): void {
     const data = JSON.stringify(body);
@@ -273,6 +309,9 @@ export function createDaemon(options: DaemonOptions): Daemon {
     governor,
     breaker,
     audit,
+    db,
+    store,
+    jobs,
     listen() {
       return new Promise<number>((resolve, reject) => {
         server.once('error', reject);
@@ -280,18 +319,24 @@ export function createDaemon(options: DaemonOptions): Daemon {
           server.off('error', reject);
           const addr = server.address();
           if (addr && typeof addr === 'object') boundPort = addr.port;
+          jobs.startRunner();
           resolve(boundPort);
         });
       });
     },
     async close() {
+      // O job rodando vira paused ('restart'), com o cursor salvo.
+      await jobs.stop();
       extension.shutdown();
       wss.close();
-      if (!server.listening) return;
-      await new Promise<void>((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      });
+      if (server.listening) {
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        });
+      }
+      audit.setSink(undefined);
+      db.close();
     },
   };
 }

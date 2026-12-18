@@ -1,5 +1,5 @@
 export { activeHoursStatus, insideWindow, localMinuteOfDay, nextLocalTime, parseHHMM } from './active-hours';
-export type { ActiveHours, ActiveHoursStatus } from './active-hours';
+export type { ActiveHours, ActiveHoursStatus, ActiveWindow } from './active-hours';
 export { systemClock } from './clock';
 export type { Clock } from './clock';
 export {

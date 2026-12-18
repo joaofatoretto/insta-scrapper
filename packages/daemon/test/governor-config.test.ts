@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_CLASSES, LOCAL_HARD_CAPS } from '@insta/shared';
-import { GovernorConfigError, createDaemon, defaultGovernorConfig, governorConfigSchema, loadGovernorConfig, systemTimeZone } from '../src/index';
+import {
+  GovernorConfigError, createDaemon, defaultGovernorConfig, governorConfigSchema, loadGovernorConfig, resolveGovernorConfig, systemTimeZone,
+} from '../src/index';
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -36,7 +38,8 @@ describe('padrões', () => {
   it('os padrões passam na validação, ficam abaixo dos tetos absolutos e usam o fuso do sistema', () => {
     const d = defaultGovernorConfig();
     expect(governorConfigSchema.safeParse(d).success).toBe(true);
-    expect(d.activeHours).toEqual({ start: '09:00', end: '21:00', timeZone: systemTimeZone() });
+    // Sem janela: o dia inteiro (decisão de 18/12/2026).
+    expect(d.activeHours).toEqual({ window: null, timeZone: systemTimeZone() });
     for (const cls of ACTION_CLASSES) {
       expect(d.classes[cls].perDay * 2).toBeLessThanOrEqual(LOCAL_HARD_CAPS[cls].perDay);
       expect(d.classes[cls].perHour * 2).toBeLessThanOrEqual(LOCAL_HARD_CAPS[cls].perHour);
@@ -56,14 +59,25 @@ describe('loadGovernorConfig', () => {
 
   it('override parcial é mesclado sobre os padrões, campo a campo', () => {
     const c = loadGovernorConfig(
-      withConfig({ governor: { classes: { follow: { perDay: 30 } }, activeHours: { start: '08:30', timeZone: 'America/Sao_Paulo' } } }),
+      withConfig({ governor: { classes: { follow: { perDay: 30 } }, activeHours: { window: { start: '08:30', end: '20:00' }, timeZone: 'America/Sao_Paulo' } } }),
       { timeZone: 'UTC' },
     );
     const d = defaultGovernorConfig('UTC');
     expect(c.classes.follow).toEqual({ ...d.classes.follow, perDay: 30 });
     expect(c.classes.like).toEqual(d.classes.like);
-    expect(c.activeHours).toEqual({ start: '08:30', end: '21:00', timeZone: 'America/Sao_Paulo' });
+    expect(c.activeHours).toEqual({ window: { start: '08:30', end: '20:00' }, timeZone: 'America/Sao_Paulo' });
     expect(c.breaker).toEqual(d.breaker);
+  });
+
+  it('horário ativo: sem window ou window null = dia inteiro; window { start, end } = janela; formato antigo é recusado com o novo na mensagem', () => {
+    expect(loadGovernorConfig(withConfig({ governor: { activeHours: { timeZone: 'Asia/Tokyo' } } }), { timeZone: 'UTC' }).activeHours).toEqual({ window: null, timeZone: 'Asia/Tokyo' });
+    const set = loadGovernorConfig(withConfig({ governor: { activeHours: { window: { start: '22:00', end: '06:00' } } } }), { timeZone: 'UTC' });
+    expect(set.activeHours).toEqual({ window: { start: '22:00', end: '06:00' }, timeZone: 'UTC' });
+    // Uma janela configurada e depois apagada com null volta ao dia inteiro.
+    expect(resolveGovernorConfig({ activeHours: { window: null } }, set).activeHours).toEqual({ window: null, timeZone: 'UTC' });
+    const old = loadError({ governor: { activeHours: { start: '09:00', end: '21:00' } } });
+    expect(old).toContain('governor.activeHours: start e end ficam em window');
+    expect(old).toContain('"window": { "start": "09:00", "end": "21:00" }');
   });
 
   it('ramp null desliga a rampa da classe', () => {
@@ -79,9 +93,11 @@ describe('loadGovernorConfig', () => {
     expect(loadError({ governor: { classes: { comment: { pause: { minMs: 999_999 } } } } })).toContain('governor.classes.comment.pause.minMs');
     expect(loadError({ governor: { classes: { like: { perHuor: 3 } } } })).toMatch(/governor\.classes\.like.*perHuor/);
     expect(loadError({ governor: { classes: { scrape: { perHour: 1 } } } })).toContain('scrape');
-    expect(loadError({ governor: { activeHours: { start: '9h' } } })).toContain('governor.activeHours.start');
-    expect(loadError({ governor: { activeHours: { start: '24:00' } } })).toContain('governor.activeHours.start');
-    expect(loadError({ governor: { activeHours: { start: '21:00' } } })).toContain('governor.activeHours.end: start e end iguais');
+    expect(loadError({ governor: { activeHours: { window: { start: '9h', end: '18:00' } } } })).toContain('governor.activeHours.window.start');
+    expect(loadError({ governor: { activeHours: { window: { start: '24:00', end: '18:00' } } } })).toContain('governor.activeHours.window.start');
+    expect(loadError({ governor: { activeHours: { window: { start: '18:00', end: '18:00' } } } })).toContain('governor.activeHours.window.end: start e end iguais');
+    expect(loadError({ governor: { activeHours: { window: { start: '08:00' } } } })).toContain('governor.activeHours.window.end');
+    expect(loadError({ governor: { activeHours: { window: '09-21' } } })).toContain('governor.activeHours.window');
     expect(loadError({ governor: { activeHours: { timeZone: 'Marte/Base_Alfa' } } })).toContain('governor.activeHours.timeZone');
     expect(loadError({ governor: { longPause: { probability: 1.5 } } })).toContain('governor.longPause.probability');
     expect(loadError({ governor: { breaker: { maxHours: 12 } } })).toContain('governor.breaker.maxHours');

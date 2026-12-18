@@ -1,0 +1,267 @@
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseProfilePage, parseUserClips, parseUserTimeline } from '@insta/shared/ig';
+import type { Post, User } from '@insta/shared/ig';
+import {
+  AuditLog, DatabaseError, MIGRATIONS, SCHEMA_VERSION, Store, auditPath, auditRecordSchema, createDaemon, dbPath, openDatabase, userVersion,
+} from '../src/index';
+import type { Db, Migration } from '../src/index';
+import { FakeClock, TEST_EXTENSION_ID, startTestDaemon, testGovernorConfig } from '../src/testing';
+
+const FIXTURES = new URL('../../shared/test/fixtures/ig/', import.meta.url);
+const fixture = (name: string): unknown => JSON.parse(readFileSync(new URL(name + '.json', FIXTURES), 'utf8'));
+
+const dirs: string[] = [];
+const dbs: Db[] = [];
+function tempDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'insta-db-test-'));
+  dirs.push(d);
+  return d;
+}
+function open(dir: string, migrations?: readonly Migration[]): Db {
+  const db = openDatabase(dir, migrations ? { migrations } : {});
+  dbs.push(db);
+  return db;
+}
+afterEach(() => {
+  for (const db of dbs.splice(0)) db.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function user(id: string, extra: Partial<User> = {}): User {
+  return {
+    id, username: null, fullName: null, isPrivate: null, isVerified: null, isBusiness: null, accountType: null, category: null,
+    biography: null, externalUrl: null, bioLinks: null, followerCount: null, followingCount: null, mediaCount: null, clipsCount: null,
+    mutualFollowersCount: null, profilePicUrl: null, hdProfilePicUrl: null, friendship: null, ...extra,
+  };
+}
+
+const timeline = (): Post[] => parseUserTimeline(fixture('user-timeline')).value!.items;
+
+describe('banco: migrações', () => {
+  it('banco novo chega na última versão, com WAL e chaves estrangeiras; arquivo 600 na pasta de dados', () => {
+    const dir = tempDir();
+    const db = open(join(dir, 'dados'));
+    expect(db.version).toBe(SCHEMA_VERSION);
+    expect(userVersion(db.sql)).toBe(MIGRATIONS.length);
+    expect(db.path).toBe(dbPath(join(dir, 'dados')));
+    expect(db.path.endsWith('/insta.db')).toBe(true);
+    expect((db.sql.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('wal');
+    expect((db.sql.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys).toBe(1);
+    const tables = (db.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
+    expect(tables).toEqual(expect.arrayContaining(['audit', 'edges', 'job_items', 'jobs', 'media', 'posts', 'users']));
+    expect(statSync(db.path).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, 'dados')).mode & 0o777).toBe(0o700);
+  });
+
+  it('reabrir não reaplica as migrações', () => {
+    const dir = tempDir();
+    let runs = 0;
+    const migs: Migration[] = [{ version: 1, name: 'um', up: (sql) => { runs++; sql.exec('CREATE TABLE t (x INTEGER)'); } }];
+    open(dir, migs).close();
+    const again = open(dir, migs);
+    expect(runs).toBe(1);
+    expect(again.version).toBe(1);
+  });
+
+  it('banco de versão futura é recusado com DatabaseError (o daemon não sobe)', () => {
+    const dir = tempDir();
+    const db = open(dir);
+    db.sql.exec('PRAGMA user_version = ' + (SCHEMA_VERSION + 1));
+    db.close();
+    expect(() => openDatabase(dir)).toThrow(DatabaseError);
+    expect(() => openDatabase(dir)).toThrow(/mais nova/);
+    const configDir = tempDir();
+    expect(() => createDaemon({ port: 0, configDir, dataDir: dir, extensionId: TEST_EXTENSION_ID, governorConfig: testGovernorConfig() })).toThrow(DatabaseError);
+  });
+
+  it('migração que falha faz rollback: a versão e as tabelas ficam como antes', () => {
+    const dir = tempDir();
+    const one: Migration = { version: 1, name: 'um', up: (sql) => sql.exec('CREATE TABLE a (x INTEGER)') };
+    const bad: Migration = {
+      version: 2,
+      name: 'quebrada',
+      up: (sql) => {
+        sql.exec('CREATE TABLE b (x INTEGER)');
+        sql.exec('INSERT INTO tabela_que_nao_existe VALUES (1)');
+      },
+    };
+    expect(() => openDatabase(dir, { migrations: [one, bad] })).toThrow(DatabaseError);
+    const raw = new DatabaseSync(dbPath(dir));
+    try {
+      expect(userVersion(raw)).toBe(1);
+      const names = (raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
+      expect(names).toContain('a');
+      expect(names).not.toContain('b');
+    } finally {
+      raw.close();
+    }
+    expect(open(dir, [one]).version).toBe(1);
+  });
+
+  it('arquivo que não é um banco SQLite: DatabaseError, sem recomeçar o banco', () => {
+    const dir = tempDir();
+    writeFileSync(dbPath(dir), 'isto não é um banco '.repeat(100));
+    expect(() => openDatabase(dir)).toThrow(DatabaseError);
+    expect(readFileSync(dbPath(dir), 'utf8')).toContain('isto não é um banco');
+  });
+});
+
+describe('banco: repositório', () => {
+  function store(): { s: Store; clock: FakeClock; db: Db } {
+    const clock = new FakeClock();
+    const db = open(tempDir());
+    return { s: new Store(db, clock), clock, db };
+  }
+
+  it('usuário: chave pelo id; o handle muda; campo null não apaga o que já se sabia', () => {
+    const { s, clock } = store();
+    const prof = parseProfilePage(fixture('profile-page')).value!;
+    expect(s.upsertUser(prof)).toBe('1000000001');
+    const first = s.getUser('1000000001')!;
+    expect(first).toMatchObject({ username: 'conta_exemplo', follower_count: 12345, is_business: prof.isBusiness ? 1 : 0 });
+    clock.setNow(clock.now() + 60_000);
+    // Uma lista traz só id, handle (novo) e pouco mais: as contagens ficam.
+    s.upsertUser(user('1000000001', { username: 'conta_exemplo_novo', isVerified: true }));
+    const after = s.getUser('1000000001')!;
+    expect(after).toMatchObject({ username: 'conta_exemplo_novo', follower_count: 12345, biography: first.biography, is_verified: 1 });
+    expect(after.first_seen_at).toBe(first.first_seen_at);
+    expect(after.updated_at).toBe(first.updated_at + 60_000);
+    // Handle reaproveitado por outra conta: os dois ficam (índice não único).
+    s.upsertUser(user('1000000099', { username: 'conta_exemplo_novo' }));
+    expect(s.usersByUsername('conta_exemplo_novo').map((u) => u.id).sort()).toEqual(['1000000001', '1000000099']);
+    // Sem id válido não grava.
+    expect(s.upsertUser(user(null as unknown as string))).toBeNull();
+    expect(s.upsertUser(user('abc'))).toBeNull();
+    expect(s.counts().users).toBe(2);
+  });
+
+  it('post: grava o dono (stub), as mídias do carrossel e atualiza sem apagar', () => {
+    const { s } = store();
+    const posts = timeline();
+    for (const p of posts) expect(s.upsertPost(p)).toBe(p.id);
+    expect(s.counts()).toMatchObject({ users: 1, posts: 3 });
+    // Dono desconhecido vira um usuário só com o que veio no post.
+    expect(s.getUser('1000000001')).toMatchObject({ username: 'conta_exemplo', follower_count: null });
+    const carousel = posts.find((p) => p.media.kind === 'carousel')!;
+    expect(s.getMedia(carousel.id!)).toHaveLength(2);
+    const video = posts.find((p) => p.media.kind === 'video')!;
+    const vm = s.getMedia(video.id!);
+    expect(vm).toHaveLength(1);
+    expect(vm[0]!.video_url).toBe(video.media.videoUrl);
+    expect(s.getPost(video.id!)).toMatchObject({ shortcode: video.shortcode, owner_id: '1000000001', media_type: 'video' });
+    // A aba de reels traz menos campos (sem legenda, sem vídeo): o que já se sabia fica.
+    const before = s.getPost(posts[0]!.id!)!;
+    s.upsertPost({ ...posts[0]!, caption: null, likeCount: null, playCount: 77, media: { ...posts[0]!.media, imageUrl: null } });
+    expect(s.getPost(posts[0]!.id!)).toMatchObject({ caption: before.caption, like_count: before.like_count, play_count: 77 });
+    expect(s.getMedia(posts[0]!.id!)[0]!.image_url).toBe(posts[0]!.media.imageUrl);
+    // Reels do mesmo dono.
+    for (const p of parseUserClips(fixture('user-clips')).value!.items) s.upsertPost(p);
+    expect(s.counts()).toMatchObject({ users: 1, posts: 5 });
+  });
+
+  it('post: carrossel que encolhe apaga as posições a mais; resposta sem os filhos mantém as que existiam', () => {
+    const { s } = store();
+    const carousel = timeline().find((p) => p.media.kind === 'carousel')!;
+    expect(carousel.media.children).toHaveLength(2);
+    s.upsertPost(carousel);
+    expect(s.getMedia(carousel.id!)).toHaveLength(2);
+    s.upsertPost({ ...carousel, media: { ...carousel.media, children: [carousel.media.children[0]!] } });
+    expect(s.getMedia(carousel.id!).map((m) => m.position)).toEqual([0]);
+    // Forma sem carousel_media (só a capa): não é o dono tirando itens, as linhas ficam.
+    s.upsertPost({ ...carousel, media: { ...carousel.media, children: [] } });
+    expect(s.getMedia(carousel.id!)).toHaveLength(1);
+  });
+
+  it('post: shortcode que muda de id passa para o novo; id inválido não grava', () => {
+    const { s } = store();
+    const p = timeline()[0]!;
+    s.upsertPost(p);
+    s.upsertPost({ ...p, id: '3000000000000000999_1000000001' });
+    expect(s.getPost(p.id!)!.shortcode).toBeNull();
+    expect(s.getPost('3000000000000000999_1000000001')!.shortcode).toBe(p.shortcode);
+    expect(s.upsertPost({ ...p, id: 'x' })).toBeNull();
+  });
+
+  it('arestas: curtiu/comentou (usuário → post) e segue (usuário → usuário); repetida só atualiza last_seen_at', () => {
+    const { s, clock } = store();
+    expect(s.addEdge('liked', '1000000002', '3000000000000000001_1000000001', null)).toBe(true);
+    clock.setNow(clock.now() + 1_000);
+    expect(s.addEdge('liked', '1000000002', '3000000000000000001_1000000001', null)).toBe(true);
+    expect(s.addEdge('follows', '1000000002', '1000000001')).toBe(true);
+    const liked = s.edges('liked', '3000000000000000001_1000000001');
+    expect(liked).toHaveLength(1);
+    expect(liked[0]!.last_seen_at - liked[0]!.first_seen_at).toBe(1_000);
+    expect(s.addEdge('follows', '1000000002', 'conta_exemplo')).toBe(false);
+    expect(s.addEdge('blocked' as 'liked', '1', '2')).toBe(false);
+    expect(s.counts().edges).toBe(2);
+  });
+
+  it('transação aninhada: erro interno desfaz só o savepoint; erro externo desfaz tudo', () => {
+    const { s, db } = store();
+    db.transaction(() => {
+      s.upsertUser(user('1'));
+      expect(() => db.transaction(() => {
+        s.upsertUser(user('2'));
+        throw new Error('x');
+      })).toThrow('x');
+    });
+    expect(s.counts().users).toBe(1);
+    expect(() => db.transaction(() => {
+      s.upsertUser(user('3'));
+      throw new Error('y');
+    })).toThrow('y');
+    expect(s.counts().users).toBe(1);
+  });
+});
+
+describe('banco: espelho da auditoria', () => {
+  it('a tabela audit recebe a mesma linha do JSONL (lista branca), com o job', () => {
+    const dir = tempDir();
+    const clock = new FakeClock();
+    const s = new Store(open(dir), clock);
+    const audit = new AuditLog({ dataDir: dir, timeZone: 'UTC', clock, sink: (r) => s.insertAudit(r) });
+    const job = '11111111-2222-4333-8444-555555555555';
+    audit.write({ event: 'job_waiting', job, code: 'OUTSIDE_ACTIVE_HOURS', retryAt: clock.now() + 1_000 });
+    audit.write({ event: 'action_denied', class: 'page_view', target: 'https://www.instagram.com/conta_exemplo/', code: 'PACING', retryAt: 5 });
+    const lines = readFileSync(auditPath(dir, '2026-01-15'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(2);
+    expect(s.auditOfJob(job)).toEqual([lines[0]]);
+    const rows = s.db.sql.prepare('SELECT * FROM audit ORDER BY id').all() as Record<string, unknown>[];
+    expect(rows[1]).toMatchObject({ event: 'action_denied', class: 'page_view', target: null, code: 'PACING', job_id: null });
+    for (const l of lines) expect(auditRecordSchema.safeParse(l).success).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain('conta_exemplo');
+  });
+
+  it('falha do espelho não quebra o JSONL; falha do JSONL não impede o espelho', () => {
+    const dir = tempDir();
+    const logs: string[] = [];
+    const clock = new FakeClock();
+    const s = new Store(open(dir), clock);
+    const broken = new AuditLog({ dataDir: dir, timeZone: 'UTC', clock, log: (m) => logs.push(m), sink: () => { throw new Error('disco'); } });
+    expect(broken.write({ event: 'breaker_reset' })).toBe(true);
+    expect(logs.some((l) => l.includes('falha ao gravar no banco'))).toBe(true);
+    // Pasta de dados que é um arquivo: o JSONL falha, o espelho grava.
+    const file = join(tempDir(), 'arquivo');
+    writeFileSync(file, '');
+    const noJsonl = new AuditLog({ dataDir: file, timeZone: 'UTC', clock, sink: (r) => s.insertAudit(r) });
+    expect(noJsonl.write({ event: 'breaker_reset' })).toBe(false);
+    expect((s.db.sql.prepare('SELECT COUNT(*) AS n FROM audit').get() as { n: number }).n).toBe(1);
+  });
+
+  it('o daemon abre <dataDir>/insta.db e espelha a auditoria do governador', async () => {
+    const td = await startTestDaemon();
+    try {
+      expect(td.daemon.db.path).toBe(dbPath(td.dataDir));
+      expect(statSync(dbPath(td.dataDir)).mode & 0o777).toBe(0o600);
+      await td.daemon.governor.acquire('page_view', { target: 'profile' });
+      const rows = td.daemon.db.sql.prepare('SELECT event, class, target FROM audit').all();
+      expect(rows).toEqual([{ event: 'action_granted', class: 'page_view', target: 'profile' }]);
+    } finally {
+      await td.close();
+    }
+  });
+});

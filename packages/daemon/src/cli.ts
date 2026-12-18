@@ -3,6 +3,7 @@ import { createDaemon } from './daemon';
 import { GovernorConfigError, loadGovernorConfig } from './governor/config';
 import type { GovernorConfig } from './governor/config';
 import { StateFileError } from './state-file';
+import { DatabaseError } from './db/errors';
 
 const tag = '[insta-daemon] ';
 const say = (m: string) => console.error(tag + m);
@@ -33,6 +34,7 @@ try {
   daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say });
 } catch (err) {
   if (err instanceof StateFileError) say('estado inválido: ' + err.message);
+  else if (err instanceof DatabaseError) say('banco inválido: ' + err.message);
   else say('não foi possível preparar o token em ' + configDir + ' ou os dados em ' + dataDir + ': ' + ((err as NodeJS.ErrnoException).code ?? 'erro'));
   process.exit(1);
 }
@@ -42,7 +44,8 @@ try {
   say('ouvindo em 127.0.0.1:' + bound);
   say('token em ' + tokenPath(configDir) + ' (cole na página de opções da extensão)');
   const h = governorConfig.activeHours;
-  say('governador: horário ativo ' + h.start + '–' + h.end + ' (' + h.timeZone + '); estado em ' + dataDir);
+  const hours = h.window === null ? 'dia inteiro (sem janela)' : h.window.start + '–' + h.window.end;
+  say('governador: horário ativo ' + hours + ' (' + h.timeZone + '); estado em ' + dataDir);
 } catch (err) {
   const code = (err as NodeJS.ErrnoException).code;
   say(

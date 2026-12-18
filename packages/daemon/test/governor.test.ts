@@ -213,18 +213,18 @@ describe('orçamentos por hora e por dia (T1)', () => {
 describe('horário ativo (T2)', () => {
   const day = Date.UTC(2026, 5, 10); // 10/06/2026, meia-noite UTC
   const at = (h: number, m = 0, s = 0, ms = 0) => day + ((h * 60 + m) * 60 + s) * SEC + ms;
-  const utc = { start: '09:00', end: '21:00', timeZone: 'UTC' };
+  const utc = { window: { start: '09:00', end: '21:00' }, timeZone: 'UTC' };
 
   it('antes do início, no início, logo antes do fim e no fim (09:00–21:00 UTC)', () => {
-    expect(activeHoursStatus(at(8, 59, 59, 999), utc)).toEqual({ inside: false, nextChangeAt: at(9), timeZone: 'UTC' });
-    expect(activeHoursStatus(at(9), utc)).toEqual({ inside: true, nextChangeAt: at(21), timeZone: 'UTC' });
-    expect(activeHoursStatus(at(20, 59, 59, 999), utc)).toEqual({ inside: true, nextChangeAt: at(21), timeZone: 'UTC' });
-    expect(activeHoursStatus(at(21), utc)).toEqual({ inside: false, nextChangeAt: at(9) + DAY_MS, timeZone: 'UTC' });
+    expect(activeHoursStatus(at(8, 59, 59, 999), utc)).toEqual({ window: utc.window, inside: false, nextChangeAt: at(9), timeZone: 'UTC' });
+    expect(activeHoursStatus(at(9), utc)).toEqual({ window: utc.window, inside: true, nextChangeAt: at(21), timeZone: 'UTC' });
+    expect(activeHoursStatus(at(20, 59, 59, 999), utc)).toEqual({ window: utc.window, inside: true, nextChangeAt: at(21), timeZone: 'UTC' });
+    expect(activeHoursStatus(at(21), utc)).toEqual({ window: utc.window, inside: false, nextChangeAt: at(9) + DAY_MS, timeZone: 'UTC' });
     expect(activeHoursStatus(at(0, 30), utc)).toMatchObject({ inside: false, nextChangeAt: at(9) });
   });
 
   it('janela que cruza a meia-noite (22:00–06:00)', () => {
-    const night = { start: '22:00', end: '06:00', timeZone: 'UTC' };
+    const night = { window: { start: '22:00', end: '06:00' }, timeZone: 'UTC' };
     expect(activeHoursStatus(at(21, 59), night)).toMatchObject({ inside: false, nextChangeAt: at(22) });
     expect(activeHoursStatus(at(22), night)).toMatchObject({ inside: true, nextChangeAt: at(6) + DAY_MS });
     expect(activeHoursStatus(at(23, 30), night)).toMatchObject({ inside: true, nextChangeAt: at(6) + DAY_MS });
@@ -235,30 +235,49 @@ describe('horário ativo (T2)', () => {
   });
 
   it('fuso fora do UTC: 09:00–21:00 em America/Sao_Paulo (UTC-3) e Asia/Tokyo (UTC+9)', () => {
-    const sp = { start: '09:00', end: '21:00', timeZone: 'America/Sao_Paulo' };
+    const sp = { window: { start: '09:00', end: '21:00' }, timeZone: 'America/Sao_Paulo' };
     expect(activeHoursStatus(at(11, 59), sp)).toMatchObject({ inside: false, nextChangeAt: at(12) });
     expect(activeHoursStatus(at(12), sp)).toMatchObject({ inside: true, nextChangeAt: at(24) });
     expect(activeHoursStatus(at(23, 59), sp)).toMatchObject({ inside: true, nextChangeAt: at(24) });
     expect(activeHoursStatus(at(24), sp)).toMatchObject({ inside: false, nextChangeAt: at(12) + DAY_MS });
-    const tk = { start: '09:00', end: '21:00', timeZone: 'Asia/Tokyo' };
+    const tk = { window: { start: '09:00', end: '21:00' }, timeZone: 'Asia/Tokyo' };
     expect(activeHoursStatus(at(0), tk)).toMatchObject({ inside: true, nextChangeAt: at(12) });
     expect(activeHoursStatus(at(12), tk)).toMatchObject({ inside: false, nextChangeAt: at(24) });
   });
 
   it('troca de horário de verão: o próximo 09:00 em Europe/Berlin depois do adiantamento do relógio', () => {
-    const berlin = { start: '09:00', end: '21:00', timeZone: 'Europe/Berlin' };
+    const berlin = { window: { start: '09:00', end: '21:00' }, timeZone: 'Europe/Berlin' };
     // 28/03/2026 23:00 CET (22:00 UTC); em 29/03 o relógio adianta (CEST, UTC+2): 09:00 local = 07:00 UTC.
     expect(activeHoursStatus(Date.UTC(2026, 2, 28, 22), berlin)).toMatchObject({ inside: false, nextChangeAt: Date.UTC(2026, 2, 29, 7) });
   });
 
+  it('padrão sem janela: nenhuma hora do dia recusa por horário (OUTSIDE_ACTIVE_HOURS nunca sai)', async () => {
+    const config = defaultGovernorConfig('America/Sao_Paulo');
+    expect(config.activeHours).toEqual({ window: null, timeZone: 'America/Sao_Paulo' });
+    // O governador com os padrões reais (pausas, orçamentos e blocos podem recusar; o horário, nunca).
+    const clock = new FakeClock(day);
+    const gov = new Governor({ dataDir: dataDir(), config, clock, rng: seededRng(7) });
+    const codes = new Set<string>();
+    // De 15 em 15 minutos por dois dias, inclusive madrugada, meia-noite e a antiga janela das 21h.
+    for (let t = day; t < day + 2 * DAY_MS; t += 15 * MIN) {
+      expect(activeHoursStatus(t, config.activeHours)).toEqual({ window: null, inside: true, nextChangeAt: null, timeZone: 'America/Sao_Paulo' });
+      clock.setNow(t);
+      const r = await gov.acquire('page_view', { maxWaitMs: 0 });
+      codes.add(r.ok ? 'ok' : r.code);
+    }
+    expect(codes.has('ok')).toBe(true);
+    expect(codes.has(ErrorCode.OUTSIDE_ACTIVE_HOURS)).toBe(false);
+    expect(gov.limits().activeHours).toMatchObject({ window: null, inside: true, nextChangeAt: null });
+  });
+
   it('governador: fora do horário = OUTSIDE_ACTIVE_HOURS com retryAt no próximo início; no início, licença', async () => {
-    const { gov, clock } = rig({ activeHours: { start: '09:00', end: '21:00', timeZone: 'America/Sao_Paulo' } });
+    const { gov, clock } = rig({ activeHours: { window: { start: '09:00', end: '21:00' }, timeZone: 'America/Sao_Paulo' } });
     clock.setNow(at(11, 30)); // 08:30 em São Paulo
     const d = denied(await gov.acquire('page_view'));
     expect(d.code).toBe(ErrorCode.OUTSIDE_ACTIVE_HOURS);
     expect(d.retryAt).toBe(at(12));
     expect(d.message).toContain(new Date(at(12)).toISOString());
-    expect(gov.limits().activeHours).toEqual({ inside: false, nextChangeAt: at(12), timeZone: 'America/Sao_Paulo' });
+    expect(gov.limits().activeHours).toEqual({ window: { start: '09:00', end: '21:00' }, inside: false, nextChangeAt: at(12), timeZone: 'America/Sao_Paulo' });
     clock.setNow(at(12));
     granted(await gov.acquire('page_view'));
   });
@@ -370,7 +389,7 @@ describe('pausas humanas (T2)', () => {
 
   it('o horário ativo acaba durante a pausa: OUTSIDE_ACTIVE_HOURS em vez de licença', async () => {
     const clock = new FakeClock(Date.UTC(2026, 5, 10, 20, 59, 50));
-    const { gov } = rig({ activeHours: { start: '09:00', end: '21:00', timeZone: 'UTC' }, classes: { like: { pause: fixed(20 * SEC) } } }, { clock });
+    const { gov } = rig({ activeHours: { window: { start: '09:00', end: '21:00' }, timeZone: 'UTC' }, classes: { like: { pause: fixed(20 * SEC) } } }, { clock });
     granted(await gov.acquire('like'));
     const p = gov.acquire('like');
     await clock.untilSleeping(1);

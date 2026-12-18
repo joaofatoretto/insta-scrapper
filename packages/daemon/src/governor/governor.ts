@@ -34,6 +34,8 @@ export interface AcquireOptions {
   /** Quanto quem pede aguenta esperar (fila + intervalo humano). Passou disso = PACING com retryAt. Padrão: sem limite. */
   maxWaitMs?: number;
   signal?: AbortSignal;
+  /** Job que pediu (uuid): vai para a auditoria da licença, da recusa e do resultado. */
+  jobId?: string;
 }
 
 export interface Grant {
@@ -45,6 +47,8 @@ export interface Grant {
   target?: string;
   /** Quanto esperou desde o pedido (fila + intervalo humano). */
   waitedMs: number;
+  /** Job que pediu, se houver. */
+  jobId?: string;
 }
 
 export interface Denial {
@@ -54,6 +58,8 @@ export interface Denial {
   message: string;
   /** Quando tentar de novo (epoch ms); null = não há prazo (classe desligada na config). */
   retryAt: number | null;
+  /** Job que pediu, se houver. */
+  jobId?: string;
 }
 
 export type AcquireResult = Grant | Denial;
@@ -160,6 +166,7 @@ export class Governor {
     const run = this.#queue
       .then(() => this.#acquireLocked(cls, opts, requestedAt))
       .then((r) => {
+        if (opts.jobId !== undefined) r.jobId = opts.jobId;
         try {
           this.#onDecision?.(r, opts.target);
         } catch {
@@ -248,12 +255,14 @@ export class Governor {
     }
     const hours = activeHoursStatus(now, this.#config.activeHours);
     if (!hours.inside) {
-      const h = this.#config.activeHours;
+      // Só com uma janela configurada (sem janela, inside é sempre true).
+      const w = hours.window!;
+      const next = hours.nextChangeAt!;
       return this.#deny(
         cls,
         ErrorCode.OUTSIDE_ACTIVE_HOURS,
-        'Fora do horário ativo (' + h.start + '–' + h.end + ', ' + h.timeZone + '): volta em ' + iso(hours.nextChangeAt) + '.',
-        hours.nextChangeAt,
+        'Fora do horário ativo (' + w.start + '–' + w.end + ', ' + hours.timeZone + '): volta em ' + iso(next) + '.',
+        next,
       );
     }
     this.#normalizeUsage(now);

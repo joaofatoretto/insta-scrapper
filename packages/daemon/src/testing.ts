@@ -108,7 +108,7 @@ const zero = { medianMs: 0, sigma: 0, minMs: 0, maxMs: 0 };
 
 /**
  * Governador permissivo dos testes com daemon: tetos absolutos, sem pausas, sem rampa, um bloco de uso de um dia e
- * horário ativo 00:00–23:59 UTC (com offsetClock no meio-dia, nunca sai do horário).
+ * sem janela de horário ativo (o dia inteiro), fuso UTC.
  */
 export function testGovernorConfig(): GovernorConfig {
   const classes = Object.fromEntries(
@@ -118,7 +118,7 @@ export function testGovernorConfig(): GovernorConfig {
     classes,
     longPause: { probability: 0, spec: { ...zero } },
     usageBlocks: { block: { medianMs: 86_400_000, sigma: 0, minMs: 86_400_000, maxMs: 86_400_000 }, break: { ...zero } },
-    activeHours: { start: '00:00', end: '23:59', timeZone: 'UTC' },
+    activeHours: { window: null, timeZone: 'UTC' },
     breaker: { baseHours: 24, stepHours: 12, maxHours: 48, repeatWindowDays: 30 },
   };
 }

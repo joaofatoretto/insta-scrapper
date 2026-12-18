@@ -18,6 +18,7 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.TIMEOUT]: 'A extensão não respondeu a tempo: confira se o Chrome não está travado e tente de novo.',
   [ErrorCode.UNAUTHORIZED]: 'O token de ~/.config/insta/token não bate com o do daemon: reinicie o daemon (pnpm daemon).',
   [ErrorCode.INVALID_RESPONSE]: 'A extensão e o daemon estão em versões diferentes? Rode pnpm build, reinicie o daemon e rode o deploy:win.',
+  [ErrorCode.NOT_FOUND]: 'Confira o id com list_jobs.',
   [ErrorCode.BLOCKED]:
     'O disjuntor está aberto por um sinal de bloqueio do Instagram: pare e não faça nenhuma ação na conta até o prazo. Não tente contornar.',
 };
@@ -73,7 +74,13 @@ const iso = (t: number) => new Date(t).toISOString();
 export function formatLimits(l: LimitsResult): string {
   const lines: string[] = ['Limites em ' + iso(l.at)];
   const h = l.activeHours;
-  lines.push('Horário ativo: ' + (h.inside ? 'dentro' : 'fora') + ', ' + (h.inside ? 'termina' : 'começa') + ' em ' + iso(h.nextChangeAt) + ' (' + h.timeZone + ')');
+  if (h.window === null || h.nextChangeAt === null) lines.push('Horário ativo: dia inteiro (sem janela; fuso ' + h.timeZone + ')');
+  else {
+    lines.push(
+      'Horário ativo: ' + h.window.start + '–' + h.window.end + ' (' + h.timeZone + '), ' + (h.inside ? 'dentro' : 'fora') + ', ' +
+        (h.inside ? 'termina' : 'começa') + ' em ' + iso(h.nextChangeAt),
+    );
+  }
   lines.push('Descanso entre blocos de uso: ' + (l.rest.resting && l.rest.until !== null ? 'sim, até ' + iso(l.rest.until) : 'não'));
   const b = l.breaker;
   lines.push('Disjuntor: ' + (b.open ? 'ABERTO (' + b.code + ', ' + b.source + ') até ' + iso(b.closesAt ?? 0) : 'fechado'));

@@ -43,7 +43,7 @@ describe('servidor MCP compilado por stdio', () => {
     td = await startTestDaemon({ extensionId: EXTENSION_ID });
     await connectFakeExtension(td.port, { token: td.token, origin: 'chrome-extension://' + EXTENSION_ID, handlers: { ig_status: () => TAB } });
     client = await spawnServer(td.port, td.configDir);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits']);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job']);
     const r = await client.callTool({ name: 'ig_status', arguments: {} });
     expect(r.isError).toBeFalsy();
     expect(JSON.parse(textOf(r))).toEqual({ extensionConnected: true, ...TAB, breaker: { open: false } });
@@ -63,9 +63,22 @@ describe('servidor MCP compilado por stdio', () => {
     const cap = LOCAL_HARD_CAPS.page_view; // a config permissiva dos testes usa os tetos absolutos
     expect(out).toContain('page_view: hora 2/' + cap.perHour + ' (resta ' + (cap.perHour - 2) + ') | dia 2/' + cap.perDay + ' (resta ' + (cap.perDay - 2) + ')');
     expect(out).toContain('like: hora 0/' + LOCAL_HARD_CAPS.like.perHour);
-    expect(out).toContain('Horário ativo: dentro');
+    expect(out).toContain('Horário ativo: dia inteiro (sem janela; fuso UTC)');
     expect(out).toContain('Disjuntor: fechado');
     expect(out).not.toContain('perfil_inventado');
+  });
+
+  it('list_jobs e get_job pelo dist: o job criado pelo /rpc aparece e termina', async () => {
+    td = await startTestDaemon({ extensionId: EXTENSION_ID });
+    // Sem extensão: o profile_probe pausa com EXTENSION_NOT_CONNECTED (nada toca no Instagram).
+    const started = await rpcCall(td.port, td.token, 'job_start', { type: 'profile_probe', params: { url: 'https://www.instagram.com/perfil_inventado/' } });
+    const id = started.json.result.job.id as string;
+    client = await spawnServer(td.port, td.configDir);
+    const list = JSON.parse(textOf(await client.callTool({ name: 'list_jobs', arguments: {} })));
+    expect(list.jobs.map((j: { id: string }) => j.id)).toEqual([id]);
+    const got = JSON.parse(textOf(await client.callTool({ name: 'get_job', arguments: { id, wait_s: 5, rev: 0, fields: ['status'] } })));
+    expect(got.job).toMatchObject({ id, type: 'profile_probe', status: 'paused', pauseReason: 'EXTENSION_NOT_CONNECTED' });
+    expect(got.job.hint).toContain('Carregue a extensão');
   });
 
   it('daemon fora do ar: DAEMON_DOWN', async () => {
