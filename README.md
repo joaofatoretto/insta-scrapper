@@ -6,7 +6,7 @@ Assistente de Instagram para o Claude Code. Uma extensão do Chrome (no Windows,
 Claude Code ⇄ (stdio) MCP ⇄ (HTTP 127.0.0.1:47822) daemon ⇄ (WebSocket) extensão ⇄ aba de www.instagram.com
 ```
 
-Nesta fase existe só a fundação: a ponte e a tool `ig_status` (extensão conectada, aba aberta, logada ou não, URL atual e se a aba está visível). Nada é lido nem feito no Instagram ainda.
+Nesta fase existe só a fundação: a ponte, a tool `ig_status` (extensão conectada, aba aberta, logada ou não, URL atual e se a aba está visível) e a captura de rede (a extensão guarda o JSON que a própria página baixa de `/graphql/query` e `/api/v1/`, sem mudar nada do que a página vê). Ainda não há tools de leitura nem ações no Instagram.
 
 > **Risco.** Automatizar o Instagram viola os termos de uso dele. O risco (bloqueio de ações, restrição ou perda da conta) é seu. O projeto existe para mantê-lo baixo (ritmo humano, limites, disjuntor), não para eliminá-lo.
 
@@ -79,6 +79,22 @@ A extensão roda num perfil do Chrome só para o Instagram, separado do seu uso 
 
 Depois de mudar o código da extensão: `pnpm --filter @insta/extension deploy:win` com o daemon no ar copia e pede à extensão que se recarregue sozinha (as abas do Instagram abertas recebem o content script novo sem recarregar a página).
 
+## Captura de rede e sonda `net-probe`
+
+Um script no main world (registrado pela extensão em `document_start`) observa `fetch` e `XMLHttpRequest` da aba do Instagram e copia as respostas de `/graphql/query`, `/api/graphql` e `/api/v1/` para um buffer da aba (teto de 200 respostas e 16 MiB). O daemon pede essas respostas à extensão sob demanda (métodos `net_responses`, `net_wait` e `navigate` do `/rpc`, sem tool MCP).
+
+Depois de instalar ou atualizar a extensão, recarregue a aba do Instagram (F5): o hook entra só em páginas carregadas depois do registro.
+
+A sonda grava só a **forma** das respostas capturadas (chaves, tipos e tamanhos de lista, nunca valores) num arquivo fora do repositório:
+
+```bash
+pnpm net-probe                                   # o que já está no buffer da aba
+pnpm net-probe --navigate https://www.instagram.com/<perfil>/ --wait 15
+pnpm net-probe --out /tmp/insta-net-probe        # outra pasta (dentro do repositório é recusada)
+```
+
+O padrão é `INSTA_PROBE_DIR` ou a pasta temporária do sistema (`/tmp/insta-net-probe`). Na tela aparecem só contagens e o caminho do arquivo. Mesmo sendo só forma, o arquivo é do seu uso: não o copie para o repositório.
+
 ## Problemas comuns
 
 - **`DAEMON_DOWN`**: o daemon não está rodando (ou está em outra porta). Rode `pnpm build` e `pnpm daemon` no WSL.
@@ -97,8 +113,8 @@ Depois de mudar o código da extensão: `pnpm --filter @insta/extension deploy:w
 - `packages/shared`: protocolo (tipos, schemas zod, códigos de erro, nomes de métodos).
 - `packages/daemon`: HTTP e WebSocket em `127.0.0.1`, token, checagens de Origin e Host, ponte com a extensão.
 - `packages/mcp`: servidor MCP stdio; só fala com o daemon por HTTP.
-- `packages/extension`: Chrome MV3 (service worker, content script em `https://www.instagram.com/*`, página de opções).
+- `packages/extension`: Chrome MV3 (service worker, content script em `https://www.instagram.com/*`, hook de rede no main world, página de opções).
 
 ## Privacidade
 
-O repositório é público: nada do Instagram entra nele (handles, nomes, bios, mensagens), nem o token, nem caminhos com o seu usuário. Fixtures de teste só com dados inventados. A extensão não lê nem devolve conteúdo das páginas; os logs do daemon nunca guardam URLs, mensagens ou o token.
+O repositório é público: nada do Instagram entra nele (handles, nomes, bios, mensagens), nem o token, nem caminhos com o seu usuário. Fixtures de teste só com dados inventados. A extensão não lê conteúdo da tela; as respostas capturadas só vão ao daemon quando ele pede, e os logs do daemon e da extensão nunca guardam URLs, corpos, mensagens ou o token. Saídas da sonda ficam fora do repositório.

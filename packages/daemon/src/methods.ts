@@ -1,5 +1,7 @@
 import {
-  ErrorCode, Method, PROTOCOL_VERSION, igTabStatusSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
+  ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
+  navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
+  netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
 import type { IgStatusResult, PingResult, RpcResponse } from '@insta/shared';
 import type { z } from 'zod';
@@ -94,7 +96,29 @@ const igStatus: MethodHandler = async (params, ctx) => {
   return rpcOk(result);
 };
 
-/** Registra os métodos desta sessão. Sessões futuras registram os seus no mesmo registro. */
+/**
+ * net_wait: encaminha com prazo maior que o da espera (timeoutMs + NET_WAIT_DAEMON_MARGIN_MS), para a extensão responder
+ * TIMEOUT antes de o daemon desistir. O resultado traz o corpo da resposta (conteúdo do Instagram): nunca vai para log.
+ */
+const netWait: MethodHandler = async (params, ctx) => {
+  const p = parseParams(netWaitParamsSchema, params);
+  if (!p.ok) return p.error;
+  const timeoutMs = (p.data.timeoutMs ?? NET_WAIT_DEFAULT_TIMEOUT_MS) + NET_WAIT_DAEMON_MARGIN_MS;
+  return forwardToExtension(Method.net_wait, { resultSchema: netWaitResultSchema, timeoutMs })(p.data, ctx);
+};
+
+/**
+ * navigate: encaminha com prazo maior que o da navegação (timeoutMs + NAVIGATE_DAEMON_MARGIN_MS). A URL é validada
+ * (só www.instagram.com, fora dos caminhos bloqueados) e nunca vai para log.
+ */
+const navigate: MethodHandler = async (params, ctx) => {
+  const p = parseParams(navigateParamsSchema, params);
+  if (!p.ok) return p.error;
+  const timeoutMs = (p.data.timeoutMs ?? NAVIGATE_DEFAULT_TIMEOUT_MS) + NAVIGATE_DAEMON_MARGIN_MS;
+  return forwardToExtension(Method.navigate, { resultSchema: navigateResultSchema, timeoutMs })(p.data, ctx);
+};
+
+/** Registra os métodos das sessões até aqui. Sessões futuras registram os seus no mesmo registro. */
 export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry {
   return registry
     .register(Method.ping, ping)
@@ -102,5 +126,13 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     .register(Method.reload_extension, forwardToExtension(Method.reload_extension, {
       paramsSchema: noParamsSchema,
       resultSchema: reloadExtensionResultSchema,
-    }));
+    }))
+    // Captura de rede (sessão 1.2): sem tool MCP; quem usa são as tools de leitura das próximas sessões.
+    .register(Method.net_responses, forwardToExtension(Method.net_responses, {
+      paramsSchema: netResponsesParamsSchema,
+      resultSchema: netResponsesResultSchema,
+    }))
+    .register(Method.net_wait, netWait)
+    // Navegação humana (sessão 1.2, T5): sem tool MCP.
+    .register(Method.navigate, navigate);
 }

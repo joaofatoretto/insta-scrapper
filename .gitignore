@@ -16,6 +16,8 @@ coverage/
 probes/
 probe-*.json
 probe-*.txt
+net-probe-*.json
+insta-net-probe/
 *.probe.json
 dom-probe*/
 scratch/

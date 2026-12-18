@@ -1,8 +1,10 @@
-// Service worker da extensão: liga a conexão com o daemon e a lógica de ig_status às APIs do Chrome.
+// Service worker da extensão: liga a conexão com o daemon, a lógica de ig_status e da captura de rede às APIs do Chrome.
 import './zod-jitless';
 import { DEFAULT_PORT } from '@insta/shared';
 import { Connection } from './connection';
 import type { SocketLike } from './connection';
+import { createHookRegistrar } from './hook-registration';
+import type { ScriptingApi } from './hook-registration';
 import { ensureContentScripts, handleRequest, isTrustedHello } from './logic';
 import type { BrowserApi } from './logic';
 import { GET_STATUS, RECONNECT, RECONNECT_ALARM } from './messages';
@@ -13,6 +15,7 @@ const RELOAD_DELAY_MS = 300;
 const api: BrowserApi = {
   queryTabs: (url) => chrome.tabs.query({ url }),
   getWindow: (windowId) => chrome.windows.get(windowId),
+  getTab: (tabId) => chrome.tabs.get(tabId).catch(() => undefined),
   sendMessage: (tabId, message) => chrome.tabs.sendMessage(tabId, message),
   async injectContentScript(tabId) {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
@@ -20,7 +23,18 @@ const api: BrowserApi = {
   scheduleReload() {
     setTimeout(() => chrome.runtime.reload(), RELOAD_DELAY_MS);
   },
+  // Só eventos e números (ex.: método e tempo da navegação), nunca URL ou conteúdo.
+  log: (message) => console.info('[insta] ' + message),
 };
+
+const scripting: ScriptingApi = {
+  getRegistered: (ids) => chrome.scripting.getRegisteredContentScripts({ ids }),
+  // O tipo do @types/chrome usa enums para runAt e world; os valores são as mesmas strings.
+  register: (scripts) => chrome.scripting.registerContentScripts(scripts as unknown as chrome.scripting.RegisteredContentScript[]),
+  update: (scripts) => chrome.scripting.updateContentScripts(scripts as unknown as chrome.scripting.RegisteredContentScript[]),
+};
+/** Registra (ou atualiza) o hook de rede no main world; idempotente e serializado. */
+const ensureHook = createHookRegistrar(scripting);
 
 const conn = new Connection({
   async getConfig() {
@@ -68,10 +82,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 chrome.runtime.onStartup.addListener(() => {
   ensureAlarm();
+  void ensureHook();
   void conn.ensureConnected();
 });
 chrome.runtime.onInstalled.addListener(() => {
   ensureAlarm();
+  void ensureHook();
   void conn.ensureConnected();
   // Instalada ou recarregada (inclusive pelo reload_extension): põe o content script novo nas abas já abertas.
   void ensureContentScripts(api);
@@ -101,4 +117,5 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
 });
 
 ensureAlarm();
+void ensureHook();
 void conn.ensureConnected();

@@ -1,7 +1,8 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: { cli: 'src/cli.ts' },
+  // net-probe: a sonda da captura de rede (pnpm net-probe na raiz).
+  entryPoints: { cli: 'src/cli.ts', 'net-probe': 'src/net-probe.ts' },
   outdir: 'dist',
   bundle: true,
   platform: 'node',

@@ -4,3 +4,6 @@ export * from './errors';
 export * from './methods';
 export * from './messages';
 export * from './rpc';
+export * from './shape';
+export * from './endpoint';
+export * from './navigation';

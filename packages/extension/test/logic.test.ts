@@ -42,6 +42,9 @@ function browser(opts: {
       if (!w) throw new Error('sem janela');
       return w;
     },
+    async getTab(id) {
+      return opts.tabs?.find((t) => t.id === id);
+    },
     sendMessage(tabId, message) {
       expect(message).toEqual({ type: CONTENT_STATUS });
       api.asked.push(tabId);

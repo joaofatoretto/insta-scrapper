@@ -13,6 +13,8 @@ import { Connection } from '@insta/extension/connection';
 import type { SocketLike } from '@insta/extension/connection';
 import { handleRequest } from '@insta/extension/logic';
 import type { BrowserApi, TabInfo, WindowInfo } from '@insta/extension/logic';
+import { CaptureBuffer } from '@insta/extension/capture-buffer';
+import { answerNet } from '@insta/extension/content-net';
 import { CONTENT_STATUS } from '@insta/extension/messages';
 import { answerStatus } from '@insta/extension/page';
 import type { PageLike } from '@insta/extension/page';
@@ -25,11 +27,12 @@ const ORIGIN = 'chrome-extension://' + EXTENSION_ID;
 const IG_URL = 'https://www.instagram.com/explore/';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Navegador simulado: abas, janelas e páginas (o content script real responde a partir delas). */
+/** Navegador simulado: abas, janelas e páginas (o content script real responde a partir delas, com o buffer real). */
 class FakeChrome implements BrowserApi {
   tabs: TabInfo[] = [];
   windows: Record<number, WindowInfo> = {};
   pages: Record<number, PageLike> = {};
+  buffers: Record<number, CaptureBuffer> = {};
   reloads = 0;
   async queryTabs(pattern: string) {
     expect(pattern).toBe('https://www.instagram.com/*');
@@ -40,11 +43,17 @@ class FakeChrome implements BrowserApi {
     if (!w) throw new Error('sem janela');
     return w;
   }
+  async getTab(id: number) {
+    return this.tabs.find((t) => t.id === id);
+  }
   async sendMessage(tabId: number, message: unknown) {
     const page = this.pages[tabId];
     if (!page) throw new Error('Receiving end does not exist.');
-    if ((message as { type?: unknown }).type !== CONTENT_STATUS) throw new Error('mensagem inesperada');
-    return answerStatus(page);
+    if ((message as { type?: unknown }).type === CONTENT_STATUS) return answerStatus(page);
+    const buffer = this.buffers[tabId];
+    const net = buffer ? answerNet(buffer, message) : undefined;
+    if (net === undefined) throw new Error('mensagem inesperada');
+    return net;
   }
   async injectContentScript() {
     throw new Error('não injeta');
@@ -252,4 +261,72 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     const mcp = await connectMcp(new DaemonClient({ port, configDir: dir }));
     expect(JSON.parse((await callIgStatus(mcp)).text)).toMatchObject({ extensionConnected: true, loggedIn: true, visible: true });
   }, 15_000);
+});
+
+// Captura de rede: o daemon real encaminha net_responses e net_wait à extensão real (logic.ts/net.ts), que pergunta ao
+// content script simulado com o buffer e as respostas reais do content script (capture-buffer.ts, content-net.ts).
+describe('captura de rede de ponta a ponta (daemon -> WebSocket -> extensão -> content script)', () => {
+  const PAGE = '0123456789abcdef0123456789abcdef';
+  // Resposta inventada (nenhum dado real do Instagram).
+  const resp = (path: string, extra: Record<string, unknown> = {}) => ({
+    kind: 'fetch' as const,
+    method: 'POST',
+    url: 'https://www.instagram.com' + path,
+    status: 200,
+    startedAt: 1_000,
+    endedAt: 1_050,
+    body: '{"data":{"user":{"username":"perfil_inventado","bio":"texto secreto inventado"}}}',
+    ...extra,
+  });
+
+  async function netRig() {
+    const r = await rig();
+    openTab(r.chrome);
+    const buffer = new CaptureBuffer({ pageId: PAGE });
+    r.chrome.buffers = { 11: buffer };
+    return { ...r, buffer };
+  }
+
+  it('net_responses devolve o lote com cursor; o daemon não loga URL nem corpo', async () => {
+    const r = await netRig();
+    r.buffer.push(resp('/graphql/query', { docId: '111', friendlyName: 'InventadaQuery' }));
+    r.buffer.push(resp('/api/v1/users/web_profile_info/'));
+    const first = await rpcCall(r.td.port, r.td.token, 'net_responses', { limit: 1 });
+    expect(first.status).toBe(200);
+    expect(first.json.result).toMatchObject({ pageId: PAGE, nextSeq: 1, truncated: true, missed: 0, stats: { count: 2 } });
+    expect(first.json.result.entries).toEqual([{ seq: 1, ...resp('/graphql/query', { docId: '111', friendlyName: 'InventadaQuery' }) }]);
+    const rest = await rpcCall(r.td.port, r.td.token, 'net_responses', { afterSeq: 1, pageId: PAGE });
+    expect(rest.json.result.entries.map((e: { seq: number }) => e.seq)).toEqual([2]);
+    expect(rest.json.result.truncated).toBe(false);
+    const logs = r.td.logs.join('\n');
+    expect(logs).toContain('rpc net_responses -> ok');
+    for (const secret of ['instagram.com', 'graphql', 'perfil_inventado', 'texto secreto', 'InventadaQuery', '111']) expect(logs).not.toContain(secret);
+  });
+
+  it('net_wait espera a resposta certa chegar; sem resposta no prazo, TIMEOUT', async () => {
+    const r = await netRig();
+    r.buffer.push(resp('/graphql/query', { friendlyName: 'AlvoQuery' })); // antes da espera: não conta
+    const pending = rpcCall(r.td.port, r.td.token, 'net_wait', { filter: { friendlyName: 'AlvoQuery' }, timeoutMs: 5_000 });
+    await waitFor(() => r.buffer.pendingWaits === 1);
+    r.buffer.push(resp('/api/v1/outra/'));
+    r.buffer.push(resp('/graphql/query', { friendlyName: 'AlvoQuery', docId: '222' }));
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(res.json.result).toEqual({ pageId: PAGE, entry: { seq: 3, ...resp('/graphql/query', { friendlyName: 'AlvoQuery', docId: '222' }) } });
+    const t = await rpcCall(r.td.port, r.td.token, 'net_wait', { filter: { path: '/api/v1/nunca/' }, timeoutMs: 200 });
+    expect(t.status).toBe(504);
+    expect(t.json.error.code).toBe(ErrorCode.TIMEOUT);
+    expect(r.buffer.pendingWaits).toBe(0);
+  });
+
+  it('params inválidos: BAD_REQUEST no daemon, sem chegar à extensão', async () => {
+    const r = await netRig();
+    for (const params of [{ filter: {}, timeoutMs: 600_000 }, { filter: { pathRegex: '(' } }, { filter: { x: 1 } }, {}]) {
+      const res = await rpcCall(r.td.port, r.td.token, 'net_wait', params);
+      expect(res.status).toBe(400);
+      expect(res.json.error.code).toBe(ErrorCode.BAD_REQUEST);
+    }
+    expect((await rpcCall(r.td.port, r.td.token, 'net_responses', { limit: 0 })).json.error.code).toBe(ErrorCode.BAD_REQUEST);
+    expect(r.buffer.pendingWaits).toBe(0);
+  });
 });

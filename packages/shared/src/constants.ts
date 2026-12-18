@@ -23,7 +23,10 @@ export const RECONNECT_MAX_MS = 25_000;
 
 /** Corpo máximo de um POST /rpc. */
 export const MAX_RPC_BODY_BYTES = 64 * 1024;
-/** Mensagem máxima no WebSocket (respostas da extensão; a captura de rede da sessão 1.2 pode rever). */
+/**
+ * Mensagem máxima no WebSocket (respostas da extensão). Cabe um lote de net_responses (NET_BATCH_MAX_BYTES) ou uma entrada
+ * de net_wait (CAPTURE_MAX_ENTRY_BYTES) com folga para o envelope.
+ */
 export const MAX_WS_PAYLOAD_BYTES = 4 * 1024 * 1024;
 
 /** Close code: auth ausente, inválida ou fora do prazo. */
@@ -49,3 +52,56 @@ export const EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
 export const INSTAGRAM_ORIGIN = 'https://www.instagram.com';
 /** Padrão de URL para permissões e buscas de aba. */
 export const INSTAGRAM_URL_PATTERN = 'https://www.instagram.com/*';
+/** URL do instagram.com (https, com ou sem www). */
+export const INSTAGRAM_URL_REGEX = /^https:\/\/(www\.)?instagram\.com(\/|$)/;
+
+// Captura de rede (sessão 1.2) --------------------------------------------------------------------------------------
+// Este arquivo não importa nada: o hook do main world (packages/extension/src/hook.ts) importa daqui sem levar o zod.
+
+/** Corpo máximo de uma resposta capturada, em caracteres do texto. Acima disso o hook não guarda e conta como skipped. */
+export const CAPTURE_MAX_BODY_CHARS = 2 * 1024 * 1024;
+/** URL máxima de uma resposta capturada (caracteres). Acima disso o hook não guarda e conta como skipped. */
+export const CAPTURE_MAX_URL_CHARS = 16_384;
+/**
+ * Tamanho máximo de uma entrada no buffer, em bytes UTF-8 do JSON da entrada (o que ela custa no fio até o daemon).
+ * Entrada maior é recusada pelo buffer e contada em rejected. Sempre <= NET_BATCH_MAX_BYTES < MAX_WS_PAYLOAD_BYTES.
+ */
+export const CAPTURE_MAX_ENTRY_BYTES = 3 * 1024 * 1024;
+/** Teto padrão do buffer de cada aba: quantidade de entradas. */
+export const CAPTURE_BUFFER_MAX_ENTRIES = 200;
+/** Teto padrão do buffer de cada aba: soma dos tamanhos das entradas (bytes UTF-8 do JSON de cada uma). */
+export const CAPTURE_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
+/** Lote de net_responses: quantidade padrão e máxima de entradas. */
+export const NET_RESPONSES_DEFAULT_LIMIT = 50;
+export const NET_RESPONSES_MAX_LIMIT = 200;
+/** Lote de net_responses: bytes máximos (padrão e teto). Uma entrada sozinha sempre cabe (CAPTURE_MAX_ENTRY_BYTES). */
+export const NET_BATCH_MAX_BYTES = 3 * 1024 * 1024;
+/** net_wait: prazo padrão e teto, contando a escolha da aba. */
+export const NET_WAIT_DEFAULT_TIMEOUT_MS = 15_000;
+export const NET_WAIT_MAX_TIMEOUT_MS = 60_000;
+/** O daemon espera net_wait por timeoutMs mais esta folga: a extensão responde TIMEOUT antes de o daemon desistir. */
+export const NET_WAIT_DAEMON_MARGIN_MS = 10_000;
+/** Tamanho máximo de cada campo de texto de um filtro de espera (path, pathRegex). */
+export const NET_FILTER_MAX_CHARS = 256;
+/** Esperas simultâneas por aba (cada uma com seu timer). */
+export const NET_MAX_WAITERS = 32;
+/** Método HTTP de uma entrada capturada (maiúsculas). */
+export const NET_METHOD_PATTERN = /^[A-Z]{1,16}$/;
+/** doc_id do GraphQL (numérico hoje; aceita letras, _ e - por folga). */
+export const NET_DOC_ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/;
+/** friendly_name do GraphQL (ex.: um nome de query em CamelCase). */
+export const NET_FRIENDLY_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+/** Id de uma página (instância do content script): 128 bits aleatórios em hex. */
+export const PAGE_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+// Navegação (sessão 1.2, T5) -----------------------------------------------------------------------------------------
+/** navigate: prazo padrão e teto (escolha da aba, pausas, clique ou location, chegada e pausa depois). */
+export const NAVIGATE_DEFAULT_TIMEOUT_MS = 30_000;
+export const NAVIGATE_MAX_TIMEOUT_MS = 60_000;
+/** O daemon espera navigate por timeoutMs mais esta folga: a extensão responde TIMEOUT antes. */
+export const NAVIGATE_DAEMON_MARGIN_MS = 10_000;
+/**
+ * Caminhos para onde navigate nunca vai (prefixos, comparados em minúsculas e decodificados): sair da conta, apagar a
+ * conta, trocar a senha e o desafio de segurança (o disjuntor cuida dele; nunca entrar de propósito).
+ */
+export const NAVIGATE_BLOCKED_PATHS: readonly string[] = ['/accounts/logout', '/accounts/remove', '/accounts/password', '/challenge'];

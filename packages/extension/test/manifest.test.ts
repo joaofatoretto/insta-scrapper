@@ -24,7 +24,10 @@ describe('manifest', () => {
     expect(manifest.manifest_version).toBe(3);
     expect([...manifest.permissions].sort()).toEqual(['alarms', 'scripting', 'storage', 'tabs']);
     expect(manifest.host_permissions).toEqual([INSTAGRAM_URL_PATTERN, 'http://127.0.0.1/*']);
-    expect(manifest.content_scripts).toEqual([{ matches: [INSTAGRAM_URL_PATTERN], js: ['content.js'], run_at: 'document_idle' }]);
+    // document_start: o content script precisa estar lá antes dos scripts da página para o aperto de mão com o hook.
+    // O hook (hook.js, main world) não está no manifest: o service worker o registra com chrome.scripting.
+    expect(manifest.content_scripts).toEqual([{ matches: [INSTAGRAM_URL_PATTERN], js: ['content.js'], run_at: 'document_start' }]);
+    expect(JSON.stringify(manifest)).not.toContain('hook.js');
     expect(manifest.background).toEqual({ service_worker: 'background.js' });
   });
 });

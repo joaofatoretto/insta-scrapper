@@ -1,0 +1,128 @@
+// Regras de URL da navegação (sem zod: o content script usa também).
+import { INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS } from './constants';
+
+/** Decodificações seguidas no máximo (%256C -> %6C -> l ...); passou disso sem estabilizar = recusa. */
+const MAX_DECODE_ROUNDS = 5;
+/** Profundidade máxima de URLs dentro de valores da query (next=/x/?next=...). */
+const MAX_NESTED_URLS = 3;
+/** Parâmetros da query que costumam levar a um redirecionamento. */
+const REDIRECT_PARAMS: readonly string[] = ['next', 'redirect', 'redirect_to', 'redirect_url', 'u', 'url', 'return_to', 'continue', 'target'];
+
+/** Decodifica até estabilizar (com limite); null se não estabilizar ou se a decodificação falhar. */
+function decodeFully(s: string): string | null {
+  let cur = s;
+  for (let i = 0; i < MAX_DECODE_ROUNDS; i++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(cur);
+    } catch {
+      return null;
+    }
+    if (next === cur) return cur;
+    cur = next;
+  }
+  return null;
+}
+
+/**
+ * Caminho normalizado para comparar com a lista de bloqueados: decodificado até estabilizar, \ vira /, barras repetidas
+ * viram uma, segmentos . e .. resolvidos, minúsculas. null se não der para normalizar (aí a URL é recusada).
+ */
+export function normalizedPath(pathname: string): string | null {
+  const decoded = decodeFully(pathname);
+  if (decoded === null) return null;
+  const out: string[] = [];
+  for (const seg of decoded.replace(/\\/g, '/').toLowerCase().split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') out.pop();
+    else out.push(seg);
+  }
+  return '/' + out.join('/');
+}
+
+/**
+ * O caminho está na lista de bloqueados? Prefixo inteiro: /accounts/logout bloqueia /accounts/logout, /accounts/logout/...,
+ * /accounts/logout? e /accounts/logout. (qualquer coisa que não seja letra, dígito, _ ou -), mas não /accounts/logoutx.
+ * Caminho que não dá para normalizar conta como bloqueado.
+ */
+export function isBlockedPath(pathname: string): boolean {
+  const path = normalizedPath(pathname);
+  if (path === null) return true;
+  return NAVIGATE_BLOCKED_PATHS.some((b) => {
+    if (!path.startsWith(b)) return false;
+    const next = path.charAt(b.length);
+    return next === '' || !/[a-z0-9_-]/.test(next);
+  });
+}
+
+/**
+ * Algum valor da query aponta para um caminho bloqueado? Confere os parâmetros de redirecionamento (next, redirect, u,
+ * url...) e qualquer valor que comece com / ou http, resolvidos contra o Instagram, inclusive aninhados (até um limite).
+ */
+function queryPointsToBlocked(search: string, depth: number): boolean {
+  if (search === '' || search === '?') return false;
+  if (depth >= MAX_NESTED_URLS) return true;
+  for (const [key, raw] of new URLSearchParams(search)) {
+    const value = decodeFully(raw);
+    if (value === null) return true;
+    const v = value.trim().replace(/\\/g, '/');
+    const lowered = v.toLowerCase();
+    if (!REDIRECT_PARAMS.includes(key.toLowerCase()) && !lowered.startsWith('/') && !lowered.startsWith('http')) continue;
+    if (targetBlocked(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+/** Um destino (absoluto ou relativo ao Instagram) cai num caminho bloqueado, no caminho ou na query? */
+function targetBlocked(target: string, depth: number): boolean {
+  let u: URL;
+  try {
+    u = new URL(target, INSTAGRAM_ORIGIN + '/');
+  } catch {
+    return false;
+  }
+  return isBlockedPath(u.pathname) || queryPointsToBlocked(u.search, depth);
+}
+
+/**
+ * URL para onde navigate pode ir: https://www.instagram.com/..., sem usuário/senha nem porta, com caminho fora da lista
+ * de bloqueados e sem valor de query que leve a um deles. Devolve a URL normalizada (href), ou null.
+ */
+export function navigableUrl(raw: string): string | null {
+  if (typeof raw !== 'string' || raw.length > 2_048) return null;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.origin !== INSTAGRAM_ORIGIN || u.username !== '' || u.password !== '') return null;
+  if (isBlockedPath(u.pathname) || queryPointsToBlocked(u.search, 0)) return null;
+  return u.href;
+}
+
+function normPath(pathname: string): string {
+  const p = pathname.replace(/\/+$/, '');
+  return p === '' ? '/' : p;
+}
+
+function sortedQuery(search: string): string {
+  return [...new URLSearchParams(search)].map(([k, v]) => k + '=' + v).sort().join('&');
+}
+
+/**
+ * current já está no destino target? Mesma origem e caminho (barra final indiferente); a query só conta se o destino
+ * tiver query (aí precisa ser igual, em qualquer ordem). O fragmento (#) não conta.
+ */
+export function sameDestination(current: string, target: string): boolean {
+  let a: URL;
+  let b: URL;
+  try {
+    a = new URL(current);
+    b = new URL(target);
+  } catch {
+    return false;
+  }
+  if (a.origin !== b.origin || normPath(a.pathname) !== normPath(b.pathname)) return false;
+  return b.search === '' || sortedQuery(a.search) === sortedQuery(b.search);
+}

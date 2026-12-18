@@ -1,8 +1,8 @@
 // Utilidades só para Node (daemon e mcp). Não importar na extensão.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_PORT, EXTENSION_ID, EXTENSION_ID_PATTERN } from './constants';
 
 /** Pasta de configuração: INSTA_CONFIG_DIR ou ~/.config/insta. */
@@ -60,4 +60,23 @@ export function ensureToken(configDir: string): string {
   writeFileSync(tokenPath(configDir), token + '\n', { mode: 0o600 });
   chmodSync(tokenPath(configDir), 0o600);
   return token;
+}
+
+/** Caminho absoluto normalizado, com links resolvidos (no próprio caminho se existir, senão no ancestral mais próximo que existe). */
+export function canonicalPath(p: string): string {
+  const abs = resolve(p);
+  if (existsSync(abs)) return realpathSync(abs);
+  const parent = dirname(abs);
+  return parent === abs ? abs : join(canonicalPath(parent), abs.slice(parent.length + (parent.endsWith('/') ? 0 : 1)));
+}
+
+/**
+ * child é igual a parent ou fica dentro dele (caminhos já canônicos). Mesma regra do deploy:win
+ * (packages/extension/src/deploy-safety.ts, que fica à parte porque o deploy-win.mjs a importa sem bundler).
+ */
+export function isPathWithin(child: string, parent: string): boolean {
+  const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
+  const a = trim(child);
+  const b = trim(parent);
+  return a === b || a.startsWith(b === '/' ? '/' : b + '/');
 }

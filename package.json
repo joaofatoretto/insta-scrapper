@@ -10,7 +10,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "daemon": "node packages/daemon/dist/cli.js"
+    "daemon": "node packages/daemon/dist/cli.js",
+    "net-probe": "node packages/daemon/dist/net-probe.js"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

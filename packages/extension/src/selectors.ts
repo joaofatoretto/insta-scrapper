@@ -7,6 +7,8 @@ export const SELECTORS = {
   loginPassword: 'input[name="password"]',
   /** Link para a caixa de DMs: só aparece na navegação de quem está logado. */
   loggedInNav: 'a[href^="/direct/inbox"]',
+  /** Links candidatos da navegação humana (navigate): qualquer link com href; o destino é conferido pelo href resolvido. */
+  link: 'a[href]',
 } as const;
 
 /**

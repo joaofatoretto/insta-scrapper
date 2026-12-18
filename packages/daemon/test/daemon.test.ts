@@ -373,3 +373,149 @@ describe('logs', () => {
     }
   });
 });
+
+describe('captura de rede (net_responses, net_wait)', () => {
+  const PAGE = '0123456789abcdef0123456789abcdef';
+  // Entrada inventada (nenhum dado real do Instagram).
+  const ENTRY = {
+    seq: 1,
+    kind: 'fetch',
+    method: 'POST',
+    url: 'https://www.instagram.com/graphql/query',
+    status: 200,
+    docId: '123',
+    friendlyName: 'InventadaQuery',
+    startedAt: 10,
+    endedAt: 20,
+    body: '{"data":{"user":{"username":"perfil_inventado"}}}',
+  };
+  const STATS = { count: 1, bytes: 200, dropped: 0, rejected: 0, skipped: 0, invalid: 0 };
+  const BATCH = { pageId: PAGE, entries: [ENTRY], nextSeq: 1, truncated: false, missed: 0, stats: STATS };
+
+  it('net_responses: encaminha os params validados e valida o lote', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { net_responses: () => BATCH } });
+    const r = await rpcCall(s.port, s.token, Method.net_responses, { afterSeq: 0, pageId: PAGE, limit: 10, maxBytes: 1000 });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, result: BATCH });
+    expect(ext.requests[0]).toMatchObject({ method: 'net_responses', params: { afterSeq: 0, pageId: PAGE, limit: 10, maxBytes: 1000 } });
+  });
+
+  it('net_responses: params inválidos (400) sem chegar à extensão; lote fora do formato (502)', async () => {
+    const s = await start();
+    const bad = { ...BATCH, entries: [{ ...ENTRY, url: 'https://evil.example/graphql/query' }] };
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { net_responses: () => bad } });
+    for (const params of [{ limit: 0 }, { limit: 201 }, { maxBytes: 10 ** 8 }, { pageId: 'x' }, { afterSeq: -1 }, { outro: 1 }]) {
+      const r = await rpcCall(s.port, s.token, Method.net_responses, params);
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe('BAD_REQUEST');
+    }
+    expect(ext.requests).toHaveLength(0);
+    const r = await rpcCall(s.port, s.token, Method.net_responses);
+    expect(r.status).toBe(502);
+    expect(r.json.error.code).toBe('INVALID_RESPONSE');
+    for (const e of [{ ...ENTRY, body: 1 }, { ...ENTRY, endedAt: 1 }, { ...ENTRY, docId: 'a b' }, { ...ENTRY, kind: 'ws' }]) {
+      ext.ws.close();
+      await ext.closed;
+      await connectFakeExtension(s.port, { token: s.token, handlers: { net_responses: () => ({ ...BATCH, entries: [e] }) } });
+      expect((await rpcCall(s.port, s.token, Method.net_responses)).json.error.code).toBe('INVALID_RESPONSE');
+    }
+  });
+
+  it('net_wait: o daemon espera timeoutMs + margem (não o prazo padrão) e devolve a entrada', async () => {
+    const s = await start({ requestTimeoutMs: 100 });
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { net_wait: async () => { await sleep(300); return { pageId: PAGE, entry: ENTRY }; } },
+    });
+    const r = await rpcCall(s.port, s.token, Method.net_wait, { filter: { friendlyName: 'InventadaQuery', method: 'post' }, timeoutMs: 500 });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, result: { pageId: PAGE, entry: ENTRY } });
+    // O filtro segue normalizado (method em maiúsculas).
+    expect(ext.requests[0]).toMatchObject({ method: 'net_wait', params: { filter: { friendlyName: 'InventadaQuery', method: 'POST' }, timeoutMs: 500 } });
+  });
+
+  it('net_wait: TIMEOUT da extensão chega ao chamador; params inválidos: 400', async () => {
+    const s = await start();
+    await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { net_wait: () => { throw new FakeExtensionError(ErrorCode.TIMEOUT, 'Nenhuma resposta capturada casou com o filtro no prazo.'); } },
+    });
+    const r = await rpcCall(s.port, s.token, Method.net_wait, { filter: {}, timeoutMs: 100 });
+    expect(r.status).toBe(504);
+    expect(r.json.error.code).toBe('TIMEOUT');
+    for (const params of [{}, { filter: {}, timeoutMs: 60_001 }, { filter: { pathRegex: '(' } }, { filter: { path: 'sem-barra' } }, { filter: {}, extra: 1 }]) {
+      expect((await rpcCall(s.port, s.token, Method.net_wait, params)).status).toBe(400);
+    }
+  });
+
+  it('logs nunca levam URL, filtro nem corpo', async () => {
+    const s = await start();
+    await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { net_responses: () => BATCH, net_wait: () => ({ pageId: PAGE, entry: ENTRY }) },
+    });
+    await rpcCall(s.port, s.token, Method.net_responses, { pageId: PAGE });
+    await rpcCall(s.port, s.token, Method.net_wait, { filter: { path: '/api/v1/segredo/', friendlyName: 'FiltroSecreto' } });
+    const all = s.logs.join('\n');
+    expect(all).toContain('rpc net_responses -> ok');
+    expect(all).toContain('rpc net_wait -> ok');
+    for (const secret of ['instagram.com', 'graphql', 'perfil_inventado', 'InventadaQuery', 'FiltroSecreto', 'segredo', PAGE]) {
+      expect(all).not.toContain(secret);
+    }
+  });
+});
+
+describe('navigate', () => {
+  const PAGE = 'abcdef0123456789abcdef0123456789';
+  const RESULT = { method: 'click', ms: 420, totalMs: 2_100, pageId: PAGE };
+
+  it('encaminha a URL validada com prazo acima do da navegação e valida o resultado', async () => {
+    const s = await start({ requestTimeoutMs: 100 });
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { navigate: async () => { await sleep(300); return RESULT; } },
+    });
+    const r = await rpcCall(s.port, s.token, Method.navigate, { url: 'https://www.instagram.com/perfil_inventado/', timeoutMs: 500 });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, result: RESULT });
+    expect(ext.requests[0]).toMatchObject({ method: 'navigate', params: { url: 'https://www.instagram.com/perfil_inventado/', timeoutMs: 500 } });
+    expect(s.logs.join('\n')).not.toContain('perfil_inventado');
+  });
+
+  it('URL fora do Instagram, caminho bloqueado ou params extras: 400 sem chegar à extensão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => RESULT } });
+    for (const params of [
+      {},
+      { url: 'https://evil.example/' },
+      { url: 'http://www.instagram.com/' },
+      { url: 'https://www.instagram.com/accounts/logout/' },
+      { url: 'https://www.instagram.com/x/', timeoutMs: 60_001 },
+      { url: 'https://www.instagram.com/x/', extra: 1 },
+    ]) {
+      const r = await rpcCall(s.port, s.token, Method.navigate, params);
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe('BAD_REQUEST');
+    }
+    expect(ext.requests).toHaveLength(0);
+  });
+
+  it('resultado fora do formato: 502; TIMEOUT da extensão chega ao chamador', async () => {
+    const s = await start();
+    await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => ({ ...RESULT, method: 'teleporte' }) } });
+    expect((await rpcCall(s.port, s.token, Method.navigate, { url: 'https://www.instagram.com/' })).status).toBe(502);
+    const s2 = await startTestDaemon();
+    try {
+      await connectFakeExtension(s2.port, {
+        token: s2.token,
+        handlers: { navigate: () => { throw new FakeExtensionError(ErrorCode.TIMEOUT, 'A aba não chegou ao destino no prazo.'); } },
+      });
+      const r = await rpcCall(s2.port, s2.token, Method.navigate, { url: 'https://www.instagram.com/' });
+      expect(r.status).toBe(504);
+      expect(r.json.error.code).toBe('TIMEOUT');
+    } finally {
+      await s2.close();
+    }
+  });
+});

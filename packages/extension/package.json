@@ -22,6 +22,8 @@
     "./logic": "./src/logic.ts",
     "./connection": "./src/connection.ts",
     "./messages": "./src/messages.ts",
-    "./page": "./src/page.ts"
+    "./page": "./src/page.ts",
+    "./capture-buffer": "./src/capture-buffer.ts",
+    "./content-net": "./src/content-net.ts"
   }
 }
