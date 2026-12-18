@@ -2,5 +2,13 @@ export { createDaemon, httpStatusFor } from './daemon';
 export type { Daemon, DaemonOptions } from './daemon';
 export { createExtensionLink } from './extension-link';
 export type { ExtensionLink, ExtensionLinkOptions } from './extension-link';
-export { MethodRegistry, forwardToExtension, parseParams, registerBuiltinMethods } from './methods';
+export { MethodRegistry, denialResponse, forwardToExtension, outcomeOf, parseParams, registerBuiltinMethods } from './methods';
+export { EntryScanner, MAX_PAGES, MAX_SEQS_PER_PAGE } from './scan';
 export type { ForwardOptions, MethodContext, MethodHandler } from './methods';
+export * from './governor/index';
+export {
+  AUDIT_EVENTS, AUDIT_TARGET_PATTERN, AuditLog, auditBreakerEvent, auditCompletion, auditDecision, auditDir, auditPath, auditRecordSchema,
+  localDate, sanitizeTarget,
+} from './audit';
+export type { AuditEvent, AuditInput, AuditLogOptions, AuditRecord } from './audit';
+export { StateFileError, ensurePrivateDir, readJsonState, stateDir, writeJsonAtomic } from './state-file';

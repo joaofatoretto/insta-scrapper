@@ -373,7 +373,23 @@ Fim real das listas (`has_next_page: false`) e profundidade máxima de paginaç�
 - Conta privada, conta que bloqueou o usuário logado, mídia removida e post com comentários desligados: **não observados**.
 
 ## Sinais de bloqueio
-**Não observados** (não dá para provocar com segurança). O que a arquitetura documenta, sem confirmação nesta sondagem: resposta HTTP **429**; JSON com `feedback_required`, `spam` ou `checkpoint_required` (nas APIs REST, com `status: "fail"` e `message`); URL `/challenge/`; diálogo "Tente novamente mais tarde". Detecção na tela: por URL e texto do diálogo, nunca por classe CSS (ver `docs/dom-map.md`). Qualquer um deles abre o disjuntor.
+**Não observados** (não dá para provocar com segurança): o que segue é o formato que a arquitetura e as APIs web documentam, sem confirmação nesta sondagem. Detector único: `detectBlockInResponse` e `detectBlockInPath` em `packages/shared/src/block.ts` (sem zod; o content script usa). Um sinal é só `{ code, source, at }`: nunca conteúdo, nunca a URL. Qualquer um abre o disjuntor.
+
+| Código | Regra | Status |
+|---|---|---|
+| `HTTP_429` | status HTTP 429 (qualquer corpo); ou `status: "fail"` com `error_type: "rate_limit_error"` | hipótese |
+| `FEEDBACK_REQUIRED` | `message: "feedback_required"` no primeiro nível; ou `status: "fail"` com `error_type` `feedback_required` ou `sentry_block`; ou `errors[].message` igual a `feedback_required` (GraphQL) | hipótese |
+| `SPAM` | `spam: true` no primeiro nível (quando não há `message` conhecida, que tem precedência) | hipótese |
+| `CHECKPOINT_REQUIRED` | `message: "checkpoint_required"`; ou `checkpoint_url` não vazio no primeiro nível; ou `error_type` `checkpoint_required`/`checkpoint_challenge_required` | hipótese |
+| `CHALLENGE_REQUIRED` | `message: "challenge_required"`; ou um objeto `challenge` no primeiro nível; ou `error_type: "challenge_required"` | hipótese |
+| `CHALLENGE_URL` | a URL da **aba** em `/challenge` ou `/challenge/...` (origem `url`): é isso que pega o desafio, conferido no content script, no service worker (`ig_status`, `navigate`) e no daemon (`ig_status`). O detector de respostas também olha a URL da entrada, mas ela é a URL do **pedido** e o hook só captura caminhos de API/GraphQL, então na prática esse caso quase nunca dispara | hipótese |
+| `SCREEN_TRY_AGAIN_LATER`, `SCREEN_RESTRICTED` | avisos na tela: ver `docs/dom-map.md`, "Avisos de bloqueio e checkpoint" | hipótese |
+
+- **Só o primeiro nível do JSON** (e o primeiro nível de cada item de `errors[]`): uma legenda, bio, comentário ou DM com essas palavras, aninhada em qualquer profundidade, nunca dispara.
+- **Barato:** um filtro de texto (`feedback_required`, `checkpoint_required`, `challenge_required`, `checkpoint_url`, `"challenge"`, `"spam"`, `"fail"`) roda antes de parsear; corpos acima de `BLOCK_SCAN_MAX_CHARS` (256 KB) não são examinados (respostas de bloqueio são pequenas; o 429 vale sempre). O prefixo `for (;;);` é tirado. Nunca lança.
+- **Onde é detectado:** no content script, em cada resposta que entra no buffer de captura; no daemon, em cada entrada de `net_responses` e na entrada de `net_wait` (sem mudar o resultado; cada `(pageId, seq)` é examinado uma vez só, para uma resposta antiga não reabrir o disjuntor depois de um reset ou do fechamento pelo prazo); a URL da aba no `ig_status` (extensão e daemon), antes e durante o `navigate`.
+- **Caminho até o disjuntor:** content script → service worker (mensagem `insta:blockSignal`, aceita só do próprio content script numa aba do Instagram) → bloqueio local da extensão (24 h) e mensagem `signal` no WebSocket (protocolo 2; sem conexão, fica numa fila limitada no `chrome.storage.local` e sai depois da auth) → `Breaker.trip` no daemon.
+- Quando um sinal real aparecer, anotar aqui o status HTTP, as chaves do primeiro nível e o endpoint redigido (nunca valores), e trocar o status para observado.
 
 ## Parsers
 O formato das respostas do Instagram é conhecido **somente** por `packages/shared/src/ig/`: parsers que normalizam para `User`, `Post` e `Comment`, com fixtures de dados **inventados** (a forma é real, os valores não) e testes que quebram quando o formato muda. Campo ausente vira `null` com um aviso de formato; entrada desconhecida não quebra. Nenhum outro pacote deve ler `xdt_*`, `fetch__*`, `edges` ou `users` direto.

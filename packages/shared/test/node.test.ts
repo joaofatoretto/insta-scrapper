@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_PORT, EXTENSION_ID } from '../src/index';
-import { ensureToken, readToken, resolveConfigDir, resolveExtensionId, resolvePort, tokenPath } from '../src/node';
+import { ensureToken, readToken, resolveConfigDir, resolveDataDir, resolveExtensionId, resolvePort, tokenPath } from '../src/node';
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -19,6 +19,10 @@ describe('configuração por ambiente', () => {
   it('pasta: INSTA_CONFIG_DIR ou ~/.config/insta', () => {
     expect(resolveConfigDir({})).toBe(join(homedir(), '.config', 'insta'));
     expect(resolveConfigDir({ INSTA_CONFIG_DIR: '/x/y' })).toBe('/x/y');
+  });
+  it('dados: INSTA_DATA_DIR ou ~/.local/share/insta', () => {
+    expect(resolveDataDir({})).toBe(join(homedir(), '.local', 'share', 'insta'));
+    expect(resolveDataDir({ INSTA_DATA_DIR: '/x/dados' })).toBe('/x/dados');
   });
   it('porta: INSTA_PORT ou 47822, e recusa valor inválido', () => {
     expect(resolvePort({})).toBe(DEFAULT_PORT);

@@ -42,7 +42,7 @@ function setup(token: string | null = 'tok', extra: Record<string, unknown> = {}
   return { conn, sockets };
 }
 const flush = () => vi.advanceTimersByTimeAsync(0);
-const authOk = JSON.stringify({ type: 'auth_ok', version: '1' });
+const authOk = JSON.stringify({ type: 'auth_ok', version: '2' });
 
 async function connected(conn: Connection, sockets: FakeSocket[], i = 0) {
   conn.restart();
@@ -75,7 +75,8 @@ describe('Connection', () => {
     expect(s.url).toBe('ws://127.0.0.1:4000/ext');
     s.onopen!();
     expect(conn.getStatus().state).toBe('authenticating');
-    expect(s.sent[0]).toEqual({ type: 'auth', token: 'tok', version: '1' });
+    // Protocolo 2 (sessão 1.4: mensagem signal da extensão).
+    expect(s.sent[0]).toEqual({ type: 'auth', token: 'tok', version: '2' });
     s.onmessage!({ data: authOk });
     expect(conn.getStatus().state).toBe('connected');
     await vi.advanceTimersByTimeAsync(19_999);

@@ -1,15 +1,39 @@
 import {
-  ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
+  ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_MAX_PACING_MS, breakerResetParamsSchema, detectBlockInResponse,
+  detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
   navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
-import type { IgStatusResult, PingResult, RpcResponse } from '@insta/shared';
+import type {
+  BreakerResetResult, BreakerStatusResult, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
+} from '@insta/shared';
 import type { z } from 'zod';
 import type { ExtensionLink } from './extension-link';
+import type { Breaker } from './governor/breaker';
+import type { EntryScanner } from './scan';
+import type { Denial, Governor } from './governor/governor';
 
-/** O que um método do /rpc pode usar. Sessões futuras somam aqui (banco, jobs, governador, disjuntor). */
+/** O que um método do /rpc pode usar. Sessões futuras somam aqui (banco, jobs). */
 export interface MethodContext {
   extension: ExtensionLink;
+  /** Governador de ritmo: toda ação na conta pede licença antes (acquire) e conta o resultado depois (complete). */
+  governor: Governor;
+  /** Disjuntor: sinais de bloqueio abrem (trip); aberto, o governador recusa tudo com BLOCKED. */
+  breaker: Breaker;
+  /** Varredura das respostas capturadas (cada uma examinada uma vez). */
+  scanner: EntryScanner;
+}
+
+
+/** Recusa do governador no fio: o código (BLOCKED, BUDGET_EXHAUSTED...), a mensagem (sem conteúdo) e o retryAt. */
+export function denialResponse(d: Denial): RpcResponse {
+  return rpcErr(d.code, d.message, d.retryAt !== null ? { retryAt: d.retryAt } : {});
+}
+
+/** Resultado de uma ação para o log de auditoria: ok ou um código conhecido (nunca texto vindo da extensão). */
+export function outcomeOf(res: RpcResponse): string {
+  if (res.ok) return 'ok';
+  return isErrorCode(res.error.code) ? res.error.code : 'UNKNOWN';
 }
 
 /** Um método do /rpc. Recebe params ainda não validados; devolve sempre um RpcResponse (nunca lança de propósito). */
@@ -86,14 +110,36 @@ const igStatus: MethodHandler = async (params, ctx) => {
   const p = parseParams(noParamsSchema, params);
   if (!p.ok) return p.error;
   if (!ctx.extension.connected) {
-    const offline: IgStatusResult = { extensionConnected: false, tabOpen: false, loggedIn: false, url: null, visible: false };
+    const offline: IgStatusResult = {
+      extensionConnected: false, tabOpen: false, loggedIn: false, url: null, visible: false, breaker: ctx.breaker.snapshot(),
+    };
     return rpcOk(offline);
   }
   const res = await forwardToExtension(Method.ig_status, { resultSchema: igTabStatusSchema })({}, ctx);
   if (!res.ok) return res;
-  const tab = res.result as z.infer<typeof igTabStatusSchema>;
-  const result: IgStatusResult = { extensionConnected: true, ...tab };
+  const { block, ...tab } = res.result as z.infer<typeof igTabStatusSchema>;
+  // Sinais vistos agora: o aviso na tela ou a URL que o content script mandou, e a URL da aba conferida aqui também.
+  try {
+    if (block) ctx.breaker.trip(block);
+    if (tab.url !== null && detectBlockInUrl(tab.url)) ctx.breaker.trip({ code: 'CHALLENGE_URL', source: 'url' });
+  } catch {
+    // Breaker.trip não lança; por garantia, o ig_status responde.
+  }
+  const result: IgStatusResult = { extensionConnected: true, ...tab, breaker: ctx.breaker.snapshot() };
   return rpcOk(result);
+};
+
+/** net_responses: encaminha e procura sinais de bloqueio nas entradas (o resultado sai como veio). */
+const netResponses: MethodHandler = async (params, ctx) => {
+  const res = await forwardToExtension(Method.net_responses, {
+    paramsSchema: netResponsesParamsSchema,
+    resultSchema: netResponsesResultSchema,
+  })(params, ctx);
+  if (res.ok) {
+    const r = res.result as NetResponsesResult;
+    ctx.scanner.scan(r.pageId, r.entries);
+  }
+  return res;
 };
 
 /**
@@ -104,18 +150,70 @@ const netWait: MethodHandler = async (params, ctx) => {
   const p = parseParams(netWaitParamsSchema, params);
   if (!p.ok) return p.error;
   const timeoutMs = (p.data.timeoutMs ?? NET_WAIT_DEFAULT_TIMEOUT_MS) + NET_WAIT_DAEMON_MARGIN_MS;
-  return forwardToExtension(Method.net_wait, { resultSchema: netWaitResultSchema, timeoutMs })(p.data, ctx);
+  const res = await forwardToExtension(Method.net_wait, { resultSchema: netWaitResultSchema, timeoutMs })(p.data, ctx);
+  if (res.ok) {
+    const r = res.result as NetWaitResult;
+    ctx.scanner.scan(r.pageId, [r.entry]);
+  }
+  return res;
 };
 
 /**
- * navigate: encaminha com prazo maior que o da navegação (timeoutMs + NAVIGATE_DAEMON_MARGIN_MS). A URL é validada
- * (só www.instagram.com, fora dos caminhos bloqueados) e nunca vai para log.
+ * navigate: conta um page_view no governador (espera a pausa humana até NAVIGATE_MAX_PACING_MS; recusa = o erro do
+ * governador, sem chegar à extensão) e encaminha com prazo maior que o da navegação (timeoutMs + NAVIGATE_DAEMON_MARGIN_MS).
+ * A URL é validada (só www.instagram.com, fora dos caminhos bloqueados) e nunca vai para log: o alvo registrado é o tipo
+ * de página (pageRouteOf).
  */
 const navigate: MethodHandler = async (params, ctx) => {
   const p = parseParams(navigateParamsSchema, params);
   if (!p.ok) return p.error;
+  // Sem extensão não há navegação: não gasta orçamento nem pausa.
+  if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  const grant = await ctx.governor.acquire('page_view', { target: pageRouteOf(p.data.url), maxWaitMs: NAVIGATE_MAX_PACING_MS });
+  if (!grant.ok) return denialResponse(grant);
   const timeoutMs = (p.data.timeoutMs ?? NAVIGATE_DEFAULT_TIMEOUT_MS) + NAVIGATE_DAEMON_MARGIN_MS;
-  return forwardToExtension(Method.navigate, { resultSchema: navigateResultSchema, timeoutMs })(p.data, ctx);
+  let res: RpcResponse | undefined;
+  try {
+    res = await forwardToExtension(Method.navigate, { resultSchema: navigateResultSchema, timeoutMs })(p.data, ctx);
+    return res;
+  } finally {
+    ctx.governor.complete(grant, res ? outcomeOf(res) : ErrorCode.INTERNAL);
+  }
+};
+
+/** limits: uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor (tool ig_limits). Só números e códigos. */
+const limits: MethodHandler = (params, ctx) => {
+  const p = parseParams(noParamsSchema, params);
+  if (!p.ok) return p.error;
+  const l = ctx.governor.limits();
+  const result: LimitsResult = { at: l.at, classes: l.classes, activeHours: l.activeHours, rest: l.rest, breaker: ctx.breaker.snapshot() };
+  return rpcOk(result);
+};
+
+/** breaker_status: o estado do disjuntor (para a CLI pnpm breaker status). */
+const breakerStatus: MethodHandler = (params, ctx) => {
+  const p = parseParams(noParamsSchema, params);
+  if (!p.ok) return p.error;
+  const result: BreakerStatusResult = { breaker: ctx.breaker.snapshot(), recentOpens: ctx.breaker.recentOpens() };
+  return rpcOk(result);
+};
+
+/**
+ * breaker_reset: SÓ para a CLI do usuário (packages/daemon/src/breaker-cli.ts, pnpm breaker reset), que exige um terminal
+ * interativo e uma confirmação digitada. Nenhuma tool MCP chama este método nem o expõe. Fecha o disjuntor e pede à
+ * extensão, se conectada, que limpe o bloqueio local dela (local_guard_reset).
+ */
+const breakerReset: MethodHandler = async (params, ctx) => {
+  const p = parseParams(breakerResetParamsSchema, params);
+  if (!p.ok) return p.error;
+  const { wasOpen } = ctx.breaker.reset();
+  let localGuardCleared = false;
+  if (ctx.extension.connected) {
+    const r = await forwardToExtension(Method.local_guard_reset, { paramsSchema: noParamsSchema, resultSchema: localGuardResetResultSchema })({}, ctx);
+    localGuardCleared = r.ok;
+  }
+  const result: BreakerResetResult = { wasOpen, localGuardCleared };
+  return rpcOk(result);
 };
 
 /** Registra os métodos das sessões até aqui. Sessões futuras registram os seus no mesmo registro. */
@@ -128,11 +226,12 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
       resultSchema: reloadExtensionResultSchema,
     }))
     // Captura de rede (sessão 1.2): sem tool MCP; quem usa são as tools de leitura das próximas sessões.
-    .register(Method.net_responses, forwardToExtension(Method.net_responses, {
-      paramsSchema: netResponsesParamsSchema,
-      resultSchema: netResponsesResultSchema,
-    }))
+    .register(Method.net_responses, netResponses)
     .register(Method.net_wait, netWait)
     // Navegação humana (sessão 1.2, T5): sem tool MCP.
-    .register(Method.navigate, navigate);
+    .register(Method.navigate, navigate)
+    // Governador e disjuntor (sessão 1.4): limits alimenta a tool ig_limits; breaker_reset é só da CLI do usuário.
+    .register(Method.limits, limits)
+    .register(Method.breaker_status, breakerStatus)
+    .register(Method.breaker_reset, breakerReset);
 }

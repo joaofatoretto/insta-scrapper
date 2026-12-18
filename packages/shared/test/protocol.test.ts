@@ -124,8 +124,13 @@ describe('métodos', () => {
       expect(igTabStatusSchema.safeParse({ ...tab, url: bad }).success).toBe(false);
     }
     expect(igTabStatusSchema.safeParse({ ...tab, loggedIn: 'sim' }).success).toBe(false);
-    expect(igStatusResultSchema.safeParse({ ...tab, extensionConnected: true }).success).toBe(true);
+    expect(igStatusResultSchema.safeParse({ ...tab, extensionConnected: true, breaker: { open: false } }).success).toBe(true);
+    // O disjuntor é obrigatório no resultado (o daemon sempre o calcula).
+    expect(igStatusResultSchema.safeParse({ ...tab, extensionConnected: true }).success).toBe(false);
     expect(igStatusResultSchema.safeParse(tab).success).toBe(false);
+    // block: só código e origem conhecidos; o resultado para o MCP não o leva.
+    expect(igTabStatusSchema.parse({ ...tab, block: { code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen' } }).block).toEqual({ code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen' });
+    expect(igTabStatusSchema.safeParse({ ...tab, block: { code: 'QUALQUER', source: 'screen' } }).success).toBe(false);
   });
   it('reload_extension', () => {
     expect(reloadExtensionResultSchema.safeParse({ reloading: true }).success).toBe(true);

@@ -1,16 +1,25 @@
 // Navegação humana no service worker, sem APIs do Chrome: escolhe a aba como o ig_status, pede ao content script o clique
 // num link visível (ou location), espera a aba chegar ao destino (e, com página nova, o content script novo responder),
 // pausa como pessoa e mede o tempo. Nunca loga a URL.
-import { ErrorCode, NAVIGATE_DEFAULT_TIMEOUT_MS, PAGE_ID_PATTERN, navigableUrl, navigateParamsSchema, sameDestination } from '@insta/shared';
+import {
+  ErrorCode, NAVIGATE_DEFAULT_TIMEOUT_MS, PAGE_ID_PATTERN, detectBlockInUrl, navigableUrl, navigateParamsSchema, sameDestination,
+} from '@insta/shared';
+import type { BlockCode, BlockSource } from '@insta/shared';
+import type { LocalGuard } from './local-guard';
 import type { NavigateResult } from '@insta/shared';
 import { NAV_GO, NET_LIST } from './messages';
 import { PAUSE_AFTER_ARRIVAL, randomDelay, sleep as realSleep } from './pause';
 import { IG_STATUS_BUDGET_MS, isInstagramTabUrl, selectIgTab, withTimeout } from './tabs';
 import type { BrowserApi } from './tabs';
 
-export type NavigateOutcome = { ok: true; result: NavigateResult } | { ok: false; error: { code: string; message: string } };
+export type NavigateOutcome =
+  | { ok: true; result: NavigateResult }
+  | { ok: false; error: { code: string; message: string; retryAt?: number } };
 
-const fail = (code: string, message: string): NavigateOutcome => ({ ok: false, error: { code, message } });
+const fail = (code: string, message: string, retryAt?: number): NavigateOutcome => ({
+  ok: false,
+  error: { code, message, ...(retryAt !== undefined ? { retryAt } : {}) },
+});
 
 /** Intervalo entre as consultas à aba enquanto ela não chega ao destino. */
 export const NAVIGATE_POLL_MS = 100;
@@ -33,6 +42,10 @@ export interface NavigateOptions {
   rng?: () => number;
   pollMs?: number;
   clickFallbackMs?: number;
+  /** Guarda local (tetos absolutos e bloqueio próprio): confere e conta um page_view antes de agir. */
+  guard?: LocalGuard;
+  /** Sinal de bloqueio visto durante a navegação (a aba caiu em /challenge/). */
+  onSignal?: (code: BlockCode, source: BlockSource) => void;
 }
 
 interface PageState {
@@ -65,9 +78,24 @@ export async function navigateTab(api: BrowserApi, params: unknown, opts: Naviga
   const sel = await selectIgTab(api, { budgetMs: Math.min(IG_STATUS_BUDGET_MS, timeoutMs), now });
   if (!sel.ok) return sel;
   const tabId = sel.tab.tab.id;
+  // A aba já está num desafio de segurança: é sinal de bloqueio. Não age (nem conta), avisa e para.
+  if (detectBlockInUrl(sel.tab.tab.url)) {
+    opts.onSignal?.('CHALLENGE_URL', 'url');
+    return fail(ErrorCode.BLOCKED, 'A aba está num desafio de segurança do Instagram: disjuntor aberto, nenhuma ação até o prazo.');
+  }
   if (busyTabs.has(tabId)) return fail(ErrorCode.BUSY, 'Já há uma navegação em andamento nesta aba.');
   busyTabs.add(tabId);
   try {
+    // Rede de segurança: mesmo que o daemon erre, a extensão não passa do teto absoluto nem age com o bloqueio local ligado.
+    if (opts.guard) {
+      let d;
+      try {
+        d = await opts.guard.acquire('page_view');
+      } catch {
+        return fail(ErrorCode.INTERNAL, 'A guarda local da extensão não respondeu; nada foi feito.');
+      }
+      if (!d.ok) return fail(d.code === 'BLOCKED' ? ErrorCode.BLOCKED : ErrorCode.LOCAL_CAP, d.message, d.retryAt);
+    }
     return await navigateIn(api, tabId, sel.tab.tab.url, navigableUrl(p.data.url)!, start, start + timeoutMs, opts);
   } finally {
     busyTabs.delete(tabId);
@@ -138,6 +166,11 @@ async function navigateIn(
       tab = undefined;
     }
     if (!tab) return fail(ErrorCode.NO_IG_TAB, 'A aba do Instagram foi fechada durante a navegação.');
+    if (tab.url !== undefined && detectBlockInUrl(tab.url)) {
+      // Caiu num desafio de segurança: é sinal de bloqueio. Para aqui, nunca insiste.
+      opts.onSignal?.('CHALLENGE_URL', 'url');
+      return fail(ErrorCode.BLOCKED, 'A aba caiu num desafio de segurança do Instagram: disjuntor aberto, nenhuma ação até o prazo.');
+    }
     if (tab.url !== undefined && sameDestination(tab.url, url) && tab.status !== 'loading') {
       const state = await pageStateOf(api, tabId, Math.min(ASK_MS, left()));
       if (state && (method === 'click' || state.pageId !== before.pageId)) {

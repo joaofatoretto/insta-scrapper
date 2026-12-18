@@ -5,6 +5,7 @@
 import { INSTAGRAM_ORIGIN } from '@insta/shared/constants';
 import { CaptureBuffer, randomHex128 } from './capture-buffer';
 import { answerNet } from './content-net';
+import { createBlockWatch, startPageWatch } from './block-watch';
 import { CONTENT_STATUS, HELLO, NAV_GO } from './messages';
 import { createNavigator, domNavigatePage, parseNavigateRequest } from './navigate-page';
 import { startContentChannel } from './net-channel';
@@ -15,10 +16,15 @@ import { answerStatus, shouldRegister } from './page';
 // passa a receber as capturas do hook, que continua na página).
 if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runtime)) {
   const buffer = new CaptureBuffer({ pageId: randomHex128(crypto) });
+  // Sinais de bloqueio (sessão 1.4): respostas capturadas, URL e avisos na tela vão ao service worker (só código e origem).
+  const watch = createBlockWatch((msg) => chrome.runtime.sendMessage(msg));
   startContentChannel(window, {
     nonce: randomHex128(crypto),
     origin: INSTAGRAM_ORIGIN,
-    onResponse: (r) => void buffer.push(r),
+    onResponse: (r) => {
+      buffer.push(r);
+      watch.checkResponse(r);
+    },
     onSkipped: (n) => buffer.noteSkipped(n),
     onInvalid: () => buffer.noteInvalid(),
     onTooLarge: () => buffer.noteRejected(),
@@ -31,7 +37,9 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
     if (sender.id !== chrome.runtime.id) return false;
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined;
     if (type === CONTENT_STATUS) {
-      sendResponse(answerStatus(document));
+      const status = answerStatus(document, location.pathname);
+      if (status.block) watch.report(status.block.code, status.block.source);
+      sendResponse(status);
       return false;
     }
     if (type === NAV_GO) {
@@ -51,6 +59,9 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
     if (net !== undefined) sendResponse(net);
     return false;
   });
+
+  // Checagem leve da URL e dos avisos (troca de rota da SPA, diálogo novo).
+  startPageWatch({ doc: document, location, watch, setInterval: (fn, ms) => setInterval(fn, ms) });
 
   // Acorda o service worker (e a conexão com o daemon) quando o Instagram abre.
   chrome.runtime.sendMessage({ type: HELLO }).catch(() => {});

@@ -10,7 +10,10 @@
     "./node": "./src/node.ts",
     "./constants": "./src/constants.ts",
     "./navigation": "./src/navigation.ts",
-    "./ig": "./src/ig/index.ts"
+    "./ig": "./src/ig/index.ts",
+    "./actions": "./src/actions.ts",
+    "./pause": "./src/pause.ts",
+    "./block": "./src/block.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -11,6 +11,17 @@ export const ErrorCode = {
   BUSY: 'BUSY',
   /** Disjuntor aberto: ações recusadas até o prazo ou reset manual. */
   BLOCKED: 'BLOCKED',
+  // Governador de ritmo (sessão 1.4): recusas com retryAt (epoch ms) e a hora em ISO na mensagem.
+  /** O orçamento por hora ou por dia da classe de ação acabou. */
+  BUDGET_EXHAUSTED: 'BUDGET_EXHAUSTED',
+  /** Fora do horário ativo configurado. */
+  OUTSIDE_ACTIVE_HOURS: 'OUTSIDE_ACTIVE_HOURS',
+  /** Intervalo de descanso entre blocos de uso. */
+  RESTING: 'RESTING',
+  /** A pausa humana até a próxima ação é maior do que quem pediu pode esperar. */
+  PACING: 'PACING',
+  /** O teto absoluto da própria extensão (LOCAL_HARD_CAPS) recusou a ação: a rede de segurança para quando o daemon erra. */
+  LOCAL_CAP: 'LOCAL_CAP',
   /** O content script não respondeu na aba. */
   CONTENT_SCRIPT_UNAVAILABLE: 'CONTENT_SCRIPT_UNAVAILABLE',
   /** A extensão respondeu fora do formato esperado. */
@@ -43,6 +54,8 @@ export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];
 export const errorSchema = z.object({
   code: z.string().min(1).max(64),
   message: z.string().max(2_000),
+  /** Quando tentar de novo (epoch ms), nas recusas do governador que têm prazo. */
+  retryAt: z.number().int().nonnegative().optional(),
 });
 export type ProtocolError = z.infer<typeof errorSchema>;
 

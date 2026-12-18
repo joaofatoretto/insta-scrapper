@@ -3,7 +3,7 @@ import {
   CLOSE_AUTH_FAILED, CLOSE_GOING_AWAY, CLOSE_INVALID_MESSAGE, CLOSE_REPLACED, CLOSE_VERSION_MISMATCH, ErrorCode, PROTOCOL_VERSION,
   parseExtensionMessage, rpcErr,
 } from '@insta/shared';
-import type { DaemonMessage, RpcResponse } from '@insta/shared';
+import type { DaemonMessage, RpcResponse, SignalMessage } from '@insta/shared';
 import { WebSocket } from 'ws';
 import { tokensEqual } from './security';
 
@@ -14,6 +14,8 @@ export interface ExtensionLinkOptions {
   requestTimeoutMs: number;
   /** Só eventos; nunca conteúdo de mensagens, URLs ou o token. */
   log: (msg: string) => void;
+  /** Sinal de bloqueio que a extensão viu (já validado: código e origem conhecidos). O daemon abre o disjuntor. */
+  onSignal?: (signal: Omit<SignalMessage, 'type'>) => void;
 }
 
 /** A conexão com a extensão: uma por vez, autenticada, com requests pendentes por id. */
@@ -140,6 +142,13 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
         clearTimeout(p.timer);
         pending.delete(msg.id);
         p.settle(msg.ok ? { ok: true, result: msg.result } : { ok: false, error: msg.error });
+      } else if (msg.type === 'signal') {
+        log('sinal de bloqueio da extensão: ' + msg.code + ' (' + msg.source + ')');
+        try {
+          opts.onSignal?.({ code: msg.code, source: msg.source, at: msg.at, ...(msg.queued ? { queued: true } : {}) });
+        } catch {
+          log('falha ao processar o sinal de bloqueio');
+        }
       }
       // keepalive (e auth repetido): só renova lastSeen.
     });

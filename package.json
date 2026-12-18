@@ -12,7 +12,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "daemon": "node packages/daemon/dist/cli.js",
-    "net-probe": "node packages/daemon/dist/net-probe.js"
+    "net-probe": "node packages/daemon/dist/net-probe.js",
+    "breaker": "node packages/daemon/dist/breaker-cli.js"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

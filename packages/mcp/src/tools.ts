@@ -1,5 +1,5 @@
-import { ErrorCode, Method, igStatusResultSchema } from '@insta/shared';
-import type { IgStatusResult } from '@insta/shared';
+import { ACTION_CLASSES, ErrorCode, Method, igStatusResultSchema, limitsResultSchema } from '@insta/shared';
+import type { IgStatusResult, LimitsResult } from '@insta/shared';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { DaemonError } from './client';
 import type { DaemonClient } from './client';
@@ -18,6 +18,8 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.TIMEOUT]: 'A extensão não respondeu a tempo: confira se o Chrome não está travado e tente de novo.',
   [ErrorCode.UNAUTHORIZED]: 'O token de ~/.config/insta/token não bate com o do daemon: reinicie o daemon (pnpm daemon).',
   [ErrorCode.INVALID_RESPONSE]: 'A extensão e o daemon estão em versões diferentes? Rode pnpm build, reinicie o daemon e rode o deploy:win.',
+  [ErrorCode.BLOCKED]:
+    'O disjuntor está aberto por um sinal de bloqueio do Instagram: pare e não faça nenhuma ação na conta até o prazo. Não tente contornar.',
 };
 
 /** Dica para quando a extensão não está conectada (ig_status responde, mas sem aba). */
@@ -25,6 +27,14 @@ export const NOT_CONNECTED_HINT =
   'A extensão não está conectada ao daemon. No Windows, no perfil dedicado do Chrome: carregue a extensão sem compactação a partir de ' +
   '%USERPROFILE%\\insta-extension em chrome://extensions (rode antes pnpm --filter @insta/extension deploy:win no WSL) e cole o token ' +
   '(cat ~/.config/insta/token no WSL) e a porta na página de opções dela.';
+/** Dica com o disjuntor aberto: parar até o prazo; o reset é só do usuário, num terminal. Nunca sugerir um contorno. */
+export function breakerOpenHint(b: { code?: string; closesAt?: number }): string {
+  const until = b.closesAt !== undefined ? new Date(b.closesAt).toISOString() : 'o prazo';
+  return (
+    'Disjuntor ABERTO (' + (b.code ?? 'sinal de bloqueio') + '): o Instagram sinalizou bloqueio. Pare: nenhuma ação na conta até ' + until +
+    ', quando ele fecha sozinho. Não tente contornar nem insistir. Reset antes do prazo só pelo próprio usuário, num terminal.'
+  );
+}
 export const NOT_LOGGED_IN_HINT = 'A aba do Instagram está aberta, mas sem sessão: faça login nela (a conta é escolha sua).';
 export const NOT_VISIBLE_HINT =
   'A aba não está visível: deixe-a como aba ativa numa janela própria, não minimizada (em segundo plano o Chrome estica os timers e não redesenha).';
@@ -43,6 +53,7 @@ export async function igStatusHandler(client: DaemonClient): Promise<CallToolRes
     if (!parsed.success) return failure(ErrorCode.INVALID_RESPONSE, 'O daemon respondeu fora do formato.');
     const s: IgStatusResult = parsed.data;
     const hints: string[] = [];
+    if (s.breaker.open) hints.push(breakerOpenHint(s.breaker));
     if (!s.extensionConnected) hints.push(NOT_CONNECTED_HINT);
     else {
       if (!s.loggedIn) hints.push(NOT_LOGGED_IN_HINT);
@@ -52,6 +63,43 @@ export async function igStatusHandler(client: DaemonClient): Promise<CallToolRes
   } catch (err) {
     if (err instanceof DaemonError) return text(err.code + ': ' + err.message, true);
     // Nunca devolve detalhes crus (podem trazer dados); só o tipo do erro.
+    return text('INTERNAL: erro inesperado no MCP (' + (err instanceof Error ? err.name : 'desconhecido') + ').', true);
+  }
+}
+
+const iso = (t: number) => new Date(t).toISOString();
+
+/** Texto compacto de ig_limits: uma linha por estado e uma por classe de ação. Só números, horários e códigos. */
+export function formatLimits(l: LimitsResult): string {
+  const lines: string[] = ['Limites em ' + iso(l.at)];
+  const h = l.activeHours;
+  lines.push('Horário ativo: ' + (h.inside ? 'dentro' : 'fora') + ', ' + (h.inside ? 'termina' : 'começa') + ' em ' + iso(h.nextChangeAt) + ' (' + h.timeZone + ')');
+  lines.push('Descanso entre blocos de uso: ' + (l.rest.resting && l.rest.until !== null ? 'sim, até ' + iso(l.rest.until) : 'não'));
+  const b = l.breaker;
+  lines.push('Disjuntor: ' + (b.open ? 'ABERTO (' + b.code + ', ' + b.source + ') até ' + iso(b.closesAt ?? 0) : 'fechado'));
+  lines.push('Classe: hora usada/limite (resta) | dia usado/teto de hoje (resta)');
+  for (const cls of ACTION_CLASSES) {
+    const c = l.classes[cls];
+    const ramp = c.day.cap < c.day.limit ? ', rampa dia ' + c.rampDay + ' (teto da config ' + c.day.limit + ')' : '';
+    lines.push(
+      cls + ': hora ' + c.hour.used + '/' + c.hour.limit + ' (resta ' + c.hour.remaining + ') | dia ' + c.day.used + '/' + c.day.cap +
+        ' (resta ' + c.day.remaining + ')' + ramp,
+    );
+  }
+  if (b.open) lines.push('', breakerOpenHint(b));
+  return lines.join('\n');
+}
+
+/** ig_limits: uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor. */
+export async function igLimitsHandler(client: DaemonClient): Promise<CallToolResult> {
+  try {
+    const r = await client.rpc(Method.limits);
+    if (!r.ok) return failure(r.error.code, r.error.message);
+    const parsed = limitsResultSchema.safeParse(r.result);
+    if (!parsed.success) return failure(ErrorCode.INVALID_RESPONSE, 'O daemon respondeu fora do formato.');
+    return text(formatLimits(parsed.data));
+  } catch (err) {
+    if (err instanceof DaemonError) return text(err.code + ': ' + err.message, true);
     return text('INTERNAL: erro inesperado no MCP (' + (err instanceof Error ? err.name : 'desconhecido') + ').', true);
   }
 }

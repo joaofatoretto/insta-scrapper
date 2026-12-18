@@ -1,9 +1,10 @@
 // Ponta a ponta sem o Chrome: daemon real (porta aleatória, token em pasta temporária) + o código real da extensão
 // (Connection, handleRequest/igStatus e a checagem do content script) sobre um WebSocket de verdade, com Origin
 // chrome-extension://<EXTENSION_ID>, e abas simuladas + a tool ig_status chamada por um cliente MCP de verdade.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { DEFAULT_PORT, EXTENSION_ID, ErrorCode } from '@insta/shared';
@@ -153,10 +154,10 @@ function openTab(chrome: FakeChrome, opts: { loggedIn?: boolean; url?: string; a
 }
 
 describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)', () => {
-  it('o servidor MCP expõe a tool ig_status', async () => {
+  it('o servidor MCP expõe as tools ig_status e ig_limits', async () => {
     const r = await rig({ connectExtension: false });
     const { tools } = await r.mcp.listTools();
-    expect(tools.map((t) => t.name)).toEqual(['ig_status']);
+    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits']);
   });
 
   it('aba aberta, logada e visível: conectado + logado + URL + visível', async () => {
@@ -164,7 +165,7 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     openTab(r.chrome);
     const out = await r.call();
     expect(out.isError).toBeUndefined();
-    expect(JSON.parse(out.text)).toEqual({ extensionConnected: true, tabOpen: true, loggedIn: true, url: IG_URL, visible: true });
+    expect(JSON.parse(out.text)).toEqual({ extensionConnected: true, tabOpen: true, loggedIn: true, url: IG_URL, visible: true, breaker: { open: false } });
     // O daemon nunca loga a URL, o token ou o resultado.
     const logs = r.td.logs.join('\n');
     expect(logs).toContain('rpc ig_status -> ok');
@@ -180,6 +181,39 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     expect(body.hints.join(' ')).toContain('não minimizada');
     openTab(r.chrome, { visibility: 'hidden' });
     expect(JSON.parse((await r.call()).text)).toMatchObject({ loggedIn: true, visible: false });
+  });
+
+  it('disjuntor aberto: ig_status mostra o disjuntor e a dica de parar até o prazo, sem sugerir contorno', async () => {
+    const r = await rig();
+    openTab(r.chrome);
+    const { closesAt } = r.td.daemon.breaker.trip({ code: 'FEEDBACK_REQUIRED', source: 'network' });
+    const body = JSON.parse((await r.call()).text);
+    expect(body.breaker).toMatchObject({ open: true, code: 'FEEDBACK_REQUIRED', source: 'network', closesAt });
+    const hint = body.hints.join(' ');
+    expect(hint).toContain('Disjuntor ABERTO (FEEDBACK_REQUIRED)');
+    expect(hint).toContain(new Date(closesAt).toISOString());
+    expect(hint).toContain('Não tente contornar');
+    expect(hint).not.toContain('pnpm breaker');
+    expect(hint).not.toContain('breaker_reset');
+  });
+
+  it('o MCP não expõe o reset do disjuntor: só ig_status e ig_limits, e nenhum uso de breaker_reset no código', async () => {
+    const r = await rig({ connectExtension: false });
+    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits']);
+    const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+    for (const f of readdirSync(src)) expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/breaker_reset|local_guard_reset|BREAKER_RESET/);
+  });
+
+  it('ig_limits com o disjuntor aberto: mostra o disjuntor e a mesma dica de parar, sem comando de reset', async () => {
+    const r = await rig({ connectExtension: false });
+    const { closesAt } = r.td.daemon.breaker.trip({ code: 'SCREEN_RESTRICTED', source: 'screen' });
+    const out = (await r.mcp.callTool({ name: 'ig_limits', arguments: {} })) as { isError?: boolean; content: { text: string }[] };
+    expect(out.isError).toBeFalsy();
+    const t = out.content[0]!.text;
+    expect(t).toContain('Disjuntor: ABERTO (SCREEN_RESTRICTED, screen) até ' + new Date(closesAt).toISOString());
+    expect(t).toContain('Não tente contornar');
+    expect(t).not.toMatch(/pnpm breaker|breaker_reset/);
+    expect(t.split('\n').filter((l) => /^[a-z_]+: hora /.test(l))).toHaveLength(8);
   });
 
   it('sem aba do Instagram: NO_IG_TAB com a instrução de abrir o site', async () => {

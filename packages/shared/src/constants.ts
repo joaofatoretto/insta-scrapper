@@ -7,7 +7,7 @@ export const DAEMON_HOST = '127.0.0.1';
 /** Caminho do WebSocket da extensão. */
 export const WS_PATH = '/ext';
 /** Versão do protocolo do WebSocket; a extensão manda na mensagem auth e o daemon recusa outra. */
-export const PROTOCOL_VERSION = '1';
+export const PROTOCOL_VERSION = '2';
 
 /** Prazo para a extensão mandar auth depois de abrir o WebSocket. */
 export const AUTH_TIMEOUT_MS = 5_000;
@@ -100,6 +100,11 @@ export const NAVIGATE_DEFAULT_TIMEOUT_MS = 30_000;
 export const NAVIGATE_MAX_TIMEOUT_MS = 60_000;
 /** O daemon espera navigate por timeoutMs mais esta folga: a extensão responde TIMEOUT antes. */
 export const NAVIGATE_DAEMON_MARGIN_MS = 10_000;
+/**
+ * Quanto navigate espera pela pausa humana do governador (page_view) antes de responder PACING com retryAt. Cabe com o
+ * prazo máximo da navegação e a folga (20 + 60 + 10 s) dentro dos 90 s que a sonda net-probe dá a cada navigate.
+ */
+export const NAVIGATE_MAX_PACING_MS = 20_000;
 /**
  * Caminhos para onde navigate nunca vai (prefixos, comparados em minúsculas e decodificados): sair da conta, apagar a
  * conta, trocar a senha e o desafio de segurança (o disjuntor cuida dele; nunca entrar de propósito).

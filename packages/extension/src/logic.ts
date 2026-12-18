@@ -1,6 +1,9 @@
 // Lógica do service worker, sem APIs do Chrome: o background.ts liga isto ao chrome.* e os testes, a um navegador simulado.
-import { ErrorCode, INSTAGRAM_ORIGIN, INSTAGRAM_URL_PATTERN, Method, RECONNECT_MAX_MS, RECONNECT_MIN_MS, igTabStatusSchema } from '@insta/shared';
-import type { IgTabStatus, RequestMessage, ResponseMessage } from '@insta/shared';
+import {
+  ErrorCode, INSTAGRAM_ORIGIN, INSTAGRAM_URL_PATTERN, Method, RECONNECT_MAX_MS, RECONNECT_MIN_MS, detectBlockInUrl, igTabStatusSchema,
+} from '@insta/shared';
+import type { BlockCode, BlockSource, IgTabStatus, LocalGuardResetResult, RequestMessage, ResponseMessage } from '@insta/shared';
+import type { LocalGuard } from './local-guard';
 import { HELLO } from './messages';
 import { navigateTab } from './navigate';
 import { netResponses, netWait } from './net';
@@ -47,36 +50,62 @@ export type IgStatusOutcome = { ok: true; result: IgTabStatus } | { ok: false; e
  * ig_status: acha a aba do Instagram (selectIgTab), pergunta ao content script se há sessão e se a página
  * está visível, e responde { tabOpen, loggedIn, url, visible }. Nunca lê nem devolve conteúdo da página.
  */
-export type IgStatusOptions = SelectTabOptions;
+export interface IgStatusOptions extends SelectTabOptions {
+  /** Sinal de bloqueio visto na aba (aviso na tela ou URL em /challenge/). */
+  onSignal?: (code: BlockCode, source: BlockSource) => void;
+}
 
 export async function igStatus(api: BrowserApi, opts: IgStatusOptions = {}): Promise<IgStatusOutcome> {
   const sel = await selectIgTab(api, opts);
   if (!sel.ok) return sel;
+  // Sinal de bloqueio: o que o content script viu na página, ou a URL da aba conferida aqui.
+  const block = sel.status.block ?? (detectBlockInUrl(sel.tab.tab.url) ? { code: 'CHALLENGE_URL' as const, source: 'url' as const } : undefined);
+  if (block) opts.onSignal?.(block.code, block.source);
   const parsed = igTabStatusSchema.safeParse({
     tabOpen: true,
     loggedIn: sel.status.loggedIn,
     url: protocolUrl(sel.tab.tab.url),
     visible: frontmost(sel.tab) && sel.status.visibility === 'visible',
+    ...(block ? { block } : {}),
   });
   if (!parsed.success) return { ok: false, error: { code: ErrorCode.INVALID_RESPONSE, message: 'Estado da aba fora do formato.' } };
   return { ok: true, result: parsed.data };
 }
 
-function respond(id: string, out: { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }): ResponseMessage {
+function respond(
+  id: string,
+  out: { ok: true; result: unknown } | { ok: false; error: { code: string; message: string; retryAt?: number } },
+): ResponseMessage {
   return out.ok ? { type: 'response', id, ok: true, result: out.result } : { type: 'response', id, ok: false, error: out.error };
 }
 
+/** O que o service worker liga às respostas além do navegador: guarda local e sinais de bloqueio (sessão 1.4). */
+export interface SwContext {
+  guard?: LocalGuard;
+  onSignal?: (code: BlockCode, source: BlockSource) => void;
+}
+
 /** Responde um request do daemon. Método fora daqui: UNKNOWN_METHOD. */
-export async function handleRequest(req: RequestMessage, api: BrowserApi): Promise<ResponseMessage> {
+export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: SwContext = {}): Promise<ResponseMessage> {
+  const sig = ctx.onSignal ? { onSignal: ctx.onSignal } : {};
   if (req.method === Method.reload_extension) {
     // Usado pelo deploy:win: a extensão relê os arquivos do disco sem ninguém abrir chrome://extensions.
     api.scheduleReload();
     return { type: 'response', id: req.id, ok: true, result: { reloading: true } };
   }
-  if (req.method === Method.ig_status) return respond(req.id, await igStatus(api));
+  if (req.method === Method.ig_status) return respond(req.id, await igStatus(api, sig));
   if (req.method === Method.net_responses) return respond(req.id, await netResponses(api, req.params));
   if (req.method === Method.net_wait) return respond(req.id, await netWait(api, req.params));
-  if (req.method === Method.navigate) return respond(req.id, await navigateTab(api, req.params));
+  if (req.method === Method.navigate) {
+    return respond(req.id, await navigateTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
+  }
+  if (req.method === Method.local_guard_reset) {
+    // Só o breaker_reset do daemon (pedido pelo usuário na CLI) manda isto.
+    const { wasBlocked } = ctx.guard ? await ctx.guard.reset() : { wasBlocked: false };
+    api.log?.('guarda local resetada');
+    const result: LocalGuardResetResult = { cleared: true, wasBlocked };
+    return respond(req.id, { ok: true, result });
+  }
   return { type: 'response', id: req.id, ok: false, error: { code: ErrorCode.UNKNOWN_METHOD, message: 'Método desconhecido.' } };
 }
 

@@ -2,7 +2,8 @@ import { build } from 'esbuild';
 
 await build({
   // net-probe: a sonda da captura de rede (pnpm net-probe na raiz).
-  entryPoints: { cli: 'src/cli.ts', 'net-probe': 'src/net-probe.ts' },
+  // breaker-cli: status e reset manual do disjuntor (pnpm breaker na raiz; o reset só num terminal).
+  entryPoints: { cli: 'src/cli.ts', 'net-probe': 'src/net-probe.ts', 'breaker-cli': 'src/breaker-cli.ts' },
   outdir: 'dist',
   bundle: true,
   platform: 'node',

@@ -2,7 +2,7 @@ import {
   CLOSE_AUTH_FAILED, CLOSE_REPLACED, CLOSE_VERSION_MISMATCH, ErrorCode, KEEPALIVE_INTERVAL_MS, PROTOCOL_VERSION, WS_PATH,
   parseDaemonMessage,
 } from '@insta/shared';
-import type { RequestMessage, ResponseMessage } from '@insta/shared';
+import type { ExtensionMessage, RequestMessage, ResponseMessage } from '@insta/shared';
 import { backoffDelay } from './logic';
 
 export type ConnectionState =
@@ -43,6 +43,8 @@ export interface ConnectionDeps {
   /** Persistência de "token recusado" (para o worker acordado pelo alarme não repetir a tentativa). */
   loadAuthFailed?(): Promise<boolean>;
   saveAuthFailed?(failed: boolean): void;
+  /** Chamado a cada auth_ok (ex.: mandar os sinais de bloqueio que ficaram na fila). */
+  onConnected?(): void;
 }
 
 /**
@@ -64,6 +66,17 @@ export class Connection {
 
   getStatus(): ConnectionStatus {
     return { ...this.status };
+  }
+
+  /** Manda uma mensagem ao daemon se a conexão está autenticada. false = não mandou (sem conexão ou socket fechando). */
+  send(msg: ExtensionMessage): boolean {
+    if (this.status.state !== 'connected' || this.socket === null) return false;
+    try {
+      this.socket.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** (Re)inicia agora, descartando conexão, espera, quarentena e "token recusado" anteriores (token ou porta novos). */
@@ -190,6 +203,11 @@ export class Connection {
             // o close cuida
           }
         }, KEEPALIVE_INTERVAL_MS);
+        try {
+          this.deps.onConnected?.();
+        } catch {
+          // quem assina cuida dos próprios erros
+        }
       } else if (this.status.state === 'connected') {
         void this.answer(gen, socket, msg);
       }

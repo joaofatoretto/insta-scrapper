@@ -4,6 +4,9 @@ import {
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
 } from './constants';
+import { ACTION_CLASSES } from './actions';
+import type { ActionClass } from './actions';
+import { BLOCK_CODES, BLOCK_SOURCES } from './block';
 import { navigableUrl } from './navigation';
 
 /**
@@ -23,6 +26,17 @@ export const Method = {
   net_wait: 'net_wait',
   /** Leva a aba do Instagram a uma URL como pessoa: clica num link visível da SPA ou usa location (sem tool MCP). */
   navigate: 'navigate',
+  /** Estado do disjuntor (resolvido pelo daemon; usado pela CLI pnpm breaker). */
+  breaker_status: 'breaker_status',
+  /**
+   * Reset manual do disjuntor: SÓ para a CLI do usuário (pnpm breaker reset, que exige um terminal e uma confirmação
+   * digitada). Nenhuma tool MCP chama ou expõe este método.
+   */
+  breaker_reset: 'breaker_reset',
+  /** Limpa o bloqueio local da extensão (encaminhado; só o breaker_reset do daemon chama). */
+  local_guard_reset: 'local_guard_reset',
+  /** Uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor (resolvido pelo daemon; tool ig_limits). */
+  limits: 'limits',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
@@ -45,6 +59,21 @@ export type PingResult = z.infer<typeof pingResultSchema>;
 /** URL da aba do Instagram. Só a URL (nunca conteúdo da página) e só de instagram.com. */
 export const igUrlSchema = z.string().max(2_048).regex(INSTAGRAM_URL_REGEX, 'URL fora do instagram.com');
 
+/** Sinal de bloqueio sem hora (a hora é de quem recebe). */
+export const blockSignalSchema = z.object({ code: z.enum(BLOCK_CODES), source: z.enum(BLOCK_SOURCES) });
+
+/** Estado do disjuntor, calculado pelo daemon (sem conteúdo: código, origem e horários). */
+export const breakerSnapshotSchema = z.object({
+  open: z.boolean(),
+  code: z.enum(BLOCK_CODES).optional(),
+  source: z.enum(BLOCK_SOURCES).optional(),
+  /** Quando abriu (epoch ms). */
+  openedAt: z.number().int().nonnegative().optional(),
+  /** Quando fecha sozinho (epoch ms). */
+  closesAt: z.number().int().nonnegative().optional(),
+});
+export type BreakerSnapshot = z.infer<typeof breakerSnapshotSchema>;
+
 /** O que a extensão responde a ig_status. Campos desconhecidos são descartados. */
 export const igTabStatusSchema = z.object({
   tabOpen: z.boolean(),
@@ -53,12 +82,15 @@ export const igTabStatusSchema = z.object({
   url: igUrlSchema.nullable(),
   /** A aba está visível (não minimizada nem em segundo plano: timers e desenho normais). */
   visible: z.boolean(),
+  /** Sinal de bloqueio na tela ou na URL da aba, visto agora pelo content script (o daemon abre o disjuntor). */
+  block: blockSignalSchema.optional(),
 });
 export type IgTabStatus = z.infer<typeof igTabStatusSchema>;
 
-/** Resultado de ig_status no /rpc: o estado da aba mais se a extensão está conectada ao daemon. */
-export const igStatusResultSchema = igTabStatusSchema.extend({
+/** Resultado de ig_status no /rpc: o estado da aba, se a extensão está conectada e o disjuntor (mesmo sem extensão). */
+export const igStatusResultSchema = igTabStatusSchema.omit({ block: true }).extend({
   extensionConnected: z.boolean(),
+  breaker: breakerSnapshotSchema,
 });
 export type IgStatusResult = z.infer<typeof igStatusResultSchema>;
 
@@ -199,3 +231,49 @@ export const navigateResultSchema = z.object({
   pageId: pageIdSchema,
 });
 export type NavigateResult = z.infer<typeof navigateResultSchema>;
+
+// Disjuntor e guarda local -------------------------------------------------------------------------------------------
+
+/** Palavra que a CLI manda em breaker_reset depois de o usuário confirmar no terminal. */
+export const BREAKER_RESET_CONFIRM = 'reset-confirmado-pelo-usuario';
+
+export const breakerResetParamsSchema = z.object({ confirm: z.literal(BREAKER_RESET_CONFIRM) }).strict();
+
+export const breakerStatusResultSchema = z.object({
+  breaker: breakerSnapshotSchema,
+  /** Aberturas dentro da janela de repetição (o próximo prazo cresce com elas). */
+  recentOpens: z.number().int().nonnegative(),
+});
+export type BreakerStatusResult = z.infer<typeof breakerStatusResultSchema>;
+
+export const breakerResetResultSchema = z.object({
+  /** O disjuntor estava aberto quando o reset chegou. */
+  wasOpen: z.boolean(),
+  /** A extensão estava conectada e limpou o bloqueio local dela. */
+  localGuardCleared: z.boolean(),
+});
+export type BreakerResetResult = z.infer<typeof breakerResetResultSchema>;
+
+export const localGuardResetResultSchema = z.object({ cleared: z.literal(true), wasBlocked: z.boolean() });
+export type LocalGuardResetResult = z.infer<typeof localGuardResetResultSchema>;
+
+// limits (tool ig_limits) ---------------------------------------------------------------------------------------------
+const count = z.number().int().nonnegative();
+const classLimitsSchema = z.object({
+  hour: z.object({ used: count, limit: count, remaining: count }),
+  /** limit = perDay da config; cap = teto efetivo hoje (rampa). */
+  day: z.object({ used: count, limit: count, cap: count, remaining: count }),
+  /** Dias sem bloqueio contados pela rampa. */
+  rampDay: count,
+});
+export type ClassLimitsResult = z.infer<typeof classLimitsSchema>;
+
+/** Só números, horários e códigos: nenhum alvo, nenhuma URL. */
+export const limitsResultSchema = z.object({
+  at: count,
+  classes: z.object(Object.fromEntries(ACTION_CLASSES.map((c) => [c, classLimitsSchema])) as Record<ActionClass, typeof classLimitsSchema>),
+  activeHours: z.object({ inside: z.boolean(), nextChangeAt: count, timeZone: z.string().min(1).max(64) }),
+  rest: z.object({ resting: z.boolean(), until: count.nullable() }),
+  breaker: breakerSnapshotSchema,
+});
+export type LimitsResult = z.infer<typeof limitsResultSchema>;

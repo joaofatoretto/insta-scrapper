@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BLOCK_CODES, BLOCK_SOURCES } from './block';
 import { errorSchema } from './errors';
 
 // Mensagens do WebSocket entre daemon e extensão ------------------------------------
@@ -36,6 +37,18 @@ export const responseErrMessageSchema = z.object({
 });
 export const responseMessageSchema = z.union([responseOkMessageSchema, responseErrMessageSchema]);
 export const keepaliveMessageSchema = z.object({ type: z.literal('keepalive') });
+/**
+ * Sinal de bloqueio visto pela extensão (protocolo 2): só o código, a origem e a hora; nunca conteúdo nem URL.
+ * O daemon abre o disjuntor. Código desconhecido = mensagem inválida (o socket cai).
+ */
+export const signalMessageSchema = z.object({
+  type: z.literal('signal'),
+  code: z.enum(BLOCK_CODES),
+  source: z.enum(BLOCK_SOURCES),
+  at: z.number().int().nonnegative(),
+  /** Saiu da fila da extensão (visto enquanto ela estava desconectada): o daemon ignora se for de antes do último reset. */
+  queued: z.boolean().optional(),
+});
 
 /** Mensagens que a extensão envia ao daemon. */
 export const extensionMessageSchema = z.union([
@@ -43,6 +56,7 @@ export const extensionMessageSchema = z.union([
   responseOkMessageSchema,
   responseErrMessageSchema,
   keepaliveMessageSchema,
+  signalMessageSchema,
 ]);
 /** Mensagens que o daemon envia à extensão. */
 export const daemonMessageSchema = z.union([authOkMessageSchema, requestMessageSchema]);
@@ -52,6 +66,7 @@ export type AuthOkMessage = z.infer<typeof authOkMessageSchema>;
 export type RequestMessage = z.infer<typeof requestMessageSchema>;
 export type ResponseMessage = z.infer<typeof responseMessageSchema>;
 export type KeepaliveMessage = z.infer<typeof keepaliveMessageSchema>;
+export type SignalMessage = z.infer<typeof signalMessageSchema>;
 export type ExtensionMessage = z.infer<typeof extensionMessageSchema>;
 export type DaemonMessage = z.infer<typeof daemonMessageSchema>;
 

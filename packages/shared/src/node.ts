@@ -10,6 +10,14 @@ export function resolveConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.INSTA_CONFIG_DIR || join(homedir(), '.config', 'insta');
 }
 
+/**
+ * Pasta de dados de execução (estado do governador e do disjuntor, auditoria, banco): INSTA_DATA_DIR ou
+ * ~/.local/share/insta. Fica sempre fora do repositório.
+ */
+export function resolveDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.INSTA_DATA_DIR || join(homedir(), '.local', 'share', 'insta');
+}
+
 /** Porta do daemon: INSTA_PORT ou 47822. */
 export function resolvePort(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.INSTA_PORT;

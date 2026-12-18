@@ -3,11 +3,125 @@ import http from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PROTOCOL_VERSION, WS_PATH } from '@insta/shared';
+import { LOCAL_HARD_CAPS, PROTOCOL_VERSION, WS_PATH } from '@insta/shared';
 import type { DaemonMessage, RequestMessage } from '@insta/shared';
 import WebSocket from 'ws';
 import { createDaemon } from './daemon';
 import type { Daemon, DaemonOptions } from './daemon';
+import { systemClock } from './governor/clock';
+import type { Clock } from './governor/clock';
+import type { GovernorConfig } from './governor/config';
+
+/** Meio-dia UTC de um dia qualquer: o relógio padrão dos testes (dentro de qualquer horário ativo diurno). */
+export const TEST_EPOCH = Date.UTC(2026, 0, 15, 12, 0, 0);
+
+const flush = () => new Promise<void>((r) => setImmediate(r));
+
+/**
+ * Relógio falso: now() só anda com advance()/setNow(); sleep() só termina quando advance() passa do prazo (ou o signal
+ * aborta). advance(ms) acorda as esperas vencidas em ordem (prazo, depois ordem de chegada), deixando o código acordado
+ * rodar entre uma e outra.
+ */
+export class FakeClock implements Clock {
+  #now: number;
+  #seq = 0;
+  #sleepers: { at: number; seq: number; wake: () => void }[] = [];
+
+  constructor(start: number = TEST_EPOCH) {
+    this.#now = start;
+  }
+
+  now(): number {
+    return this.#now;
+  }
+
+  /** Muda a hora sem acordar ninguém. */
+  setNow(t: number): void {
+    this.#now = t;
+  }
+
+  /** Esperas pendentes. */
+  get sleeping(): number {
+    return this.#sleepers.length;
+  }
+
+  sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal?.aborted || ms <= 0) return resolve();
+      const s = {
+        at: this.#now + ms,
+        seq: ++this.#seq,
+        wake: () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        this.#sleepers = this.#sleepers.filter((x) => x !== s);
+        resolve();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.#sleepers.push(s);
+    });
+  }
+
+  async advance(ms: number): Promise<void> {
+    const target = this.#now + ms;
+    for (;;) {
+      await flush();
+      const due = this.#sleepers.filter((s) => s.at <= target).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+      if (!due) break;
+      this.#sleepers = this.#sleepers.filter((s) => s !== due);
+      this.#now = Math.max(this.#now, due.at);
+      due.wake();
+    }
+    this.#now = target;
+    await flush();
+  }
+
+  /** Espera (no laço de eventos real) até haver n esperas pendentes. */
+  async untilSleeping(n = 1): Promise<void> {
+    for (let i = 0; i < 1_000 && this.#sleepers.length < n; i++) await flush();
+    if (this.#sleepers.length < n) throw new Error('FakeClock: esperas pendentes ' + this.#sleepers.length + ', esperado ' + n);
+  }
+}
+
+/** Relógio que anda em tempo real a partir de start (esperas reais): os testes com daemon de verdade não dependem da hora do dia. */
+export function offsetClock(start: number = TEST_EPOCH): Clock {
+  const t0 = Date.now();
+  return { now: () => start + (Date.now() - t0), sleep: systemClock.sleep };
+}
+
+/** Gerador com semente (mulberry32) em [0, 1). */
+export function seededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+const zero = { medianMs: 0, sigma: 0, minMs: 0, maxMs: 0 };
+
+/**
+ * Governador permissivo dos testes com daemon: tetos absolutos, sem pausas, sem rampa, um bloco de uso de um dia e
+ * horário ativo 00:00–23:59 UTC (com offsetClock no meio-dia, nunca sai do horário).
+ */
+export function testGovernorConfig(): GovernorConfig {
+  const classes = Object.fromEntries(
+    Object.entries(LOCAL_HARD_CAPS).map(([cls, cap]) => [cls, { perHour: cap.perHour, perDay: cap.perDay, pause: { ...zero } }]),
+  ) as GovernorConfig['classes'];
+  return {
+    classes,
+    longPause: { probability: 0, spec: { ...zero } },
+    usageBlocks: { block: { medianMs: 86_400_000, sigma: 0, minMs: 86_400_000, maxMs: 86_400_000 }, break: { ...zero } },
+    activeHours: { start: '00:00', end: '23:59', timeZone: 'UTC' },
+    breaker: { baseHours: 24, stepHours: 12, maxHours: 48, repeatWindowDays: 30 },
+  };
+}
 
 /** Id de extensão só de teste (formato válido, diferente do real). */
 export const TEST_EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
@@ -19,27 +133,43 @@ export interface TestDaemon {
   token: string;
   /** Pasta temporária do token (mkdtemp em os.tmpdir()). */
   configDir: string;
+  /** Pasta temporária de dados (estado do governador). */
+  dataDir: string;
   /** Linhas que o daemon logou (para conferir que nada sensível vaza). */
   logs: string[];
   close(): Promise<void>;
 }
 
-/** Sobe um daemon em porta livre aleatória, com token numa pasta temporária. Nunca usa ~/.config/insta nem a 47822. */
+/**
+ * Sobe um daemon em porta livre aleatória, com token e dados em pastas temporárias. Nunca usa ~/.config/insta,
+ * ~/.local/share/insta nem a 47822. Governador padrão: testGovernorConfig() com offsetClock() (não depende da hora do dia).
+ */
 export async function startTestDaemon(opts: Partial<DaemonOptions> = {}): Promise<TestDaemon> {
   const configDir = opts.configDir ?? mkdtempSync(join(tmpdir(), 'insta-test-'));
-  const ownDir = opts.configDir === undefined;
+  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'insta-test-data-'));
+  const ownDirs = [opts.configDir === undefined ? configDir : null, opts.dataDir === undefined ? dataDir : null];
   const logs: string[] = [];
-  const daemon = createDaemon({ port: 0, extensionId: TEST_EXTENSION_ID, logger: (m) => logs.push(m), ...opts, configDir });
+  const daemon = createDaemon({
+    port: 0,
+    extensionId: TEST_EXTENSION_ID,
+    logger: (m) => logs.push(m),
+    governorConfig: testGovernorConfig(),
+    clock: offsetClock(),
+    ...opts,
+    configDir,
+    dataDir,
+  });
   const port = await daemon.listen();
   return {
     daemon,
     port,
     token: daemon.token,
     configDir,
+    dataDir,
     logs,
     async close() {
       await daemon.close();
-      if (ownDir) rmSync(configDir, { recursive: true, force: true });
+      for (const d of ownDirs) if (d) rmSync(d, { recursive: true, force: true });
     },
   };
 }

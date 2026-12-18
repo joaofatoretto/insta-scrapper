@@ -5,9 +5,13 @@ import { Connection } from './connection';
 import type { SocketLike } from './connection';
 import { createHookRegistrar } from './hook-registration';
 import type { ScriptingApi } from './hook-registration';
+import { LocalGuard } from './local-guard';
+import type { GuardStorage } from './local-guard';
 import { ensureContentScripts, handleRequest, isTrustedHello } from './logic';
 import type { BrowserApi } from './logic';
 import { GET_STATUS, RECONNECT, RECONNECT_ALARM } from './messages';
+import { SignalForwarder, trustedSignal } from './signals';
+import type { BlockCode, BlockSource } from '@insta/shared';
 
 /** Dá tempo de a resposta do reload_extension chegar ao daemon antes de a extensão reiniciar. */
 const RELOAD_DELAY_MS = 300;
@@ -36,7 +40,22 @@ const scripting: ScriptingApi = {
 /** Registra (ou atualiza) o hook de rede no main world; idempotente e serializado. */
 const ensureHook = createHookRegistrar(scripting);
 
-const conn = new Connection({
+/** chrome.storage.local como GuardStorage (guarda local e fila de sinais). */
+const localStorageApi: GuardStorage = {
+  async get(key) {
+    return (await chrome.storage.local.get(key))[key];
+  },
+  set: (key, value) => chrome.storage.local.set({ [key]: value }),
+};
+/** Rede de segurança: tetos absolutos e bloqueio próprio, mesmo que o daemon erre. */
+const guard = new LocalGuard({ storage: localStorageApi });
+// Atribuída logo abaixo; o envio dos sinais só acontece depois (em eventos).
+let conn: Connection;
+/** Sinais de bloqueio: bloqueio local e repasse ao daemon (ou fila até a próxima auth). */
+const signals = new SignalForwarder({ storage: localStorageApi, guard, send: (m) => conn.send(m), log: api.log });
+const onSignal = (code: BlockCode, source: BlockSource) => void signals.accept(code, source);
+
+conn = new Connection({
   async getConfig() {
     const { token, port } = await chrome.storage.local.get(['token', 'port']);
     const p = Number(port);
@@ -46,7 +65,8 @@ const conn = new Connection({
     };
   },
   createSocket: (url) => new WebSocket(url) as unknown as SocketLike,
-  handleRequest: (req) => handleRequest(req, api),
+  handleRequest: (req) => handleRequest(req, api, { guard, onSignal }),
+  onConnected: () => void signals.flush(),
   now: () => Date.now(),
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (h) => clearTimeout(h as number),
@@ -93,8 +113,9 @@ chrome.runtime.onInstalled.addListener(() => {
   void ensureContentScripts(api);
 });
 
-chrome.storage.onChanged.addListener((_changes, area) => {
-  if (area === 'local') conn.restart();
+chrome.storage.onChanged.addListener((changes, area) => {
+  // Só token ou porta novos reconectam (a guarda local e a fila de sinais também gravam no storage local).
+  if (area === 'local' && ('token' in changes || 'port' in changes)) conn.restart();
 });
 
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
@@ -102,6 +123,14 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   if (sender.id !== chrome.runtime.id) return false;
   if (isTrustedHello(message, sender, chrome.runtime.id)) {
     void conn.ensureConnected();
+    return false;
+  }
+  // Sinal de bloqueio do content script de uma aba do Instagram: bloqueio local e repasse ao daemon.
+  const signal = trustedSignal(message, sender, chrome.runtime.id);
+  if (signal) {
+    onSignal(signal.code, signal.source);
+    void conn.ensureConnected();
+    sendResponse({ ok: true });
     return false;
   }
   const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined;

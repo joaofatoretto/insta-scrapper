@@ -7,3 +7,6 @@ export * from './rpc';
 export * from './shape';
 export * from './endpoint';
 export * from './navigation';
+export * from './actions';
+export * from './pause';
+export * from './block';

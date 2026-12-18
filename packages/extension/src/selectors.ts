@@ -9,6 +9,8 @@
 //  - cada controle diz se foi "observado", "parcial" (visto, mas faltou um detalhe, descrito em "what") ou "hipotese";
 //  - aqui só se ACHA o elemento: clicar, digitar e esperar são das sessões de ação, e passam pelo governador.
 
+import { detectBlockInPath } from '@insta/shared/block';
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Tipos mínimos do DOM (como PageLike em page.ts): este arquivo é importado por pacotes sem a lib DOM (o typecheck do mcp
 // inclui os testes que usam a extensão), então não nomeia Element nem ParentNode; Element e Document do DOM satisfazem os dois.
@@ -116,6 +118,15 @@ export const LABELS = {
   searchInput: L(['Entrada da pesquisa'], ['Search input']),
   // avisos de bloqueio (nenhum observado)
   blockNotice: L([], ['Tente novamente mais tarde', 'Try again later']),
+  restrictionNotice: L([], [
+    'Restringimos determinadas atividades',
+    'Restringimos algumas atividades',
+    'We restrict certain activity',
+    'Sua conta foi restringida',
+    'Your account has been restricted',
+    'Sua conta está restrita',
+    'Your account is restricted',
+  ]),
 } as const satisfies Record<string, Labels>;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -148,6 +159,28 @@ export function visibleText(el: NodeLike): string {
   };
   walk(el);
   return parts.join(' ');
+}
+
+/**
+ * Como visibleText, mas desiste (null) assim que o texto juntado passa de max caracteres, sem visitar o resto da árvore.
+ */
+export function visibleTextUpTo(el: NodeLike, max: number): string | null {
+  const parts: string[] = [];
+  let length = 0;
+  const walk = (node: NodeLike): boolean => {
+    for (let i = 0; i < node.childNodes.length; i++) {
+      const child = node.childNodes[i];
+      if (child === undefined) continue;
+      if (child.nodeType === 3) {
+        const t = child.textContent ?? '';
+        parts.push(t);
+        length += t.length + 1;
+        if (length > max) return false;
+      } else if (child.nodeType === 1 && child.nodeName.toLowerCase() !== 'svg' && !walk(child)) return false;
+    }
+    return true;
+  };
+  return walk(el) ? parts.join(' ') : null;
 }
 
 /** O texto é igual (normalizado) a algum dos rótulos? */
@@ -338,7 +371,8 @@ const CONTROLS = {
   searchInput: { css: labelSelector('input', 'aria-label', LABELS.searchInput.all), via: 'aria', labels: LABELS.searchInput, role: 'searchbox', status: 'parcial', what: 'Caixa de busca do topo (aria-label "Entrada da pesquisa", placeholder "Pesquisar"). Um div[role=button] a cobre e recebe o clique: o alvo certo é o elemento que está no ponto do input (elementFromPoint), não um seletor.' },
 
   // ---- Bloqueio e checkpoint (nenhum observado: hipóteses conservadoras) ----
-  blockNotice: { css: '[role="dialog"], [role="alert"]', via: 'contains', labels: LABELS.blockNotice, role: 'dialog', status: 'hipotese', what: 'Diálogo ou alerta com o aviso "Tente novamente mais tarde". Nunca visto. Use findBlockNotice.' },
+  blockNotice: { css: '[role="dialog"], [role="alert"]', via: 'contains', labels: LABELS.blockNotice, role: 'dialog', status: 'hipotese', what: 'Diálogo ou alerta com o aviso "Tente novamente mais tarde" (sinal SCREEN_TRY_AGAIN_LATER). Nunca visto. Use findBlockNotice.' },
+  restrictionNotice: { css: '[role="dialog"], [role="alert"]', via: 'contains', labels: LABELS.restrictionNotice, role: 'dialog', status: 'hipotese', what: 'Diálogo ou alerta de restrição de atividade ("Restringimos determinadas atividades"; sinal SCREEN_RESTRICTED). Nunca visto. Use findRestrictionNotice.' },
 } as const satisfies Record<string, Control>;
 
 export type ControlName = keyof typeof CONTROLS;
@@ -537,9 +571,47 @@ export function findBlockNotice(root: RootLike): ElementLike | null {
   return findOne(root, 'blockNotice');
 }
 
-/** O caminho da URL é o de um checkpoint/desafio de conta (hipótese: nunca visto)? */
+/** Aviso de restrição de atividade na tela (hipótese): diálogo ou alerta com um dos rótulos de restrictionNotice. */
+export function findRestrictionNotice(root: RootLike): ElementLike | null {
+  return findOne(root, 'restrictionNotice');
+}
+
+/**
+ * Seletor barato que precisa existir para valer a pena procurar um aviso (diálogo ou alerta). A checagem periódica do
+ * content script só procura os avisos quando ele acha algo.
+ */
+export const NOTICE_CONTAINER = '[role="dialog"], [role="alert"]';
+
+/**
+ * Texto máximo de um contêiner para valer como aviso de bloqueio. Avisos são curtos; um diálogo longo (post com
+ * comentários, conversa) traz conteúdo de terceiros, e um comentário com "Tente novamente mais tarde" não pode abrir o
+ * disjuntor.
+ */
+export const NOTICE_MAX_CHARS = 400;
+
+/**
+ * Aviso de bloqueio na tela (hipótese): um diálogo ou alerta CURTO (até NOTICE_MAX_CHARS) com o texto de restrição
+ * ('restricted') ou "Tente novamente mais tarde" ('try_again_later'). Restrição tem precedência.
+ */
+export function findScreenNotice(root: RootLike): 'restricted' | 'try_again_later' | null {
+  let found: 'restricted' | 'try_again_later' | null = null;
+  for (const el of Array.from(root.querySelectorAll(NOTICE_CONTAINER))) {
+    // Para de juntar o texto assim que passa do limite (com folga para espaços que a normalização colapsa): um modal de
+    // post enorme custa quase nada a cada checagem.
+    const text = visibleTextUpTo(el, NOTICE_MAX_CHARS * 4);
+    if (text === null || normalizeText(text).length > NOTICE_MAX_CHARS) continue;
+    if (labelContained(text, LABELS.restrictionNotice.all)) return 'restricted';
+    if (labelContained(text, LABELS.blockNotice.all)) found = 'try_again_later';
+  }
+  return found;
+}
+
+/**
+ * O caminho da URL é o de um checkpoint/desafio de conta (hipótese: nunca visto)? Mesma regra do detector compartilhado
+ * (decodificado, sem diferença de maiúsculas): /challenge ou /challenge/...
+ */
 export function isChallengePath(pathname: string): boolean {
-  return pathname.startsWith(PATHS.challenge);
+  return detectBlockInPath(pathname);
 }
 
 /** O caminho é de uma conversa (/direct/t/<id>/)? */

@@ -8,6 +8,13 @@ import type { HealthResponse, RpcResponse } from '@insta/shared';
 import { ensureToken } from '@insta/shared/node';
 import { WebSocketServer } from 'ws';
 import { createExtensionLink } from './extension-link';
+import type { Clock } from './governor/clock';
+import { loadGovernorConfig } from './governor/config';
+import type { GovernorConfig } from './governor/config';
+import { Governor } from './governor/governor';
+import { Breaker } from './governor/breaker';
+import { EntryScanner } from './scan';
+import { AuditLog, auditBreakerEvent, auditCompletion, auditDecision } from './audit';
 import type { ExtensionLink } from './extension-link';
 import { MethodRegistry, registerBuiltinMethods } from './methods';
 import type { MethodContext } from './methods';
@@ -16,8 +23,15 @@ import { bearerToken, hostAllowed, tokensEqual } from './security';
 export interface DaemonOptions {
   /** 0 = porta livre aleatória (testes). */
   port: number;
-  /** Pasta do token (criado se não existir). */
+  /** Pasta do token (criado se não existir) e do config.json opcional. */
   configDir: string;
+  /** Pasta de dados de execução: estado do governador em <dataDir>/state (nunca dentro do repositório). */
+  dataDir: string;
+  /** Config do governador já validada. Padrão: <configDir>/config.json sobre os padrões (inválida = createDaemon lança). */
+  governorConfig?: GovernorConfig;
+  /** Relógio e sorteios do governador (testes). */
+  clock?: Clock;
+  rng?: () => number;
   /** Id da extensão aceita no WebSocket (Origin chrome-extension://<id>). */
   extensionId: string;
   requestTimeoutMs?: number;
@@ -38,6 +52,15 @@ export interface Daemon {
   /** Registro de métodos do /rpc; sessões futuras registram os seus aqui. */
   readonly methods: MethodRegistry;
   readonly extension: ExtensionLink;
+  /** Governador de ritmo: toda ação na conta pede licença aqui. */
+  readonly governor: Governor;
+  /**
+   * Disjuntor. breaker.onOpen(listener) é o gancho para cancelar ou pausar trabalho em andamento quando um bloqueio
+   * aparece (os jobs da sessão 1.5 assinam aqui).
+   */
+  readonly breaker: Breaker;
+  /** Log de auditoria (<dataDir>/audit/AAAA-MM-DD.jsonl): licenças, recusas, resultados e o disjuntor. */
+  readonly audit: AuditLog;
   listen(): Promise<number>;
   close(): Promise<void>;
 }
@@ -80,15 +103,40 @@ export function createDaemon(options: DaemonOptions): Daemon {
   const expectedOrigin = 'chrome-extension://' + options.extensionId;
   let boundPort = options.port;
 
+  const governorConfig = options.governorConfig ?? loadGovernorConfig(options.configDir);
+  // O arquivo do dia segue a data local do horário ativo.
+  const audit = new AuditLog({
+    dataDir: options.dataDir,
+    timeZone: governorConfig.activeHours.timeZone,
+    ...(options.clock ? { clock: options.clock } : {}),
+    log,
+  });
+  const breaker = new Breaker({
+    dataDir: options.dataDir,
+    config: governorConfig.breaker,
+    ...(options.clock ? { clock: options.clock } : {}),
+    log,
+    onEvent: (e) => auditBreakerEvent(audit, e),
+  });
+  const governor = new Governor({
+    dataDir: options.dataDir,
+    config: governorConfig,
+    breaker,
+    onDecision: (r, target) => auditDecision(audit, r, target),
+    onComplete: (g, outcome) => auditCompletion(audit, g, outcome),
+    ...(options.clock ? { clock: options.clock } : {}),
+    ...(options.rng ? { rng: options.rng } : {}),
+  });
   const extension = createExtensionLink({
     token,
     authTimeoutMs: options.authTimeoutMs ?? AUTH_TIMEOUT_MS,
     idleTimeoutMs: options.idleTimeoutMs ?? IDLE_TIMEOUT_MS,
     requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
     log,
+    onSignal: (s) => breaker.trip({ code: s.code, source: s.source, at: s.at, replay: s.queued === true }),
   });
   const methods = registerBuiltinMethods(new MethodRegistry());
-  const ctx: MethodContext = { extension };
+  const ctx: MethodContext = { extension, governor, breaker, scanner: new EntryScanner(breaker) };
 
   function sendJson(res: http.ServerResponse, status: number, body: unknown, closeAfter = false): void {
     const data = JSON.stringify(body);
@@ -222,6 +270,9 @@ export function createDaemon(options: DaemonOptions): Daemon {
     },
     methods,
     extension,
+    governor,
+    breaker,
+    audit,
     listen() {
       return new Promise<number>((resolve, reject) => {
         server.once('error', reject);

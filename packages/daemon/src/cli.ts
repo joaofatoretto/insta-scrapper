@@ -1,5 +1,8 @@
-import { resolveConfigDir, resolveExtensionId, resolvePort, tokenPath } from '@insta/shared/node';
+import { resolveConfigDir, resolveDataDir, resolveExtensionId, resolvePort, tokenPath } from '@insta/shared/node';
 import { createDaemon } from './daemon';
+import { GovernorConfigError, loadGovernorConfig } from './governor/config';
+import type { GovernorConfig } from './governor/config';
+import { StateFileError } from './state-file';
 
 const tag = '[insta-daemon] ';
 const say = (m: string) => console.error(tag + m);
@@ -7,6 +10,7 @@ const say = (m: string) => console.error(tag + m);
 let port: number;
 let extensionId: string;
 const configDir = resolveConfigDir();
+const dataDir = resolveDataDir();
 try {
   port = resolvePort();
   extensionId = resolveExtensionId();
@@ -15,11 +19,21 @@ try {
   process.exit(1);
 }
 
+// Config do governador: inválida = não sobe (nunca volta para os padrões em silêncio).
+let governorConfig: GovernorConfig;
+try {
+  governorConfig = loadGovernorConfig(configDir);
+} catch (err) {
+  say(err instanceof GovernorConfigError ? err.message : 'falha ao ler a config: ' + ((err as Error).name ?? 'erro'));
+  process.exit(1);
+}
+
 let daemon: ReturnType<typeof createDaemon>;
 try {
-  daemon = createDaemon({ port, configDir, extensionId, logger: say });
+  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say });
 } catch (err) {
-  say('não foi possível preparar o token em ' + configDir + ': ' + ((err as NodeJS.ErrnoException).code ?? 'erro'));
+  if (err instanceof StateFileError) say('estado inválido: ' + err.message);
+  else say('não foi possível preparar o token em ' + configDir + ' ou os dados em ' + dataDir + ': ' + ((err as NodeJS.ErrnoException).code ?? 'erro'));
   process.exit(1);
 }
 
@@ -27,6 +41,8 @@ try {
   const bound = await daemon.listen();
   say('ouvindo em 127.0.0.1:' + bound);
   say('token em ' + tokenPath(configDir) + ' (cole na página de opções da extensão)');
+  const h = governorConfig.activeHours;
+  say('governador: horário ativo ' + h.start + '–' + h.end + ' (' + h.timeZone + '); estado em ' + dataDir);
 } catch (err) {
   const code = (err as NodeJS.ErrnoException).code;
   say(

@@ -139,17 +139,21 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 
 ## Avisos de bloqueio e checkpoint (nenhum observado)
 
-Não dá para provocar com segurança; **nada abaixo foi visto na tela**. Detecção conservadora, sem classe:
+Não dá para provocar com segurança; **nada abaixo foi visto na tela**. Detecção conservadora, sem classe. Cada sinal tem um código (`packages/shared/src/block.ts`) e abre o disjuntor do daemon (sessão 1.4):
 
-| Sinal | Seletor | Status |
-|---|---|---|
-| URL `/challenge/` | `isChallengePath(location.pathname)` | hipótese |
-| aviso "Tente novamente mais tarde" (ou "Try again later") | `blockNotice` / `findBlockNotice`: `[role="dialog"]` ou `[role="alert"]` cujo texto contém o rótulo | hipótese |
+| Sinal | Código | Onde é detectado | Seletor ou regra | Status |
+|---|---|---|---|---|
+| URL `/challenge` ou `/challenge/...` (decodificada, sem diferença de maiúsculas) | `CHALLENGE_URL` (origem `url`) | content script (checagem periódica e `CONTENT_STATUS`), service worker (`ig_status` e durante `navigate`), daemon (URL do `ig_status`) | `isChallengePath` = `detectBlockInPath` do shared | hipótese |
+| aviso "Tente novamente mais tarde" (ou "Try again later") | `SCREEN_TRY_AGAIN_LATER` (origem `screen`) | content script | `blockNotice` / `findScreenNotice`: `[role="dialog"]` ou `[role="alert"]` **curto** (até `NOTICE_MAX_CHARS` = 400 caracteres) cujo texto contém o rótulo | hipótese |
+| aviso de restrição ("Restringimos determinadas atividades", "We restrict certain activity", "Sua conta foi restringida"...) | `SCREEN_RESTRICTED` (origem `screen`) | content script | `restrictionNotice` / `findRestrictionNotice` / `findScreenNotice` (mesmo contêiner curto; tem precedência sobre o anterior) | hipótese |
 
-- Sinais de rede que valem mais do que a tela (arquitetura): HTTP 429; JSON com `feedback_required`, `spam` ou `checkpoint_required` (campo `message`, `status: "fail"` nas APIs REST). A tela é confirmação, não a fonte primária.
-- Qualquer um dos sinais abre o disjuntor: parar, nunca contornar, nunca fechar o aviso para insistir.
+- **Quando a tela é olhada:** a cada `CONTENT_STATUS` (ig_status e escolha da aba) e numa checagem leve a cada 2 s que só procura os avisos quando o caminho mudou ou existe algum `[role="dialog"]`/`[role="alert"]` (sem nenhum dos dois, custa um `querySelector`).
+- **Só contêineres curtos:** um diálogo longo (post em modal com comentários, conversa) traz conteúdo de terceiros, e um comentário com "Tente novamente mais tarde" não pode abrir o disjuntor. Se o aviso real for maior que 400 caracteres, ajustar `NOTICE_MAX_CHARS` aqui e no código.
+- Sinais de rede valem mais do que a tela (arquitetura): ver `docs/endpoints.md`, "Sinais de bloqueio". A tela é confirmação, não a fonte primária.
+- Qualquer um dos sinais abre o disjuntor: parar, nunca contornar, nunca fechar o aviso para insistir. A extensão também liga o próprio bloqueio local (24 h).
 - Falso positivo é preferível a falso negativo: o texto do aviso não é um seletor estável, então a verificação de URL e de rede fica à frente.
-- Quando o primeiro aviso real aparecer, anotar aqui o texto exato, o `role` do contêiner e a URL, e trocar o status para observado.
+- **Risco conhecido de falso positivo (a confirmar quando observado):** um aviso genérico curto como "Algo deu errado. Tente novamente mais tarde." num `[role="alert"]` (erro de rede comum, não bloqueio) também abre o disjuntor. Fica assim de propósito (falha para o lado seguro); quando um aviso desses for visto ao vivo, anotar o texto e o contêiner e decidir se ele deve sair da lista.
+- Quando o primeiro aviso real aparecer, anotar aqui o texto exato, o `role` do contêiner, o tamanho do texto e a URL, e trocar o status para observado.
 
 ## Cuidados gerais
 

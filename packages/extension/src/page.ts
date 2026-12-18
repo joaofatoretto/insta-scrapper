@@ -1,6 +1,9 @@
 // Lógica do content script, sem APIs do Chrome (testável com DOM inventado).
+import { detectBlockInPath } from '@insta/shared/block';
+import type { BlockCode, BlockSource } from '@insta/shared/block';
 import type { ContentStatus } from './messages';
-import { LOGGED_IN_COOKIE, SELECTORS } from './selectors';
+import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, findScreenNotice } from './selectors';
+import type { RootLike } from './selectors';
 
 /** O pedaço do document que o content script usa. */
 export interface PageLike {
@@ -29,9 +32,36 @@ export function detectLoggedIn(doc: PageLike): boolean {
   return hasCookie(doc.cookie, LOGGED_IN_COOKIE) || doc.querySelector(SELECTORS.loggedInNav) !== null;
 }
 
-/** Resposta a CONTENT_STATUS. */
-export function answerStatus(doc: PageLike): ContentStatus {
-  return { loggedIn: detectLoggedIn(doc), visibility: doc.visibilityState === 'visible' ? 'visible' : 'hidden' };
+/**
+ * Aviso de bloqueio na tela: "Tente novamente mais tarde" = SCREEN_TRY_AGAIN_LATER; restrição de atividade =
+ * SCREEN_RESTRICTED. Só diálogos e alertas curtos contam (findScreenNotice). Sem nenhum diálogo ou alerta na página, não
+ * procura nada (custa um querySelector).
+ */
+export function detectScreenBlock(root: RootLike & { querySelector(selector: string): unknown }): BlockCode | null {
+  if (root.querySelector(NOTICE_CONTAINER) === null) return null;
+  const n = findScreenNotice(root);
+  return n === 'restricted' ? 'SCREEN_RESTRICTED' : n === 'try_again_later' ? 'SCREEN_TRY_AGAIN_LATER' : null;
+}
+
+/** Sinal de bloqueio na página agora: a URL em /challenge/ (origem url) ou um aviso na tela (origem screen). */
+export function detectPageBlock(
+  doc: PageLike & Partial<RootLike>,
+  pathname: string | undefined,
+): { code: BlockCode; source: BlockSource } | null {
+  if (pathname !== undefined && detectBlockInPath(pathname)) return { code: 'CHALLENGE_URL', source: 'url' };
+  if (typeof doc.querySelectorAll !== 'function') return null;
+  const code = detectScreenBlock(doc as PageLike & RootLike);
+  return code ? { code, source: 'screen' } : null;
+}
+
+/** Resposta a CONTENT_STATUS (com o sinal de bloqueio da página, se houver: só código e origem). */
+export function answerStatus(doc: PageLike & Partial<RootLike>, pathname?: string): ContentStatus {
+  const block = detectPageBlock(doc, pathname);
+  return {
+    loggedIn: detectLoggedIn(doc),
+    visibility: doc.visibilityState === 'visible' ? 'visible' : 'hidden',
+    ...(block ? { block } : {}),
+  };
 }
 
 /** Chave global da guarda contra registro duplo do content script. */

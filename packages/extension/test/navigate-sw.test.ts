@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { handleRequest } from '../src/logic';
 import { CONTENT_STATUS, NAV_GO, NET_LIST } from '../src/messages';
 import { navigateTab } from '../src/navigate';
+import { LocalGuard } from '../src/local-guard';
+import type { GuardStorage } from '../src/local-guard';
+import { LOCAL_HARD_CAPS } from '@insta/shared';
 import type { BrowserApi, TabInfo } from '../src/tabs';
 
 const IG = 'https://www.instagram.com';
@@ -200,5 +203,57 @@ describe('navigate no service worker', () => {
     const b = new FakeNav({ delayMs: 10 });
     const res = await handleRequest({ type: 'request', id: 'r', method: 'navigate', params: { url: IG + '/explore/search/' } }, b);
     expect(res).toMatchObject({ ok: true, result: { method: 'click', pageId: PAGE_A } });
+  });
+});
+
+describe('navigate com a guarda local (rede de segurança)', () => {
+  function storage(): GuardStorage {
+    const data: Record<string, unknown> = {};
+    return { get: async (k) => data[k], set: async (k, v) => void (data[k] = JSON.parse(JSON.stringify(v))) };
+  }
+
+  it('com o bloqueio local ligado por um sinal, navigate recusa com BLOCKED sem agir na página', async () => {
+    const guard = new LocalGuard({ storage: storage() });
+    await guard.block('FEEDBACK_REQUIRED', 'network');
+    const b = new FakeNav();
+    const out = await navigateTab(b, { url: IG + '/perfil_inventado/' }, { ...fast, guard });
+    expect(out).toMatchObject({ ok: false, error: { code: 'BLOCKED', retryAt: expect.any(Number) } });
+    expect(navTypes(b)).toEqual([]);
+  });
+
+  it('passado o teto absoluto de page_view, LOCAL_CAP sem agir; cada navegação conta um page_view', async () => {
+    let now = Date.UTC(2026, 0, 15, 12);
+    const guard = new LocalGuard({ storage: storage(), now: () => now });
+    const b = new FakeNav();
+    b.tab.url = IG + '/explore/';
+    for (let i = 0; i < LOCAL_HARD_CAPS.page_view.perHour; i++) {
+      now += 1_000;
+      expect((await navigateTab(b, { url: IG + '/explore/' }, { ...fast, guard })).ok).toBe(true);
+    }
+    const out = await navigateTab(b, { url: IG + '/perfil_inventado/' }, { ...fast, guard });
+    expect(out).toMatchObject({ ok: false, error: { code: 'LOCAL_CAP' } });
+    expect(navTypes(b)).toEqual([]);
+  });
+
+  it('a aba já está em /challenge/: BLOCKED e o sinal CHALLENGE_URL antes de agir (nem conta page_view)', async () => {
+    const b = new FakeNav();
+    b.tab.url = IG + '/challenge/1/abc/';
+    const guard = new LocalGuard({ storage: storage() });
+    const seen: string[] = [];
+    const out = await navigateTab(b, { url: IG + '/perfil_inventado/' }, { ...fast, guard, onSignal: (c, s) => seen.push(c + '/' + s) });
+    expect(out).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
+    expect(seen).toEqual(['CHALLENGE_URL/url']);
+    expect(navTypes(b)).toEqual([]);
+    expect(await guard.check('page_view')).toEqual({ ok: true });
+  });
+
+  it('a aba cai em /challenge/ durante a navegação: BLOCKED e o sinal CHALLENGE_URL', async () => {
+    const b = new FakeNav({ hasLink: false, delayMs: 20 });
+    const seen: string[] = [];
+    const p = navigateTab(b, { url: IG + '/perfil_inventado/', timeoutMs: 5_000 }, { ...fast, onSignal: (c, s) => seen.push(c + '/' + s) });
+    setTimeout(() => (b.tab.url = IG + '/challenge/1/abc/'), 15);
+    const out = await p;
+    expect(out).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
+    expect(seen).toEqual(['CHALLENGE_URL/url']);
   });
 });

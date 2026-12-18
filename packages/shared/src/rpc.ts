@@ -26,8 +26,8 @@ export type RpcResponse<T = unknown> = RpcOk<T> | RpcErr;
 export function rpcOk<T>(result: T): RpcOk<T> {
   return { ok: true, result };
 }
-export function rpcErr(code: string, message: string): RpcErr {
-  return { ok: false, error: { code, message } };
+export function rpcErr(code: string, message: string, extra: { retryAt?: number } = {}): RpcErr {
+  return { ok: false, error: { code, message, ...(extra.retryAt !== undefined ? { retryAt: extra.retryAt } : {}) } };
 }
 
 /** GET /health: sem token e sem dados, só se o daemon está no ar e se a extensão está conectada. */

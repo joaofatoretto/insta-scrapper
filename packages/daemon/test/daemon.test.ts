@@ -1,12 +1,12 @@
 import http from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ErrorCode, Method, PROTOCOL_VERSION } from '@insta/shared';
-import { createDaemon, httpStatusFor } from '../src/index';
+import { BREAKER_RESET_CONFIRM, ErrorCode, Method, PROTOCOL_VERSION } from '@insta/shared';
+import { createDaemon, governorStatePath, httpStatusFor, resolveGovernorConfig } from '../src/index';
 import {
-  FakeExtensionError, TEST_ORIGIN, connectExtensionSocket, connectFakeExtension, httpRequest, rpcCall, startTestDaemon,
+  FakeExtensionError, TEST_ORIGIN, connectExtensionSocket, connectFakeExtension, httpRequest, rpcCall, startTestDaemon, testGovernorConfig, TEST_EPOCH, FakeClock,
 } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
 
@@ -29,12 +29,13 @@ describe('ambiente de teste', () => {
     expect(s.port).not.toBe(47822);
     expect(s.port).toBeGreaterThan(0);
     expect(s.configDir.startsWith(join(homedir(), '.config'))).toBe(false);
+    expect(s.dataDir.startsWith(join(homedir(), '.local'))).toBe(false);
     expect(existsSync(join(s.configDir, 'token'))).toBe(true);
     expect(s.token).toMatch(/^[0-9a-f]{64}$/);
   });
   it('reaproveita o token da mesma pasta', async () => {
     const s = await start();
-    const again = createDaemon({ port: 0, configDir: s.configDir, extensionId: 'a'.repeat(32) });
+    const again = createDaemon({ port: 0, configDir: s.configDir, dataDir: s.dataDir, extensionId: 'a'.repeat(32) });
     expect(again.token).toBe(s.token);
     await again.close();
   });
@@ -145,14 +146,14 @@ describe('métodos', () => {
     const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { ig_status: () => ({ ...TAB, title: 'descartado' }) } });
     const r = await rpcCall(s.port, s.token, Method.ig_status);
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ ok: true, result: { extensionConnected: true, ...TAB } });
+    expect(r.json).toEqual({ ok: true, result: { extensionConnected: true, ...TAB, breaker: { open: false } } });
     expect(ext.requests).toEqual([{ type: 'request', id: expect.any(String), method: 'ig_status', params: {} }]);
   });
   it('ig_status sem extensão: estado com extensionConnected false', async () => {
     const s = await start();
     const r = await rpcCall(s.port, s.token, Method.ig_status);
     expect(r.status).toBe(200);
-    expect(r.json.result).toEqual({ extensionConnected: false, tabOpen: false, loggedIn: false, url: null, visible: false });
+    expect(r.json.result).toEqual({ extensionConnected: false, tabOpen: false, loggedIn: false, url: null, visible: false, breaker: { open: false } });
   });
   it('ig_status: erro da extensão (NO_IG_TAB) chega ao chamador com 200', async () => {
     const s = await start();
@@ -501,6 +502,43 @@ describe('navigate', () => {
     expect(ext.requests).toHaveLength(0);
   });
 
+  it('navigate é recusado com BUDGET_EXHAUSTED depois de gasto o orçamento de page_view; a extensão nunca recebe o navigate recusado', async () => {
+    const s = await start({ governorConfig: resolveGovernorConfig({ classes: { page_view: { perHour: 2, perDay: 2 } } }, testGovernorConfig()) });
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => RESULT } });
+    const url = 'https://www.instagram.com/perfil_inventado/';
+    for (let i = 0; i < 2; i++) expect((await rpcCall(s.port, s.token, Method.navigate, { url })).json).toEqual({ ok: true, result: RESULT });
+    const r = await rpcCall(s.port, s.token, Method.navigate, { url });
+    expect(r.status).toBe(200);
+    expect(r.json.ok).toBe(false);
+    expect(r.json.error.code).toBe(ErrorCode.BUDGET_EXHAUSTED);
+    // Relógio dos testes: offsetClock a partir de TEST_EPOCH; o teto do dia libera 24 h depois da primeira licença.
+    expect(r.json.error.retryAt).toBeGreaterThanOrEqual(TEST_EPOCH + 86_400_000);
+    expect(r.json.error.retryAt).toBeLessThan(TEST_EPOCH + 86_400_000 + 60_000);
+    expect(r.json.error.message).toContain(new Date(r.json.error.retryAt).toISOString());
+    expect(ext.requests).toHaveLength(2);
+    expect(s.daemon.governor.limits().classes.page_view.hour).toEqual({ used: 2, limit: 2, remaining: 0 });
+    expect(s.logs.join('\n')).toContain('rpc navigate -> BUDGET_EXHAUSTED');
+    expect(s.logs.join('\n')).not.toContain('perfil_inventado');
+    // O estado do governador fica na pasta de dados (temporária) e não guarda a URL.
+    expect(readFileSync(governorStatePath(s.dataDir), 'utf8')).not.toContain('perfil_inventado');
+  });
+
+  it('navigate sem extensão conectada: EXTENSION_NOT_CONNECTED sem gastar orçamento de page_view', async () => {
+    const s = await start();
+    const r = await rpcCall(s.port, s.token, Method.navigate, { url: 'https://www.instagram.com/' });
+    expect(r.json.error.code).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
+    expect(s.daemon.governor.limits().classes.page_view.day.used).toBe(0);
+  });
+
+  it('navigate fora do horário ativo: OUTSIDE_ACTIVE_HOURS com retryAt, sem chegar à extensão', async () => {
+    // offsetClock dos testes começa ao meio-dia UTC: uma janela 02:00–03:00 UTC está fechada.
+    const s = await start({ governorConfig: resolveGovernorConfig({ activeHours: { start: '02:00', end: '03:00', timeZone: 'UTC' } }, testGovernorConfig()) });
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => RESULT } });
+    const r = await rpcCall(s.port, s.token, Method.navigate, { url: 'https://www.instagram.com/' });
+    expect(r.json.error).toMatchObject({ code: ErrorCode.OUTSIDE_ACTIVE_HOURS, retryAt: Date.UTC(2026, 0, 16, 2) });
+    expect(ext.requests).toHaveLength(0);
+  });
+
   it('resultado fora do formato: 502; TIMEOUT da extensão chega ao chamador', async () => {
     const s = await start();
     await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => ({ ...RESULT, method: 'teleporte' }) } });
@@ -519,3 +557,251 @@ describe('navigate', () => {
     }
   });
 });
+
+describe('disjuntor (sessão 1.4)', () => {
+  const PAGE = '0123456789abcdef0123456789abcdef';
+  const NAV_RESULT = { method: 'click', ms: 420, totalMs: 2_100, pageId: PAGE };
+  // Resposta simulada de bloqueio (inventada): o formato que a arquitetura documenta.
+  const BLOCKED_ENTRY = {
+    seq: 7,
+    kind: 'fetch',
+    method: 'POST',
+    url: 'https://www.instagram.com/api/v1/web/likes/123/like/',
+    status: 400,
+    startedAt: 10,
+    endedAt: 20,
+    body: '{"message":"feedback_required","spam":true,"status":"fail"}',
+  };
+  const STATS = { count: 1, bytes: 200, dropped: 0, rejected: 0, skipped: 0, invalid: 0 };
+  const URL_OK = 'https://www.instagram.com/perfil_inventado/';
+
+  it('feedback_required simulado abre o disjuntor e a próxima ação devolve BLOCKED (via net_wait)', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: {
+        net_wait: () => ({ pageId: PAGE, entry: BLOCKED_ENTRY }),
+        navigate: () => NAV_RESULT,
+        ig_status: () => TAB,
+      },
+    });
+    // O resultado de net_wait sai como veio: o daemon só olha.
+    const w = await rpcCall(s.port, s.token, Method.net_wait, { filter: { path: '/api/v1/' } });
+    expect(w.json).toEqual({ ok: true, result: { pageId: PAGE, entry: BLOCKED_ENTRY } });
+    const r = await rpcCall(s.port, s.token, Method.navigate, { url: URL_OK });
+    expect(r.status).toBe(200);
+    expect(r.json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(r.json.error.message).toContain('FEEDBACK_REQUIRED');
+    expect(r.json.error.retryAt).toBe(s.daemon.breaker.snapshot().closesAt);
+    expect(ext.requests.map((q) => q.method)).toEqual(['net_wait']);
+    const st = await rpcCall(s.port, s.token, Method.ig_status);
+    expect(st.json.result.breaker).toMatchObject({ open: true, code: 'FEEDBACK_REQUIRED', source: 'network' });
+    expect(st.json.result.breaker.closesAt - st.json.result.breaker.openedAt).toBe(24 * 3_600_000);
+    expect(s.logs.join('\n')).toMatch(/disjuntor aberto: FEEDBACK_REQUIRED \(network\) até /);
+    expect(s.logs.join('\n')).not.toContain('perfil_inventado');
+  });
+
+  it('feedback_required simulado numa entrada de net_responses também abre o disjuntor', async () => {
+    const s = await start();
+    const normal = { ...BLOCKED_ENTRY, seq: 6, status: 200, body: '{"status":"ok","comments":[{"text":"feedback_required"}]}' };
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { net_responses: () => ({ pageId: PAGE, entries: [normal], nextSeq: 6, truncated: false, missed: 0, stats: STATS }), navigate: () => NAV_RESULT },
+    });
+    await rpcCall(s.port, s.token, Method.net_responses);
+    // Comentário com a palavra, aninhado: não dispara.
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+    await ext.ws.close();
+    await ext.closed;
+    const ext2 = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { net_responses: () => ({ pageId: PAGE, entries: [normal, BLOCKED_ENTRY], nextSeq: 7, truncated: false, missed: 0, stats: STATS }), navigate: () => NAV_RESULT },
+    });
+    const r = await rpcCall(s.port, s.token, Method.net_responses);
+    expect(r.json.result.entries).toHaveLength(2);
+    expect(s.daemon.breaker.snapshot()).toMatchObject({ open: true, code: 'FEEDBACK_REQUIRED' });
+    expect((await rpcCall(s.port, s.token, Method.navigate, { url: URL_OK })).json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(ext2.requests.map((q) => q.method)).toEqual(['net_responses']);
+  });
+
+  it('mensagem signal da extensão (protocolo 2) abre o disjuntor; navigate recusado sem chegar à extensão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => NAV_RESULT } });
+    ext.send({ type: 'signal', code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen', at: TEST_EPOCH });
+    await waitUntil(() => s.daemon.breaker.snapshot().open);
+    expect(s.daemon.breaker.snapshot()).toMatchObject({ open: true, code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen' });
+    expect((await rpcCall(s.port, s.token, Method.navigate, { url: URL_OK })).json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(ext.requests).toHaveLength(0);
+    expect(s.logs).toContain('sinal de bloqueio da extensão: SCREEN_TRY_AGAIN_LATER (screen)');
+  });
+
+  it('signal inválido (código desconhecido, campo faltando) fecha o socket como outra mensagem inválida', async () => {
+    const s = await start();
+    for (const bad of [
+      { type: 'signal', code: 'INVENTADO', source: 'screen', at: 1 },
+      { type: 'signal', code: 'HTTP_429', source: 'dom', at: 1 },
+      { type: 'signal', code: 'HTTP_429', source: 'network' },
+    ]) {
+      const ext = await connectFakeExtension(s.port, { token: s.token });
+      ext.send(bad);
+      expect(await ext.closed).toBe(1008);
+    }
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+  });
+
+  it('versão antiga do protocolo (1) é recusada com 4003', async () => {
+    const s = await start();
+    expect(PROTOCOL_VERSION).toBe('2');
+    const c = await connectExtensionSocket(s.port);
+    c.send({ type: 'auth', token: s.token, version: '1' });
+    expect(await c.closed).toBe(4003);
+  });
+
+  it('ig_status: aviso na tela (block) ou URL /challenge/ abrem o disjuntor; o resultado mostra o disjuntor e não leva o block', async () => {
+    const s = await start();
+    await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { ig_status: () => ({ ...TAB, block: { code: 'SCREEN_RESTRICTED', source: 'screen' } }) },
+    });
+    const r = await rpcCall(s.port, s.token, Method.ig_status);
+    expect(r.json.result).toEqual({ extensionConnected: true, ...TAB, breaker: expect.objectContaining({ open: true, code: 'SCREEN_RESTRICTED' }) });
+    expect(r.json.result.block).toBeUndefined();
+
+    const s2 = await startTestDaemon();
+    try {
+      await connectFakeExtension(s2.port, { token: s2.token, handlers: { ig_status: () => ({ ...TAB, url: 'https://www.instagram.com/challenge/1/x/' }) } });
+      const r2 = await rpcCall(s2.port, s2.token, Method.ig_status);
+      expect(r2.json.result.breaker).toMatchObject({ open: true, code: 'CHALLENGE_URL', source: 'url' });
+    } finally {
+      await s2.close();
+    }
+  });
+
+  it('ig_status sem extensão também mostra o disjuntor aberto', async () => {
+    const s = await start();
+    s.daemon.breaker.trip({ code: 'HTTP_429', source: 'network' });
+    const r = await rpcCall(s.port, s.token, Method.ig_status);
+    expect(r.json.result).toMatchObject({ extensionConnected: false, breaker: { open: true, code: 'HTTP_429', source: 'network' } });
+  });
+
+  it('breaker_reset: exige a confirmação; fecha o disjuntor e pede à extensão o local_guard_reset', async () => {
+    const s = await start();
+    s.daemon.breaker.trip({ code: 'HTTP_429', source: 'network' });
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { local_guard_reset: () => ({ cleared: true, wasBlocked: true }), navigate: () => NAV_RESULT },
+    });
+    for (const params of [undefined, {}, { confirm: 'sim' }, { confirm: BREAKER_RESET_CONFIRM, extra: 1 }]) {
+      expect((await rpcCall(s.port, s.token, Method.breaker_reset, params)).json.error.code).toBe('BAD_REQUEST');
+    }
+    expect(s.daemon.breaker.snapshot().open).toBe(true);
+    const st = await rpcCall(s.port, s.token, Method.breaker_status);
+    expect(st.json.result).toEqual({ breaker: expect.objectContaining({ open: true, code: 'HTTP_429' }), recentOpens: 1 });
+    const r = await rpcCall(s.port, s.token, Method.breaker_reset, { confirm: BREAKER_RESET_CONFIRM });
+    expect(r.json).toEqual({ ok: true, result: { wasOpen: true, localGuardCleared: true } });
+    expect(ext.requests.map((q) => q.method)).toEqual(['local_guard_reset']);
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+    expect((await rpcCall(s.port, s.token, Method.navigate, { url: URL_OK })).json.ok).toBe(true);
+  });
+
+  it('breaker_reset sem extensão: fecha e avisa que o bloqueio local não foi limpo', async () => {
+    const s = await start();
+    s.daemon.breaker.trip({ code: 'HTTP_429', source: 'network' });
+    const r = await rpcCall(s.port, s.token, Method.breaker_reset, { confirm: BREAKER_RESET_CONFIRM });
+    expect(r.json.result).toEqual({ wasOpen: true, localGuardCleared: false });
+  });
+
+  it('daemon.breaker.onOpen: o gancho dos jobs é chamado quando um sinal chega pela rede', async () => {
+    const s = await start();
+    const seen: string[] = [];
+    s.daemon.breaker.onOpen((cause) => seen.push(cause.code + '/' + cause.source));
+    const ext = await connectFakeExtension(s.port, { token: s.token });
+    ext.send({ type: 'signal', code: 'HTTP_429', source: 'network', at: TEST_EPOCH });
+    await waitUntil(() => seen.length > 0);
+    expect(seen).toEqual(['HTTP_429/network']);
+  });
+
+  it('resposta de bloqueio antiga no buffer não reabre o disjuntor depois do reset nem do fechamento pelo prazo (cada pageId/seq uma vez)', async () => {
+    const clock = new FakeClock();
+    const s = await start({ clock });
+    const batch = { pageId: PAGE, entries: [{ ...BLOCKED_ENTRY, endedAt: clock.now() - 1_000, startedAt: clock.now() - 2_000 }], nextSeq: 7, truncated: false, missed: 0, stats: STATS };
+    await connectFakeExtension(s.port, { token: s.token, handlers: { net_responses: () => batch } });
+    await rpcCall(s.port, s.token, Method.net_responses);
+    expect(s.daemon.breaker.snapshot().open).toBe(true);
+    await rpcCall(s.port, s.token, Method.breaker_reset, { confirm: BREAKER_RESET_CONFIRM });
+    await rpcCall(s.port, s.token, Method.net_responses);
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+    // Abre de novo por uma resposta nova (seq 8) e fecha pelo prazo; o buffer inteiro de novo não reabre.
+    const fresh = { ...batch, entries: [...batch.entries, { ...BLOCKED_ENTRY, seq: 8, startedAt: clock.now(), endedAt: clock.now() }], nextSeq: 8 };
+    batch.entries = fresh.entries;
+    await rpcCall(s.port, s.token, Method.net_responses);
+    const { closesAt, open } = s.daemon.breaker.snapshot();
+    expect(open).toBe(true);
+    expect(closesAt! - clock.now()).toBe(36 * 3_600_000);
+    clock.setNow(closesAt!);
+    await rpcCall(s.port, s.token, Method.net_responses);
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+    expect(s.daemon.breaker.recentOpens()).toBe(2);
+  });
+
+  it('depois de reiniciar o daemon (memória das vistas perdida), uma resposta de antes do reset continua sem reabrir', async () => {
+    const clock = new FakeClock();
+    const a = await startTestDaemon({ clock });
+    const dataDir = a.dataDir;
+    try {
+      a.daemon.breaker.trip({ code: 'FEEDBACK_REQUIRED', source: 'network' });
+      clock.setNow(clock.now() + 3_600_000);
+      a.daemon.breaker.reset();
+    } finally {
+      await a.daemon.close();
+    }
+    const s = await start({ clock, dataDir });
+    const old = { ...BLOCKED_ENTRY, startedAt: clock.now() - 3_000_000, endedAt: clock.now() - 2_900_000 };
+    await connectFakeExtension(s.port, { token: s.token, handlers: { net_wait: () => ({ pageId: PAGE, entry: old }) } });
+    await rpcCall(s.port, s.token, Method.net_wait, { filter: {} });
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+    await s.close();
+    td = undefined;
+    for (const d of [dataDir, a.configDir]) rmSync(d, { recursive: true, force: true });
+  });
+
+  it('sinal que saiu da fila da extensão (queued) e é de antes do reset é ignorado; sinal ao vivo com hora antiga abre (relógio do Windows atrás)', async () => {
+    const clock = new FakeClock();
+    const s = await start({ clock });
+    s.daemon.breaker.trip({ code: 'HTTP_429', source: 'network' });
+    clock.setNow(clock.now() + 3_600_000);
+    s.daemon.breaker.reset();
+    const ext = await connectFakeExtension(s.port, { token: s.token });
+    ext.send({ type: 'signal', code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen', at: clock.now() - 600_000, queued: true });
+    await rpcCall(s.port, s.token, Method.ping);
+    await waitUntil(() => s.logs.some((l) => l.startsWith('sinal antigo ignorado')));
+    expect(s.daemon.breaker.snapshot()).toEqual({ open: false });
+    ext.send({ type: 'signal', code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen', at: clock.now() - 600_000 });
+    await waitUntil(() => s.daemon.breaker.snapshot().open);
+  });
+
+  it('falha ao gravar o estado do disjuntor num sinal da extensão: o daemon segue no ar e o disjuntor abre em memória', async () => {
+    const s = await start();
+    mkdirSync(join(s.dataDir, 'state', 'breaker.json'), { recursive: true });
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { navigate: () => ({ method: 'click', ms: 1, totalMs: 1, pageId: PAGE }) } });
+    ext.send({ type: 'signal', code: 'HTTP_429', source: 'network', at: TEST_EPOCH });
+    await waitUntil(() => s.daemon.breaker.snapshot().open);
+    expect((await rpcCall(s.port, s.token, Method.ping)).json.ok).toBe(true);
+    expect((await rpcCall(s.port, s.token, Method.navigate, { url: URL_OK })).json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(s.logs).toContain('disjuntor: falha ao gravar o estado (EISDIR)');
+  });
+
+  it('o estado do disjuntor fica na pasta de dados (temporária nos testes)', async () => {
+    const s = await start();
+    s.daemon.breaker.trip({ code: 'SPAM', source: 'network' });
+    expect(existsSync(join(s.dataDir, 'state', 'breaker.json'))).toBe(true);
+  });
+});
+
+async function waitUntil(cond: () => boolean, ms = 3_000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > until) throw new Error('condição não atingida a tempo');
+    await sleep(10);
+  }
+}

@@ -2,6 +2,8 @@
 // Sem zod: este arquivo entra no content script.
 import { NET_BATCH_MAX_BYTES, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN } from '@insta/shared/constants';
 import type { NetFilter } from '@insta/shared';
+import { isBlockCode, isBlockSource } from '@insta/shared/block';
+import type { BlockCode, BlockSource } from '@insta/shared/block';
 import { parseNetFilter } from './net-validate';
 
 /** service worker -> content script: estado da aba (logada? visível?). */
@@ -18,22 +20,47 @@ export const NET_LIST = 'insta:netList';
 export const NET_WAIT = 'insta:netWait';
 /** service worker -> content script: navegar até uma URL (link visível ou location). */
 export const NAV_GO = 'insta:navigate';
+/** content script -> service worker: sinal de bloqueio visto na página (só código e origem). */
+export const BLOCK_SIGNAL = 'insta:blockSignal';
 /** Alarme que acorda o service worker para reconectar (setTimeout não acorda um worker parado). */
 export const RECONNECT_ALARM = 'insta-reconnect';
 
-/** Resposta do content script a CONTENT_STATUS: só dois fatos, nenhum conteúdo da página. */
+/** Resposta do content script a CONTENT_STATUS: dois fatos e, se houver, um sinal de bloqueio; nenhum conteúdo da página. */
 export interface ContentStatus {
   loggedIn: boolean;
   visibility: 'visible' | 'hidden';
+  /** Sinal de bloqueio visto agora na página (URL em /challenge/ ou aviso na tela). */
+  block?: { code: BlockCode; source: BlockSource };
 }
 
-/** Valida a resposta do content script; null se vier fora do formato. Campos extras são descartados. */
+/** Sinal de bloqueio { code, source } válido, ou null. */
+export function parseBlockFields(raw: unknown): { code: BlockCode; source: BlockSource } | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { code, source } = raw as { code?: unknown; source?: unknown };
+  return isBlockCode(code) && isBlockSource(source) ? { code, source } : null;
+}
+
+/** Valida a resposta do content script; null se vier fora do formato. Campos extras são descartados (e um block inválido). */
 export function parseContentStatus(raw: unknown): ContentStatus | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { loggedIn, visibility } = raw as { loggedIn?: unknown; visibility?: unknown };
+  const { loggedIn, visibility, block } = raw as { loggedIn?: unknown; visibility?: unknown; block?: unknown };
   if (typeof loggedIn !== 'boolean') return null;
   if (visibility !== 'visible' && visibility !== 'hidden') return null;
-  return { loggedIn, visibility };
+  const b = parseBlockFields(block);
+  return { loggedIn, visibility, ...(b ? { block: b } : {}) };
+}
+
+export interface BlockSignalRequest {
+  type: typeof BLOCK_SIGNAL;
+  code: BlockCode;
+  source: BlockSource;
+}
+
+/** Valida a mensagem de sinal do content script; null se fora do formato ou com código desconhecido. */
+export function parseBlockSignalMessage(raw: unknown): BlockSignalRequest | null {
+  if (typeof raw !== 'object' || raw === null || (raw as { type?: unknown }).type !== BLOCK_SIGNAL) return null;
+  const b = parseBlockFields(raw);
+  return b ? { type: BLOCK_SIGNAL, ...b } : null;
 }
 
 /** Cursor recebido do service worker: seq e pageId (pageId de outra página zera o cursor). */

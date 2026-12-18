@@ -101,6 +101,45 @@ export function navigableUrl(raw: string): string | null {
   return u.href;
 }
 
+/** Tipos de página do Instagram, sem dados: é o alvo que o governador registra num page_view (nunca a URL, que leva handles). */
+export const PAGE_ROUTES = [
+  'home', 'profile', 'post', 'reel', 'reels', 'explore', 'tag', 'location', 'direct', 'stories', 'search', 'accounts', 'other',
+] as const;
+export type PageRoute = (typeof PAGE_ROUTES)[number];
+
+/** Seções do perfil que vêm depois do handle (/handle/tagged/ etc.). */
+const PROFILE_TABS: readonly string[] = ['tagged', 'reels', 'followers', 'following', 'saved', 'featured'];
+
+/** Tipo de página de uma URL do Instagram (só pelo formato do caminho; o handle nunca sai daqui). URL ilegível = 'other'. */
+export function pageRouteOf(url: string): PageRoute {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return 'other';
+  }
+  const segs = u.pathname.split('/').filter((s) => s !== '').map((s) => s.toLowerCase());
+  const [a, b, c] = segs;
+  if (a === undefined) return 'home';
+  if (a === 'p' || a === 'tv') return b !== undefined ? 'post' : 'other';
+  if (a === 'reel') return b !== undefined ? 'reel' : 'reels';
+  if (a === 'reels') return b !== undefined ? 'reel' : 'reels';
+  if (a === 'explore') {
+    if (b === 'tags') return 'tag';
+    if (b === 'locations') return 'location';
+    if (b === 'search') return 'search';
+    return 'explore';
+  }
+  if (a === 'direct') return 'direct';
+  if (a === 'stories') return 'stories';
+  if (a === 'accounts') return 'accounts';
+  if (/^[a-z0-9._]{1,30}$/.test(a)) {
+    if (b === undefined || (PROFILE_TABS.includes(b) && c === undefined)) return 'profile';
+    if ((b === 'p' || b === 'reel') && c !== undefined) return b === 'p' ? 'post' : 'reel';
+  }
+  return 'other';
+}
+
 function normPath(pathname: string): string {
   const p = pathname.replace(/\/+$/, '');
   return p === '' ? '/' : p;
