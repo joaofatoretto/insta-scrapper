@@ -80,16 +80,21 @@ sequenceDiagram
     autonumber
     participant C as Caller (net-probe today, tools next)
     participant D as Daemon
-    participant E as Extension
+    participant E as Extension (service worker)
     participant P as Instagram tab
     C->>D: POST /rpc navigate (Bearer token)
     D->>E: navigate to a profile URL
     E->>P: pause, click a visible link (or set location), pause
     P->>P: the page fetches its own JSON
-    Note over P: the main-world hook copies the response<br/>into the tab buffer, untouched
-    C->>D: POST /rpc net_wait (path filter)
-    D->>E: net_wait
-    E-->>D: captured entry
+    Note over P: the main-world hook copies each response<br/>into the tab's buffer, untouched
+    P-->>E: new URL loaded
+    E-->>D: navigated (how, time taken)
+    D-->>C: {ok:true, result}
+    C->>D: POST /rpc net_responses (or net_wait with a filter)
+    D->>E: net_responses
+    E->>P: content script: read the buffer
+    P-->>E: captured responses
+    E-->>D: responses (batches up to 3 MiB)
     D-->>C: {ok:true, result}
     Note over C: net-probe writes only the shape<br/>(keys, types, list sizes), never values
 ```

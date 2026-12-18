@@ -77,16 +77,21 @@ sequenceDiagram
     autonumber
     participant C as Quem chama (hoje o net-probe, depois as tools)
     participant D as Daemon
-    participant E as Extensão
+    participant E as Extensão (service worker)
     participant P as Aba do Instagram
     C->>D: POST /rpc navigate (Bearer token)
     D->>E: navigate para a URL de um perfil
     E->>P: pausa, clica num link visível (ou usa location), pausa
     P->>P: a página baixa o próprio JSON
-    Note over P: o hook do main world copia a resposta<br/>para o buffer da aba, sem alterá-la
-    C->>D: POST /rpc net_wait (filtro por caminho)
-    D->>E: net_wait
-    E-->>D: resposta capturada
+    Note over P: o hook do main world copia cada resposta<br/>para o buffer da aba, sem alterá-la
+    P-->>E: nova URL carregada
+    E-->>D: navegou (como, quanto tempo)
+    D-->>C: {ok:true, result}
+    C->>D: POST /rpc net_responses (ou net_wait com filtro)
+    D->>E: net_responses
+    E->>P: content script: lê o buffer
+    P-->>E: respostas capturadas
+    E-->>D: respostas (lotes de até 3 MiB)
     D-->>C: {ok:true, result}
     Note over C: o net-probe grava só a forma<br/>(chaves, tipos, tamanhos de lista), nunca valores
 ```
