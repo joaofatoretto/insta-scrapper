@@ -4,7 +4,10 @@ import { type Obj, type ParseResult, Reader, join, kindOf, mapItems } from './re
 import {
   type PostSpec, type UserSpec, FRIENDSHIP_FULL, USER_BASE, readComment, readGraphqlComment, readPost, readUser, readUserItem,
 } from './entities';
-import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, Page, Post, TopSearch, User } from './models';
+import type {
+  ChildCommentPage, Comment, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, TopSearchHashtag, TopSearchUser, User,
+} from './models';
+import { parseApproxCount } from './approx';
 
 /** Roda o parser e garante que nada escapa: uma exceção inesperada vira value null e um aviso. */
 function safe<T>(fn: (r: Reader) => T | null): ParseResult<T> {
@@ -274,22 +277,78 @@ export function parseChildComments(json: unknown): ParseResult<ChildCommentPage>
   });
 }
 
-/** PolarisSearchBoxRefetchableQuery (caixa Pesquisar) → data.xdt_api__v1__fbsearch__topsearch_connection. */
+/** Tipo do texto de contexto que traz a contagem de seguidores ("12,3 mi seguidores"); os outros não viram número. */
+export const FOLLOW_COUNT_SNIPPET = 'typeahead_follow_count';
+
+/** Ordem de position (sem position no fim), estável. */
+function byPosition<T extends { position: number | null }>(list: T[]): T[] {
+  return list
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => (a.x.position ?? Number.MAX_SAFE_INTEGER) - (b.x.position ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
+    .map((e) => e.x);
+}
+
+/**
+ * PolarisSearchBoxRefetchableQuery (caixa Pesquisar) → data.xdt_api__v1__fbsearch__topsearch_connection. Usuários em ordem de
+ * position, com a contagem aproximada de seguidores quando o contexto é do tipo FOLLOW_COUNT_SNIPPET (o texto em si nunca sai
+ * daqui: o de seguidores em comum nomeia terceiros). Hashtags (texto começando com '#', sessão 2.4): nome, media_count e
+ * position; o id delas é um número JSON acima do inteiro seguro (perde dígitos no JSON.parse) e não é lido. places[]: só o
+ * tamanho (forma nunca observada; lista não vazia gera aviso).
+ */
 export function parseTopSearch(json: unknown): ParseResult<TopSearch> {
   return safe((r) => {
     const { node, path } = gqlRoot(r, json, 'xdt_api__v1__fbsearch__topsearch_connection');
     const users = r.arr(node, 'users', path, 'req');
     if (users === null) return null;
-    const count = (key: string): number | null => {
-      const list = r.arr(node, key, path, 'req');
-      // Itens nunca observados (sempre vazios na sondagem): avisa para mapear, sem ler.
-      if (list !== null && list.length > 0) r.warn(join(path, key) + '[0]', 'não mapeado', kindOf(list[0]));
-      return list === null ? null : list.length;
-    };
+    const up = join(path, 'users');
+    const userItems = mapItems(users, up, (u, p): TopSearchUser | null => {
+      const item = r.item(u, p);
+      const o = r.obj(item, 'user', p, 'req');
+      const user = readUser(r, o, join(p, 'user'), USER_BASE);
+      if (user === null) return null;
+      const snippet = r.str(o, 'search_social_context_snippet_type', join(p, 'user'), 'opt');
+      const context = r.str(o, 'search_social_context', join(p, 'user'), 'opt');
+      return { position: r.num(item, 'position', p, 'opt'), user, followersApprox: snippet === FOLLOW_COUNT_SNIPPET ? parseApproxCount(context) : null };
+    });
+    const hashtags = r.arr(node, 'hashtags', path, 'req');
+    const hp = join(path, 'hashtags');
+    const tagItems = mapItems(hashtags, hp, (h, p): TopSearchHashtag | null => {
+      const item = r.item(h, p);
+      const tag = r.obj(item, 'hashtag', p, 'req');
+      const tp = join(p, 'hashtag');
+      const raw = r.str(tag, 'name', tp, 'req');
+      if (raw === null) return null;
+      const name = raw.startsWith('#') ? raw.slice(1) : raw;
+      if (name === '') return null;
+      return { name, mediaCount: r.num(tag, 'media_count', tp, 'opt'), position: r.num(item, 'position', p, 'opt') };
+    });
+    const places = r.arr(node, 'places', path, 'req');
+    // Itens nunca observados (sempre vazios): avisa para mapear, sem ler.
+    if (places !== null && places.length > 0) r.warn(join(path, 'places') + '[0]', 'não mapeado', kindOf(places[0]));
     return {
-      users: mapItems(users, join(path, 'users'), (u, p) => readUser(r, r.obj(r.item(u, p), 'user', p, 'req'), join(p, 'user'), USER_BASE)),
-      hashtagCount: count('hashtags'),
-      placeCount: count('places'),
+      users: byPosition(userItems),
+      hashtags: byPosition(tagItems),
+      hashtagCount: hashtags === null ? null : hashtags.length,
+      placeCount: places === null ? null : places.length,
     };
+  });
+}
+
+/**
+ * PolarisHashtagHeaderActionButtonsQuery (vem com toda página de resultados /explore/search/keyword/, sessão 2.4) →
+ * data.fetch__XDTTagInfo: { id } numa hashtag que existe; null numa palavra comum (e, supõe-se, numa hashtag inexistente,
+ * escondida ou bloqueada). Chave ausente = value null e aviso.
+ */
+export function parseHashtagHeader(json: unknown): ParseResult<HashtagHeader> {
+  return safe((r) => {
+    const data = r.obj(r.root(json), 'data', '', 'req');
+    if (data === null) return null;
+    if (!Object.hasOwn(data, 'fetch__XDTTagInfo')) {
+      r.warn('data.fetch__XDTTagInfo', 'object|null', 'missing');
+      return null;
+    }
+    const info = r.obj(data, 'fetch__XDTTagInfo', 'data', 'nullable');
+    if (info !== null) r.id(info, 'id', 'data.fetch__XDTTagInfo', 'req');
+    return { tagFound: info !== null };
   });
 }

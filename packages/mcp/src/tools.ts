@@ -36,6 +36,15 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.PROFILE_UNAVAILABLE]:
     'O perfil abriu sem os dados e sem o aviso de página inexistente (restrição de idade, bloqueio pelo dono ou outro motivo): ' +
     'confira na aba do Instagram; o código não diz qual.',
+  [ErrorCode.NO_SEARCH_BOX]: 'Nenhuma caixa de busca visível na aba: abra https://www.instagram.com/explore/ e tente de novo.',
+  [ErrorCode.EMPTY]: 'A busca não trouxe resultados: confira o texto (outra grafia, menos palavras) ou o kind pedido.',
+  [ErrorCode.HASHTAG_UNAVAILABLE]:
+    'A página da hashtag veio sem nenhuma mídia e o Instagram não reconheceu a tag: ela não existe, está escondida ou foi bloqueada ' +
+    '(a página não diz qual). Confira a grafia.',
+  [ErrorCode.SEARCH_UNAVAILABLE]:
+    'A busca não respondeu a tempo (a caixa de busca não respondeu ao texto completo, ou a página de resultados abriu sem a 1ª ' +
+    'página): confira a aba do Instagram (visível, sem aviso na tela) e chame ig_search de novo em alguns minutos (este resultado ' +
+    'nunca vale como cache).',
   [ErrorCode.POST_UNAVAILABLE]:
     'O post abriu sem os dados e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ' +
     'ou outro motivo): tente de novo mais tarde (get_post lê outra vez) ou confira na aba do Instagram.',

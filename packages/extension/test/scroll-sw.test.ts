@@ -198,10 +198,12 @@ describe('scroll com a guarda local e o desafio de segurança', () => {
 
 describe('scroll na página errada', () => {
   it('a aba fora da lista pedida: WRONG_PAGE sem rolar nem contar na guarda local', async () => {
-    const cases: [string, 'profile_grid' | 'profile_reels'][] = [
+    const cases: [string, 'profile_grid' | 'profile_reels' | 'search_results'][] = [
       ['/conta_exemplo/reels/', 'profile_grid'], ['/conta_exemplo/', 'profile_reels'], ['/conta_exemplo/tagged/', 'profile_grid'],
       ['/p/EXEMPLO01/', 'profile_grid'], ['/conta_exemplo/p/EXEMPLO01/', 'profile_reels'], ['/', 'profile_grid'], ['/explore/', 'profile_reels'],
       ['/reels/EXEMPLO01/', 'profile_reels'],
+      ['/explore/', 'search_results'], ['/explore/search/', 'search_results'], ['/explore/tags/exemplo/', 'search_results'],
+      ['/conta_exemplo/', 'search_results'], ['/explore/search/keyword/?q=bolo', 'profile_grid'],
     ];
     for (const [path, target] of cases) {
       const b = new FakeTab();
@@ -223,7 +225,35 @@ describe('scroll na página errada', () => {
     expect(onScrollTarget(IG + '/conta_exemplo/reels', 'profile_reels')).toBe(true);
     expect(onScrollTarget(IG + '/conta_exemplo/reels/', 'profile_grid')).toBe(false);
     expect(onScrollTarget(undefined, 'profile_grid')).toBe(false);
+    expect(onScrollTarget(undefined, 'search_results')).toBe(false);
     expect(onScrollTarget('isto não é url', 'profile_grid')).toBe(false);
+  });
+});
+
+describe('scroll na página de resultados da busca (sessão 2.4)', () => {
+  it('onScrollTarget: search_results só em /explore/search/keyword/, com qualquer query', () => {
+    expect(onScrollTarget(IG + '/explore/search/keyword/?q=bolo%20de%20exemplo', 'search_results')).toBe(true);
+    expect(onScrollTarget(IG + '/explore/search/keyword/?q=%23palavra', 'search_results')).toBe(true);
+    expect(onScrollTarget(IG + '/explore/search/keyword', 'search_results')).toBe(true);
+    expect(onScrollTarget(IG + '/Explore/Search/Keyword/', 'search_results')).toBe(true);
+    expect(onScrollTarget(IG + '/explore/search/keyword/extra/', 'search_results')).toBe(false);
+    expect(onScrollTarget(IG + '/explore/search/', 'search_results')).toBe(false);
+    expect(onScrollTarget(IG + '/explore/', 'search_results')).toBe(false);
+    expect(onScrollTarget(IG + '/explore/tags/palavra/', 'search_results')).toBe(false);
+    expect(onScrollTarget(IG + '/explore/search/keyword/?q=x', 'profile_grid')).toBe(false);
+  });
+
+  it('rola a página de resultados (um list_scroll, como as outras listas)', async () => {
+    const b = new FakeTab();
+    b.tab.url = IG + '/explore/search/keyword/?q=bolo';
+    expect(await scrollTab(b, { target: 'search_results', steps: 2 })).toMatchObject({ ok: true, result: { steps: 2 } });
+    expect(scrolls(b)).toHaveLength(1);
+  });
+
+  it('a mensagem de params inválidos lista os três alvos', async () => {
+    const out = await scrollTab(new FakeTab(), { target: 'feed' });
+    expect(out).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+    if (!out.ok) expect(out.error.message).toContain('search_results');
   });
 });
 

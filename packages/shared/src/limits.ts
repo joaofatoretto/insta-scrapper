@@ -72,3 +72,9 @@ export const LOCAL_HARD_CAPS: Readonly<Record<Classes, Readonly<HardCap>>> = {
 
 /** Teto do maxScrolls de um job 'posts' (list_posts): 200 posts com kind all precisam de umas 80 rolagens. */
 export const POSTS_MAX_SCROLLS = 150;
+
+/**
+ * Teto do maxScrolls de um job 'search' (ig_search, sessão 2.4): a página de resultados traz 24 mídias por rolagem (2 passos
+ * de roda); 200 reels de uma palavra pedem umas 9 rolagens, e kind posts numa palavra (quase só reels) rola mais para achar poucos.
+ */
+export const SEARCH_MAX_SCROLLS = 40;

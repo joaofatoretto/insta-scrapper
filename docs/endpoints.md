@@ -69,6 +69,7 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | Hashtag, páginas seguintes | rolar | `PolarisKeywordSearchExplorePageRelayPaginationQuery` | 30789496420650397 | `parseKeywordSearch` |
 | Busca por palavra (página de resultados) | `/explore/search/keyword/?q=<termo>` | mesmas duas acima | idem | `parseKeywordSearch` |
 | Busca (caixa, sugestões ao digitar) | digitar na caixa "Pesquisar" | `PolarisSearchBoxRefetchableQuery` | 27706427925724183 | `parseTopSearch` |
+| A tag existe (cabeçalho da hashtag) | toda página de resultados (`/explore/search/keyword/`) | `PolarisHashtagHeaderActionButtonsQuery` | 35337906325853853 | `parseHashtagHeader` |
 | Buscas recentes | focar a caixa | `PolarisSearchNullStateQuery` | 38466302779627407 | sem parser |
 | Explorar | abrir `/explore/` | `GET /api/v1/discover/topical_explore/` | n/a | sem parser |
 | Cartão de perfil | passar o mouse num nome | `PolarisUserHoverCardContentV2Query` | 28949219061332276 | `parseUserHoverCard` |
@@ -275,6 +276,12 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 - **Cursor:** `xdt_fbsearch__top_serp_graphql.page_info.end_cursor` e `has_next_page`. Variável que recebe o cursor: não registrada.
 - **Não há** contagem de visualização aqui (`view_count: null`), nem `owner`. A lista é "top" (ranqueada), não cronológica.
 - **Logado/deslogado:** só logado observado.
+- **Visto ao vivo em 2026-12-19 (sessão 2.4, interface pt-BR):**
+  - O `navigate` não segue o redirecionamento de `/explore/tags/<tag>/` (dá `TIMEOUT`): o job `search` abre direto `/explore/search/keyword/?q=%23<tag>` (carga nova, método `location`).
+  - A 1ª página veio **pela rede** (`PolarisKeywordSearchExplorePageRelayQuery`, não embutida no HTML): 8 edges x 3 itens = 24 mídias, `page_info { end_cursor, has_next_page }`. Rolando (`scroll` `search_results`, 2 passos de roda por pedido), uma `...PaginationQuery` de 24 mídias por rolagem.
+  - Mídias **misturadas** na hashtag (`product_type` de `clips` a `carousel_container`; `carousel_media_count` inteiro ou `null`); `view_count` `null` em todas.
+  - `PolarisHashtagHeaderActionButtonsQuery` vem com **toda** página de resultados: `data.fetch__XDTTagInfo` é `{ id }` (string) numa hashtag (`q=%23tag`) e `null` numa palavra comum. O job usa isso para separar a hashtag sem mídia que não existe (`HASHTAG_UNAVAILABLE`) de uma lista vazia (`EMPTY`); que uma hashtag inexistente, escondida ou bloqueada dê `null` é suposição (não observado).
+  - Só a lista "top" (ranqueada): nenhuma lista de recentes apareceu na página.
 
 ## Busca
 Duas telas diferentes:
@@ -285,6 +292,14 @@ Duas telas diferentes:
    - ao **digitar**: `PolarisSearchBoxRefetchableQuery` (doc 27706427925724183), uma chamada por tecla ou pausa → `data.xdt_api__v1__fbsearch__topsearch_connection`: `users[]` (5 vistos; cada um `{position, user{pk,id,username,full_name,is_verified,profile_pic_url,hd_profile_pic_url_info.url,search_social_context,search_social_context_snippet_type,unseen_count}}`), `hashtags[]`, `places[]` (**vazios** na sondagem: forma de hashtag e lugar **não observada**), `rank_token`, `see_more` (`null`), `inform_module` (`null`).
    - **Paginação:** não há na caixa.
 - **Logado/deslogado:** só logado observado.
+- **Visto ao vivo em 2026-12-19 (sessão 2.4, interface pt-BR), pelo método `search_type`:**
+  - **Onde fica a caixa:** em `https://www.instagram.com/explore/` (um `input` visível); **não** há caixa na página de resultados `/explore/search/keyword/` (`search_type` responde `NO_SEARCH_BOX` lá). O clique cai no elemento que cobre o input, o foco vem do clique, e digitar 8 a 19 caracteres levou 2,6 a 4,5 s.
+  - **Debounce:** a caixa não busca a cada tecla. Digitando 8 caracteres saíram 2 `PolarisSearchBoxRefetchableQuery`; a última começou ~250 ms **depois** da última tecla, as outras antes dela. A resposta do texto completo é, portanto, a com `startedAt` a partir da última tecla (o job aceita 50 ms de folga antes dela e, havendo várias, escolhe a que começou por último, não a que chegou por último). A mesma resposta pode não ser pedida de novo se a página já a tem (cache do Relay; não observado): o job trata como `SEARCH_UNAVAILABLE`, nunca usa a de um prefixo.
+  - **Texto comum:** `users[]` com 5 itens, `hashtags[]` e `places[]` vazios, `see_more` `null`, `rank_token`. Cada item: `{ position (inteiro), user: { pk, id (strings), username, full_name, is_verified, profile_pic_url, hd_profile_pic_url_info.url, search_social_context (string), search_social_context_snippet_type (string), unseen_count, is_unpublished, ai_agent_owner_username (null), aigm_account_label_info { is_enabled, attribution_label_text }, live_broadcast_id (null), live_broadcast_visibility (null) } }`. Sem `is_private` nem contagens.
+  - **Tipos de `search_social_context_snippet_type` vistos:** `typeahead_follow_count`, com o contexto `"<n> seguidores"` em pt-BR (vírgula decimal, `mil` = milhar, `mi` = milhão: `"12,3 mi seguidores"`, `"381 mil seguidores"`, `"7 mi seguidores"`): vira `followersApprox` (`parseApproxCount`, que também lê o inglês `"2.6M followers"`, `"381K followers"`); e `typeahead_mutual_followers`, `"Seguido por <outra conta> e mais 1 pessoas"` (sem número; **nomeia terceiros: nunca é guardado nem devolvido**). O texto de contexto em si nunca sai do parser.
+  - **Texto começando com `#`:** `users[]` vazio e `hashtags[]` com 5 itens, cada um `{ position (inteiro), hashtag: { name (sem #), media_count (número), search_result_subtitle (ex.: "8,2 mi posts"), id } }`. **O `id` da hashtag é um número JSON** (cerca de 17 dígitos, acima de `Number.MAX_SAFE_INTEGER`: perde precisão no `JSON.parse`) e por isso não é lido; o nome é a chave.
+  - **`places[]`** veio vazio em toda busca, também com um texto de lugar: a forma continua não observada (o parser só conta e avisa).
+  - **Tipos de mídia por busca:** palavra comum = todas reels (`clips`); hashtag = misturadas (ver [Hashtag](#hashtag)). Por isso `kind` `posts` numa palavra costuma trazer poucas.
 
 ## Explorar
 - **Tela e ação:** item "Pesquisa" da navegação leva a `/explore/` (grade do explorar).
@@ -391,8 +406,8 @@ Desde a 1.6 o content script lê esses blocos e põe no **buffer da captura** um
 | Comentários | 15 por página; paginável | botão "Carregar mais comentários"; `next_min_id` → `min_id` |
 | Posts de uma conta | 12 por página | `end_cursor` → `after` |
 | Reels de uma conta | 12 na 1ª, 5 nas seguintes | `end_cursor` |
-| Hashtag e busca por palavra | 8 grupos de 3 mídias por página (24); 3 páginas lidas | `end_cursor`; esgotamento não observado |
-| Caixa de busca | 5 usuários por consulta | sem paginação |
+| Hashtag e busca por palavra | 8 grupos de 3 mídias por página (24); 3 páginas lidas; uma página por rolagem de 2 passos (2026-12-19) | `end_cursor`; esgotamento não observado |
+| Caixa de busca | 5 usuários (texto comum) ou 5 hashtags (texto com `#`) por consulta; 1 a 2 consultas por texto digitado (debounce) | sem paginação |
 | Feed de reels | 13 por lote | `end_cursor` |
 
 Fim real das listas (`has_next_page: false`) e profundidade máxima de paginação de posts, reels, hashtag e seguindo **não foram levadas ao fim** (ritmo humano, poucas páginas por tela). O teto de uma lista grande é desconhecido.
@@ -438,7 +453,8 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseLikers` | `PolarisPostLikedByListDialogQuery` | [Curtidas](#curtidas) |
 | `parseFriendships` | `GET /api/v1/friendships/<user_id>/followers/` e `.../following/` (com o sinal de lista limitada) | [Seguidores](#seguidores), [Seguindo](#seguindo) |
 | `parseUserHoverCard` | `PolarisUserHoverCardContentV2Query` | [Cartão de perfil](#cartão-de-perfil-hover) |
-| `parseTopSearch` | `PolarisSearchBoxRefetchableQuery` | [Busca](#busca) |
+| `parseTopSearch` | `PolarisSearchBoxRefetchableQuery`: usuários em ordem de `position` com `followersApprox` (do contexto `typeahead_follow_count`, por `parseApproxCount` em `ig/approx.ts`), hashtags (`name`, `mediaCount`, `position`; sem o id) e a contagem de `places` | [Busca](#busca) |
+| `parseHashtagHeader` | `PolarisHashtagHeaderActionButtonsQuery` → `{ tagFound }` (`data.fetch__XDTTagInfo` `{ id }` ou `null`) | [Hashtag](#hashtag) |
 | `parseKeywordSearch` | `PolarisKeywordSearchExplorePageRelayQuery`, `..._PaginationQuery` | [Hashtag](#hashtag), [Busca](#busca) |
 | `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` (entrada `kind: 'embedded'`) e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
 
@@ -463,7 +479,8 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **Paginação até o fim** de posts, reels, hashtag, busca por palavra, seguindo e explorar; tamanho máximo das listas.
 - **Nomes das variáveis** que recebem o cursor em `PolarisProfileReelsTabContentQuery_connection`, `PolarisClipsTabDesktopPaginationQuery` e `PolarisKeywordSearchExplorePageRelayPaginationQuery`; **valores** de `sort_order`, `paging_direction`, `is_chronological` e das demais variáveis (só nomes foram registrados).
 - **Cursor das respostas** a comentários (a origem de `min_id` nas respostas é inferida) e **paginação de conversas e de mensagens** em DMs.
-- **Forma de `hashtags[]` e `places[]`** na busca por caixa (vieram vazios).
+- **Forma de `places[]`** na busca por caixa (veio vazio sempre, também com texto de lugar; `hashtags[]` foi visto em 2026-12-19, sessão 2.4).
+- **O que `PolarisHashtagHeaderActionButtonsQuery` traz** para uma hashtag inexistente, escondida ou bloqueada (o job supõe `null`).
 - **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `account_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
 - **Conta privada, perfil restrito por idade, mídia removida, comentários desligados, perfil que bloqueou o usuário.** (Perfil inexistente foi visto em 2026-12-19: ver [Perfil](#perfil-user).)
 - **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).

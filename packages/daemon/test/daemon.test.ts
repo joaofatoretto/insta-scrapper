@@ -701,6 +701,115 @@ describe('scroll (sessão 2.2)', () => {
   });
 });
 
+describe('search_type (sessão 2.4)', () => {
+  const PAGE = 'abcdef0123456789abcdef0123456789';
+  const RESULT = { pageId: PAGE, typed: 4, lastKeyAt: TEST_EPOCH + 5_000, focused: true, visible: true, cleared: false, ms: 2_400 };
+  const auditRows = (s: TestDaemon) =>
+    s.daemon.db.sql.prepare('SELECT event, class, target, result, code FROM audit ORDER BY id').all() as Record<string, unknown>[];
+
+  it('conta um page_view com o alvo search_box, encaminha o texto sem as pontas com prazo acima do da digitação e valida o resultado; o texto nunca vai para log nem auditoria', async () => {
+    const s = await start({ requestTimeoutMs: 100 });
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { search_type: async () => { await sleep(300); return RESULT; } },
+    });
+    const r = await rpcCall(s.port, s.token, Method.search_type, { query: '  bolo_inventado ', timeoutMs: 500 });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, result: RESULT });
+    expect(ext.requests).toEqual([expect.objectContaining({ method: 'search_type', params: { query: 'bolo_inventado', timeoutMs: 500 } })]);
+    expect(s.daemon.governor.limits().classes.page_view.hour.used).toBe(1);
+    expect(s.daemon.governor.limits().classes.list_scroll.hour.used).toBe(0);
+    expect(auditRows(s)).toEqual([
+      { event: 'action_granted', class: 'page_view', target: 'search_box', result: null, code: null },
+      { event: 'action_completed', class: 'page_view', target: 'search_box', result: 'ok', code: null },
+    ]);
+    expect(s.logs.join('\n')).not.toContain('bolo_inventado');
+  });
+
+  it('o diagnóstico (contagens e sim/não) passa adiante', async () => {
+    const s = await start();
+    const diag = {
+      candidates: 2, visibleCandidates: 1, pointHit: true, clickedCover: true, pointForeign: false, focusedByClick: false, focusCalled: true,
+      activeMatched: true, inputSwapped: false,
+    };
+    await connectFakeExtension(s.port, { token: s.token, handlers: { search_type: () => ({ ...RESULT, diag }) } });
+    expect((await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' })).json).toEqual({ ok: true, result: { ...RESULT, diag } });
+  });
+
+  it('params inválidos (sem texto, vazio, longo, quebra de linha, prazo fora do intervalo, extras): 400 sem chegar à extensão nem gastar orçamento', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { search_type: () => RESULT } });
+    for (const params of [
+      {}, { query: '' }, { query: '   ' }, { query: 'a'.repeat(61) }, { query: 'abc' + String.fromCharCode(10) }, { query: 'a' + String.fromCharCode(9) + 'b' },
+      { query: 'abc', timeoutMs: 0 }, { query: 'abc', timeoutMs: 60_001 }, { query: 'abc', url: 'https://www.instagram.com/' },
+    ]) {
+      const r = await rpcCall(s.port, s.token, Method.search_type, params);
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe('BAD_REQUEST');
+    }
+    expect(ext.requests).toHaveLength(0);
+    expect(s.daemon.governor.limits().classes.page_view.day.used).toBe(0);
+  });
+
+  it('sem extensão conectada: EXTENSION_NOT_CONNECTED sem gastar orçamento de page_view', async () => {
+    const s = await start();
+    const r = await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' });
+    expect(r.json.error.code).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
+    expect(s.daemon.governor.limits().classes.page_view.day.used).toBe(0);
+    expect(auditRows(s)).toEqual([]);
+  });
+
+  it('recusa do governador (orçamento de page_view gasto) volta com retryAt e nunca chega à extensão; auditada com search_box', async () => {
+    const s = await start({ governorConfig: resolveGovernorConfig({ classes: { page_view: { perHour: 2, perDay: 2 } } }, testGovernorConfig()) });
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { search_type: () => RESULT } });
+    for (let i = 0; i < 2; i++) expect((await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' })).json.ok).toBe(true);
+    const r = await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' });
+    expect(r.json.ok).toBe(false);
+    expect(r.json.error.code).toBe(ErrorCode.BUDGET_EXHAUSTED);
+    expect(r.json.error.retryAt).toBeGreaterThanOrEqual(TEST_EPOCH + 86_400_000);
+    expect(ext.requests).toHaveLength(2);
+    expect(auditRows(s).at(-1)).toEqual({ event: 'action_denied', class: 'page_view', target: 'search_box', result: null, code: 'BUDGET_EXHAUSTED' });
+  });
+
+  it('disjuntor aberto: BLOCKED sem chegar à extensão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { search_type: () => RESULT } });
+    s.daemon.breaker.trip({ code: 'FEEDBACK_REQUIRED', source: 'network' });
+    const r = await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' });
+    expect(r.json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(ext.requests).toHaveLength(0);
+  });
+
+  it('resultado fora do formato: 502; erros da extensão (NO_SEARCH_BOX, TIMEOUT) chegam ao chamador e a licença é completada com o código', async () => {
+    const s = await start();
+    let answer: () => unknown = () => ({ ...RESULT, typed: 'quatro' });
+    await connectFakeExtension(s.port, { token: s.token, handlers: { search_type: () => answer() } });
+    expect((await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' })).status).toBe(502);
+    answer = () => ({ ...RESULT, diag: { candidates: 1 } });
+    expect((await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' })).status).toBe(502);
+    answer = () => { throw new FakeExtensionError(ErrorCode.NO_SEARCH_BOX, 'Nenhuma caixa de busca visível.'); };
+    const none = await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' });
+    expect(none.json.error.code).toBe('NO_SEARCH_BOX');
+    answer = () => { throw new FakeExtensionError(ErrorCode.TIMEOUT, 'A digitação não coube no prazo.'); };
+    const r = await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' });
+    expect(r.status).toBe(504);
+    expect(r.json.error.code).toBe('TIMEOUT');
+    const completed = auditRows(s).filter((a) => a.event === 'action_completed');
+    expect(completed.map((a) => a.code)).toEqual(['INVALID_RESPONSE', 'INVALID_RESPONSE', 'NO_SEARCH_BOX', 'TIMEOUT']);
+  });
+
+  it('extensão anterior à 2.4 (não conhece search_type): UNKNOWN_METHOD claro, sem derrubar a conexão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { ig_status: () => TAB } });
+    const r = await rpcCall(s.port, s.token, Method.search_type, { query: 'abc' });
+    expect(r.json.ok).toBe(false);
+    expect(r.json.error.code).toBe('UNKNOWN_METHOD');
+    expect(ext.requests.map((q) => q.method)).toEqual(['search_type']);
+    expect((await rpcCall(s.port, s.token, Method.ig_status)).json.result.extensionConnected).toBe(true);
+    expect(auditRows(s).at(-1)).toMatchObject({ event: 'action_completed', class: 'page_view', target: 'search_box', code: 'UNKNOWN_METHOD' });
+  });
+});
+
 describe('disjuntor (sessão 1.4)', () => {
   const PAGE = '0123456789abcdef0123456789abcdef';
   const NAV_RESULT = { method: 'click', ms: 420, totalMs: 2_100, pageId: PAGE };

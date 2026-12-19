@@ -171,7 +171,7 @@ const typeChar = (p: Post): Ref['t'] => ({ reel: 'r', carousel: 'c', image: 'i' 
  * Recusa por orçamento que termina o job: LOCAL_CAP, ou BUDGET_EXHAUSTED sem prazo ou com prazo além de
  * POSTS_BUDGET_WAIT_MAX_MS (o teto do dia). O teto por hora (prazo perto) segue o runner: waiting, e o job continua sozinho.
  */
-function budgetEnd(err: unknown, now: number): err is JobInterrupt {
+export function budgetEnd(err: unknown, now: number): err is JobInterrupt {
   if (!(err instanceof JobInterrupt) || !POSTS_BUDGET_CODES.includes(err.code)) return false;
   if (err.code === ErrorCode.LOCAL_CAP) return true;
   return err.retryAt === null || err.retryAt > now + POSTS_BUDGET_WAIT_MAX_MS;
@@ -291,7 +291,7 @@ function consume(r: Run, posts: Post[], hasMore: boolean | null, warnings: numbe
 }
 
 /** Depois de três rolagens vazias: aba escondida pausa (TAB_HIDDEN); sem extensão, aba ou login, o código. */
-async function checkVisible(ctx: StepContext): Promise<void> {
+export async function checkVisible(ctx: StepContext): Promise<void> {
   const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
   if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
   if (!st.data.extensionConnected) throw new JobInterrupt(ErrorCode.EXTENSION_NOT_CONNECTED);

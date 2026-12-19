@@ -533,6 +533,8 @@ export class JobQueue {
         const postId = l.postId !== null && this.#store.getPost(l.postId) !== null ? l.postId : null;
         this.#store.recordPostLookup({ shortcode: l.shortcode, postId, code: l.code, commentsRead: l.commentsRead, jobId: id, readBy });
       }
+      // Busca (sessão 2.4): a linha e os resultados novos, depois dos itens (usuários e posts referenciados já gravados).
+      if (r.search) this.#store.recordSearch({ ...r.search, id, readBy });
       const patch: Parameters<Store['updateJob']>[1] = { cursor: r.cursor ?? null, progress: r.progress };
       // O arquivo é gravado aqui, antes do COMMIT: result_path só vai ao banco quando a escrita deu certo.
       if (lines.length > 0 && this.#appendResult(id, path, lines) && j.resultPath === null) patch.resultPath = path;
@@ -711,6 +713,7 @@ function validStep(r: unknown): r is StepResult {
   if (s.lookups !== undefined && (!Array.isArray(s.lookups) || !s.lookups.every(validLookup))) return false;
   if (s.postLookups !== undefined && (!Array.isArray(s.postLookups) || !s.postLookups.every(validPostLookup))) return false;
   if (s.comments !== undefined && (!Array.isArray(s.comments) || !s.comments.every(validComment))) return false;
+  if (s.search !== undefined && !validSearch(s.search)) return false;
   if (s.done !== undefined && (typeof s.done !== 'object' || s.done === null)) return false;
   try {
     JSON.stringify(s.cursor ?? null);
@@ -732,6 +735,13 @@ function validPostLookup(l: unknown): boolean {
   const { shortcode, postId, code, commentsRead } = l as Record<string, unknown>;
   return typeof shortcode === 'string' && shortcode !== '' && (postId === null || typeof postId === 'string') &&
     (code === null || typeof code === 'string') && typeof commentsRead === 'boolean';
+}
+
+function validSearch(w: unknown): boolean {
+  if (typeof w !== 'object' || w === null) return false;
+  const { type, query, kind, limit, seen, resultCount, finished, results } = w as Record<string, unknown>;
+  return ['accounts', 'hashtag', 'keyword'].includes(type as string) && typeof query === 'string' && (kind === null || kind === 'reels' || kind === 'posts') &&
+    typeof limit === 'number' && typeof seen === 'number' && typeof resultCount === 'number' && typeof finished === 'boolean' && Array.isArray(results);
 }
 
 function validComment(c: unknown): boolean {

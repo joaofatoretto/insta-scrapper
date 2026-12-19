@@ -173,7 +173,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
       setTimeout(() => void extension.request('reload_extension'), 200).unref();
     },
   });
-  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.3): profile_get, posts_list e post_get.
+  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.4): profile_get, posts_list, post_get, search_get e search_list.
   const methods = registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.

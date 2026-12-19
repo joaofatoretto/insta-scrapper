@@ -202,13 +202,43 @@ export interface FriendshipPage extends Page<User> {
   limited: boolean | null;
 }
 
+/**
+ * Um usuário da caixa de busca (users[]). followersApprox = a contagem aproximada de seguidores lida do texto de contexto
+ * quando o tipo dele é 'typeahead_follow_count' ("12,3 mi seguidores", "381K followers": parseApproxCount); outro tipo
+ * (ex.: 'typeahead_mutual_followers', que nomeia terceiros) = null. O texto de contexto nunca é guardado.
+ */
+export interface TopSearchUser {
+  /** position (ordem na lista da caixa); null quando falta. */
+  position: number | null;
+  user: User;
+  followersApprox: number | null;
+}
+
+/** Uma hashtag da caixa de busca (hashtags[], sessão 2.4). O id (número JSON acima do inteiro seguro) não é lido. */
+export interface TopSearchHashtag {
+  /** Nome sem '#'. */
+  name: string;
+  /** media_count. */
+  mediaCount: number | null;
+  position: number | null;
+}
+
 /** Busca da caixa "Pesquisar" (PolarisSearchBoxRefetchableQuery). */
 export interface TopSearch {
-  users: User[];
-  /**
-   * hashtags[] e places[] vieram sempre vazios na sondagem: a forma dos itens não é conhecida e não é normalizada.
-   * Aqui só o tamanho; lista não vazia gera um aviso de formato para mapear.
-   */
+  /** Na ordem de position (sem position, no fim, na ordem da resposta). */
+  users: TopSearchUser[];
+  /** Vêm quando o texto começa com '#' (sessão 2.4); na ordem de position. */
+  hashtags: TopSearchHashtag[];
+  /** Tamanho de hashtags[] na resposta (itens fora do formato inclusive). */
   hashtagCount: number | null;
+  /**
+   * places[] veio sempre vazio (sessão 1.3 e 2.4, também com texto de lugar): a forma dos itens não é conhecida. Aqui só o
+   * tamanho; lista não vazia gera um aviso de formato para mapear.
+   */
   placeCount: number | null;
+}
+
+/** PolarisHashtagHeaderActionButtonsQuery (página de resultados de uma hashtag): data.fetch__XDTTagInfo null = sem a tag. */
+export interface HashtagHeader {
+  tagFound: boolean;
 }

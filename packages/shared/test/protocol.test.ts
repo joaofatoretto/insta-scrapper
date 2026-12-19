@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CLOSE_AUTH_FAILED, CLOSE_REPLACED, CLOSE_VERSION_MISMATCH, DEFAULT_PORT, EXTENSION_ID, EXTENSION_ID_PATTERN, ErrorCode,
   Method, PROTOCOL_VERSION, WS_PATH, healthResponseSchema, igStatusResultSchema, igTabStatusSchema, isErrorCode,
-  isMethodName, noParamsSchema, parseDaemonMessage, scrollParamsSchema, scrollResultSchema, SCROLL_TARGETS, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
+  isMethodName, noParamsSchema, parseDaemonMessage, scrollParamsSchema, scrollResultSchema, SCROLL_TARGETS, SEARCH_QUERY_MAX_CHARS, searchTypeParamsSchema,
+  searchTypeResultSchema, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
   rpcErr, rpcOk, rpcRequestSchema, rpcResponseSchema,
 } from '../src/index';
 
@@ -134,7 +135,8 @@ describe('métodos', () => {
   });
   it('scroll: alvo é o tipo de lista (nunca URL), 1 a 3 passos, prazo até 30 s; resultado com pageId e números', () => {
     expect(Method.scroll).toBe('scroll');
-    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels']);
+    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results']);
+    expect(scrollParamsSchema.parse({ target: 'search_results' })).toEqual({ target: 'search_results' });
     expect(scrollParamsSchema.parse({ target: 'profile_grid' })).toEqual({ target: 'profile_grid' });
     expect(scrollParamsSchema.safeParse({ target: 'profile_reels', steps: 3, timeoutMs: 30_000 }).success).toBe(true);
     for (const bad of [
@@ -152,6 +154,39 @@ describe('métodos', () => {
       { ...ok, steps: -1 }, { ...ok, ms: -1 },
     ]) {
       expect(scrollResultSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+  it('search_type: texto de 1 a 60 caracteres sem as pontas, sem controle nem quebra de linha; prazo até 60 s', () => {
+    expect(Method.search_type).toBe('search_type');
+    expect(isMethodName('search_type')).toBe(true);
+    expect(searchTypeParamsSchema.parse({ query: 'conta_exemplo' })).toEqual({ query: 'conta_exemplo' });
+    // Espaços das pontas saem; os do meio ficam.
+    expect(searchTypeParamsSchema.parse({ query: '  torta de exemplo ', timeoutMs: 60_000 })).toEqual({ query: 'torta de exemplo', timeoutMs: 60_000 });
+    expect(searchTypeParamsSchema.parse({ query: '#palavra' }).query).toBe('#palavra');
+    expect(searchTypeParamsSchema.parse({ query: ' ' + 'a'.repeat(SEARCH_QUERY_MAX_CHARS) + ' ' }).query).toHaveLength(60);
+    expect(searchTypeParamsSchema.safeParse({ query: 'café ☕' }).success).toBe(true);
+    const ctl = (n: number) => String.fromCharCode(n);
+    for (const bad of [
+      {}, { query: '' }, { query: '   ' }, { query: 'a'.repeat(61) }, { query: 'abc' + ctl(10) }, { query: ctl(10) + 'abc' },
+      { query: 'a' + ctl(13) + 'b' }, { query: 'a' + ctl(9) + 'b' }, { query: 'a' + ctl(0) + 'b' }, { query: 'a' + ctl(0x7f) }, { query: 'a' + ctl(0x85) },
+      { query: 'a' + ctl(0x2028) + 'b' }, { query: 1 }, { query: 'abc', timeoutMs: 0 }, { query: 'abc', timeoutMs: 60_001 },
+      { query: 'abc', timeoutMs: 1.5 }, { query: 'abc', extra: 1 },
+    ]) {
+      expect(searchTypeParamsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    const diag = {
+      candidates: 1, visibleCandidates: 1, pointHit: true, clickedCover: true, pointForeign: false, focusedByClick: true, focusCalled: false,
+      activeMatched: true, inputSwapped: false,
+    };
+    const ok = { pageId: 'a'.repeat(32), typed: 5, lastKeyAt: 1_700_000_000_000, focused: true, visible: true, cleared: false, ms: 2_400 };
+    expect(searchTypeResultSchema.parse({ ...ok, extra: 'x' })).toEqual(ok);
+    expect(searchTypeResultSchema.parse({ ...ok, diag })).toEqual({ ...ok, diag });
+    for (const bad of [
+      { ...ok, pageId: 'x' }, { ...ok, typed: 61 }, { ...ok, typed: -1 }, { ...ok, typed: 1.5 }, { ...ok, lastKeyAt: -1 }, { ...ok, focused: 'sim' },
+      { ...ok, cleared: undefined }, { ...ok, ms: -1 }, { ...ok, diag: { ...diag, candidates: -1 } }, { ...ok, diag: { ...diag, pointHit: 1 } },
+      { ...ok, diag: { candidates: 1 } },
+    ]) {
+      expect(searchTypeResultSchema.safeParse(bad).success).toBe(false);
     }
   });
   it('reload_extension', () => {

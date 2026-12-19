@@ -240,7 +240,52 @@ const postLookups: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups];
+/**
+ * Busca (sessão 2.4): searches, uma linha por busca (id = o id do job que a fez), com o tipo, o texto normalizado (dado do
+ * usuário: só no banco e na resposta da tool), o kind (null em accounts), o limit pedido (result_limit: LIMIT é palavra
+ * reservada do SQL), horários, a parada e o código, quantas mídias ou entradas foram vistas antes do filtro (seen), quantos
+ * resultados (result_count), se a hashtag existe (tag_found 0/1, só hashtag) e a conta que leu; e search_results, os
+ * resultados em ordem (position 1, 2, ...): um usuário (user_id, com os seguidores aproximados que a caixa mostrou), uma
+ * hashtag (nome e media_count) ou uma mídia (post_id). Usuários e posts ficam em users e posts (users.follower_count nunca
+ * recebe a aproximação).
+ */
+const busca: Migration = {
+  version: 6,
+  name: 'busca',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE searches (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL CHECK (type IN ('accounts', 'hashtag', 'keyword')),
+        query TEXT NOT NULL,
+        kind TEXT CHECK (kind IN ('reels', 'posts')),
+        result_limit INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        code TEXT,
+        stop TEXT,
+        seen INTEGER NOT NULL DEFAULT 0,
+        result_count INTEGER NOT NULL DEFAULT 0,
+        tag_found INTEGER,
+        read_by TEXT REFERENCES accounts (id)
+      ) STRICT;
+      CREATE INDEX searches_query ON searches (type, query, kind, started_at);
+      CREATE TABLE search_results (
+        search_id TEXT NOT NULL REFERENCES searches (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        item_type TEXT NOT NULL CHECK (item_type IN ('user', 'hashtag', 'post')),
+        user_id TEXT REFERENCES users (id),
+        post_id TEXT REFERENCES posts (id),
+        hashtag TEXT,
+        media_count INTEGER,
+        followers_approx INTEGER,
+        PRIMARY KEY (search_id, position)
+      ) STRICT;
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups, busca];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

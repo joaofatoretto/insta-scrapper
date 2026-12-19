@@ -1,8 +1,9 @@
 // Content script em https://www.instagram.com/*, desde document_start (precisa estar lá antes dos scripts da página para o
 // aperto de mão com o hook do main world). Responde se há sessão aberta e se a página está visível (lendo o DOM na hora da
 // pergunta), guarda as respostas que o hook captura num buffer desta aba e as entrega ao service worker sob demanda, e
-// navega como pessoa quando o service worker pede (link visível ou location) e, desde a sessão 2.2, rola o documento em
-// passos de roda (sem clique, tecla ou seletor). Nenhuma outra ação na página.
+// navega como pessoa quando o service worker pede (link visível ou location), desde a sessão 2.2 rola o documento em
+// passos de roda (sem clique, tecla ou seletor) e, desde a sessão 2.4, digita um texto na caixa de busca (clique na caixa,
+// foco e uma tecla por vez; nunca Enter nem clique num resultado). Nenhuma outra ação na página.
 // Sessão 1.6: uma vez por carga, põe no buffer o JSON embutido no HTML (kind 'embedded') e lê a conta ativa a cada
 // CONTENT_STATUS (cookie ds_user_id, link Perfil e o último data.viewer desta página). Id e handle nunca vão para log.
 import { INSTAGRAM_ORIGIN } from '@insta/shared/constants';
@@ -11,9 +12,10 @@ import { CaptureBuffer, randomHex128 } from './capture-buffer';
 import { answerNet } from './content-net';
 import { navigationEntryUrl, startEmbeddedRead } from './embedded-page';
 import { createBlockWatch, startPageWatch } from './block-watch';
-import { CONTENT_STATUS, HELLO, NAV_GO, SCROLL_GO } from './messages';
+import { CONTENT_STATUS, HELLO, NAV_GO, SCROLL_GO, SEARCH_TYPE_GO } from './messages';
 import { createNavigator, domNavigatePage, parseNavigateRequest } from './navigate-page';
 import { createScroller, domScrollPage, parseScrollRequest } from './scroll-page';
+import { createSearchTyper, domSearchPage, parseSearchTypeRequest } from './search-type-page';
 import { startContentChannel } from './net-channel';
 import { ViewerTracker, answerStatus, cookieAccountId, shouldRegister } from './page';
 
@@ -62,6 +64,8 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
   const navigate = createNavigator(domNavigatePage(window));
   // Uma rolagem por vez nesta aba (a segunda responde BUSY sem rolar).
   const scroll = createScroller(domScrollPage(window));
+  // Uma digitação na busca por vez nesta aba (a segunda responde BUSY sem agir).
+  const searchType = createSearchTyper(domSearchPage(window));
 
   chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id) return false;
@@ -89,6 +93,19 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
       }
       // pageId: a página rolada (cursor da captura para o que a lista baixar depois da rolagem).
       void scroll(req).then(
+        (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
+        () => sendResponse({ error: 'INTERNAL' }),
+      );
+      return true;
+    }
+    if (type === SEARCH_TYPE_GO) {
+      const req = parseSearchTypeRequest(message);
+      if (!req) {
+        sendResponse({ error: 'BAD_REQUEST' });
+        return false;
+      }
+      // pageId: a página onde digitou (cursor da captura para as respostas da busca que a página baixar).
+      void searchType(req).then(
         (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
         () => sendResponse({ error: 'INTERNAL' }),
       );

@@ -4,4 +4,4 @@ export { DatabaseError } from './errors';
 export { MIGRATIONS, SCHEMA_VERSION, migrate, userVersion } from './migrations';
 export type { Migration } from './migrations';
 export { POST_ID_PATTERN, SHORTCODE_PATTERN, Store, USER_ID_PATTERN, mediaRowsOf } from './store';
-export type { AccountRow, EdgeRow, JobItemRow, JobPatch, JobPostRow, MediaRow, PostRow, UserRow } from './store';
+export type { AccountRow, EdgeRow, JobItemRow, JobPatch, JobPostRow, MediaRow, PostRow, SearchResultRow, SearchRow, SearchWrite, UserRow } from './store';

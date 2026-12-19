@@ -2,10 +2,10 @@
 import { endpointOf } from '../endpoint';
 import { parseCapturedBody } from '../shape';
 import type { NetEntry } from '../methods';
-import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, Page, Post, TopSearch, User } from './models';
+import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, User } from './models';
 import {
-  parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
-  parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
+  parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers,
+  parseMediaInfo, parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
 } from './parsers';
 import { IG_DATA_KEYS } from './embedded';
 import { type ParseResult, isObj } from './read';
@@ -28,6 +28,7 @@ export interface IgResults {
   comments: Page<Comment>;
   childComments: ChildCommentPage;
   commentsMedia: CommentsMedia;
+  hashtagHeader: HashtagHeader;
 }
 export type IgKind = keyof IgResults;
 
@@ -49,6 +50,7 @@ const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } =
   comments: parseComments,
   childComments: parseChildComments,
   commentsMedia: parseCommentsMedia,
+  hashtagHeader: parseHashtagHeader,
 };
 
 /** Friendly names (x-fb-friendly-name) das consultas GraphQL mapeadas; o doc_id muda sem aviso, o nome é a chave estável. */
@@ -67,6 +69,8 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   PolarisPostLikedByListDialogQuery: 'likers',
   // Embutida em /p/<sc>/ (sessão 2.3); pela rede, a mesma forma se vier (não observado: a SPA usa o REST de comentários).
   PolarisPostCommentsContainerQuery: 'commentsMedia',
+  // Cabeçalho da página de resultados de uma hashtag (sessão 2.4): só diz se a tag existe (fetch__XDTTagInfo null ou { id }).
+  PolarisHashtagHeaderActionButtonsQuery: 'hashtagHeader',
 };
 
 /** Caminhos REST (já redigidos por endpointOf, sem a query) e o tipo de cada um. */

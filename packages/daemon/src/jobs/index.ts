@@ -4,7 +4,7 @@ export { JobRegistry } from './registry';
 export { jobSample, jobView, registerJobMethods } from './methods';
 export { FINAL_STATUSES, JOB_RPC_METHODS, JOB_STATUSES, JobInterrupt } from './types';
 export type {
-  EdgeKind, JobItem, JobProgress, JobRecord, JobStatus, JobType, PauseReason, PostComment, PostLookup, ProfileLookup, StepContext, StepResult,
+  EdgeKind, JobItem, JobProgress, JobRecord, JobStatus, JobType, PauseReason, PostComment, PostLookup, ProfileLookup, SearchStep, StepContext, StepResult,
 } from './types';
 export { PROFILE_PROBE, profileBaseUrl, profileProbeJob, profileProbeParamsSchema } from './profile-probe';
 export type { ProfileProbeParams } from './profile-probe';
@@ -13,11 +13,17 @@ export type { MediaProbeParams, MediaTarget } from './media-probe';
 export { PROFILE, PROFILE_POSTS_WAIT_MS, PROFILE_QUERY_WAIT_MS, profileJob, profileParamsSchema } from './profile';
 export type { ProfileParams } from './profile';
 export {
-  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, defaultMaxScrolls, postsJob, postsParamsSchema, resultMarks,
+  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, budgetEnd, checkVisible, defaultMaxScrolls,
+  postsJob, postsParamsSchema, resultMarks,
 } from './posts';
 export type { PostsParams } from './posts';
 export { POST, POST_COMMENTS_WAIT_MS, commentsInEntry, postJob, postParamsSchema } from './post';
 export type { PostParams } from './post';
+export {
+  HASHTAG_HEADER_Q, KEYWORD_FIRST_Q, KEYWORD_NEXT_Q, SEARCH, SEARCH_BOX_WAIT_MS, SEARCH_FIRST_PAGE_WAIT_MS, SEARCH_HEADER_WAIT_MS, SEARCH_KEY_MARGIN_MS,
+  SEARCH_SCROLL_STEPS, SEARCH_SETTLE_MS, TOP_SEARCH_Q, defaultSearchScrolls, findTopSearch, isReel, searchJob, searchParamsSchema,
+} from './search';
+export type { SearchParams } from './search';
 
 import { JobRegistry } from './registry';
 import { mediaProbeJob } from './media-probe';
@@ -25,11 +31,12 @@ import { postJob } from './post';
 import { postsJob } from './posts';
 import { profileJob } from './profile';
 import { profileProbeJob } from './profile-probe';
+import { searchJob } from './search';
 
 /**
- * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post) e os de diagnóstico
- * profile_probe e media_probe.
+ * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post), search (ig_search) e os
+ * de diagnóstico profile_probe e media_probe.
  */
 export function builtinJobRegistry(): JobRegistry {
-  return new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(profileProbeJob).register(mediaProbeJob);
+  return new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(searchJob).register(profileProbeJob).register(mediaProbeJob);
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
-  NAVIGATE_MAX_TIMEOUT_MS, SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_TARGETS,
+  NAVIGATE_MAX_TIMEOUT_MS, SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_TARGETS, SEARCH_QUERY_FORBIDDEN, SEARCH_QUERY_MAX_CHARS,
+  SEARCH_TYPE_MAX_TIMEOUT_MS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
@@ -29,6 +30,11 @@ export const Method = {
   navigate: 'navigate',
   /** Rola a página da aba do Instagram como pessoa (passos de roda), para a lista baixar a próxima página (sem tool MCP). */
   scroll: 'scroll',
+  /**
+   * Digita um texto na caixa de busca da aba do Instagram como pessoa (clique, foco e uma tecla por vez), sem Enter e sem
+   * abrir resultado; a página busca sozinha a cada tecla (sem tool MCP; sessão 2.4).
+   */
+  search_type: 'search_type',
   /** Estado do disjuntor (resolvido pelo daemon; usado pela CLI pnpm breaker). */
   breaker_status: 'breaker_status',
   /**
@@ -58,6 +64,10 @@ export const Method = {
   posts_list: 'posts_list',
   /** Posts pedidos por shortcode: a última consulta de cada um e o post do banco, com comentários (tool get_post; sessão 2.3). */
   post_get: 'post_get',
+  /** Uma busca gravada (a linha e os resultados em ordem), só do banco (tool ig_search; sessão 2.4). */
+  search_get: 'search_get',
+  /** Buscas gravadas, mais novas primeiro, por tipo, texto e kind (tool ig_search: cache e histórico; sessão 2.4). */
+  search_list: 'search_list',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
@@ -312,6 +322,74 @@ export const scrollResultSchema = z.object({
   ms: z.number().int().nonnegative(),
 });
 export type ScrollResult = z.infer<typeof scrollResultSchema>;
+
+// search_type (sessão 2.4) -----------------------------------------------------------------------------------------
+
+/**
+ * Texto da busca: sem os espaços das pontas, 1 a SEARCH_QUERY_MAX_CHARS caracteres, sem caracteres de controle nem quebras
+ * de linha (conferidos antes de cortar as pontas: "abc" seguido de quebra de linha é recusado). Conteúdo do usuário: nunca
+ * vai para log nem auditoria.
+ */
+export const searchQuerySchema = z
+  .string()
+  .max(SEARCH_QUERY_MAX_CHARS * 4)
+  .refine((s) => !SEARCH_QUERY_FORBIDDEN.test(s), 'caractere de controle ou quebra de linha')
+  .trim()
+  .min(1)
+  .max(SEARCH_QUERY_MAX_CHARS);
+
+export const searchTypeParamsSchema = z
+  .object({
+    query: searchQuerySchema,
+    /** Prazo total; padrão SEARCH_TYPE_DEFAULT_TIMEOUT_MS. */
+    timeoutMs: z.number().int().min(1).max(SEARCH_TYPE_MAX_TIMEOUT_MS).optional(),
+  })
+  .strict();
+export type SearchTypeParams = z.infer<typeof searchTypeParamsSchema>;
+
+const diagCount = z.number().int().min(0).max(1_000);
+
+/** Diagnóstico da digitação (só contagens e sim/não, nunca texto da página), para conferir ao vivo como a caixa reagiu. */
+export const searchTypeDiagSchema = z.object({
+  /** Inputs que casaram com o seletor searchInput. */
+  candidates: diagCount,
+  /** Desses, os desenhados com o centro na janela. */
+  visibleCandidates: diagCount,
+  /** document.elementFromPoint achou algum elemento no centro do input. */
+  pointHit: z.boolean(),
+  /** O clique foi no elemento que cobre o input (não no próprio input). */
+  clickedCover: z.boolean(),
+  /** O elemento no ponto não tinha relação com a caixa (ou estava num link): o clique foi no próprio input. */
+  pointForeign: z.boolean(),
+  /** O foco chegou a um input depois do clique (sem chamar focus()). */
+  focusedByClick: z.boolean(),
+  /** Foi preciso chamar focus() no input. */
+  focusCalled: z.boolean(),
+  /** O input digitado casa com o seletor searchInput. */
+  activeMatched: z.boolean(),
+  /** O input digitado não é o elemento medido antes do clique (a caixa trocou de input ao abrir). */
+  inputSwapped: z.boolean(),
+});
+export type SearchTypeDiag = z.infer<typeof searchTypeDiagSchema>;
+
+export const searchTypeResultSchema = z.object({
+  /** Página onde digitou (cursor da captura: net_responses/net_wait com este pageId). */
+  pageId: pageIdSchema,
+  /** Teclas digitadas (caracteres do texto). */
+  typed: z.number().int().min(0).max(SEARCH_QUERY_MAX_CHARS),
+  /** Hora da última tecla (epoch ms, relógio da página): a resposta da busca vem depois dela. */
+  lastKeyAt: z.number().int().nonnegative(),
+  /** O input tinha o foco quando a digitação terminou. */
+  focused: z.boolean(),
+  /** A aba estava visível. */
+  visible: z.boolean(),
+  /** Havia texto na caixa e ele foi apagado antes (selecionar tudo e Backspace). */
+  cleared: z.boolean(),
+  /** Tudo, com a escolha da aba e as pausas. */
+  ms: z.number().int().nonnegative(),
+  diag: searchTypeDiagSchema.optional(),
+});
+export type SearchTypeResult = z.infer<typeof searchTypeResultSchema>;
 
 // Disjuntor e guarda local -------------------------------------------------------------------------------------------
 

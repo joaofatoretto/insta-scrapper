@@ -42,8 +42,26 @@ export const ErrorCode = {
   // Posts (sessão 2.2)
   /** A aba do Instagram não está visível (outra aba na frente, janela minimizada ou coberta por outras janelas): a lista não carrega ao rolar. O job pausa. */
   TAB_HIDDEN: 'TAB_HIDDEN',
-  /** scroll: a aba não está na lista pedida (/<handle>/ para profile_grid, /<handle>/reels/ para profile_reels): nada rolado. */
+  /**
+   * scroll: a aba não está na lista pedida (/<handle>/ para profile_grid, /<handle>/reels/ para profile_reels,
+   * /explore/search/keyword/ para search_results): nada rolado.
+   */
   WRONG_PAGE: 'WRONG_PAGE',
+  // Busca (sessão 2.4)
+  /** search_type: nenhuma caixa de busca visível na página; nada foi clicado nem digitado (abra /explore/ e tente de novo). */
+  NO_SEARCH_BOX: 'NO_SEARCH_BOX',
+  /** Busca terminada sem nenhum resultado (a caixa não sugeriu nada, a página de resultados veio vazia ou nada do kind pedido). */
+  EMPTY: 'EMPTY',
+  /**
+   * Busca por hashtag: a página de resultados veio sem nenhuma mídia e o cabeçalho disse que a tag não existe para a conta
+   * (inexistente, escondida ou bloqueada pelo Instagram: a página não diz qual).
+   */
+  HASHTAG_UNAVAILABLE: 'HASHTAG_UNAVAILABLE',
+  /**
+   * Busca: a resposta não chegou a tempo (a caixa de busca sumiu ou não respondeu ao texto completo; a página de resultados
+   * abriu sem a 1ª página). Transitório: nunca vale como cache.
+   */
+  SEARCH_UNAVAILABLE: 'SEARCH_UNAVAILABLE',
   // Post avulso (sessão 2.3)
   /**
    * A página do post abriu sem a mídia daquele shortcode e sem o aviso de página indisponível (post só para seguidores,

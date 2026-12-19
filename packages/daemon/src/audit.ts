@@ -6,7 +6,7 @@
 // uma ação nem derruba o daemon: vira uma linha de log sem conteúdo e o trabalho segue.
 import { appendFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACTION_CLASSES, BLOCK_CODES, BLOCK_SOURCES, ErrorCode, PAGE_ROUTES, SCROLL_TARGETS } from '@insta/shared';
+import { ACTION_CLASSES, BLOCK_CODES, BLOCK_SOURCES, ErrorCode, PAGE_ROUTES, SCROLL_TARGETS, SEARCH_BOX_TARGET } from '@insta/shared';
 import type { ActionClass, BlockCode, BlockSource, ErrorCodeValue } from '@insta/shared';
 import { z } from 'zod';
 import { systemClock } from './governor/clock';
@@ -43,10 +43,10 @@ export const AUDIT_EVENTS = [
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];
 
 /**
- * Alvo aceito: id numérico do Instagram, um tipo de página (pageRouteOf) ou um tipo de lista rolada (SCROLL_TARGETS).
- * Qualquer outra coisa vira null.
+ * Alvo aceito: id numérico do Instagram, um tipo de página (pageRouteOf), um tipo de lista rolada (SCROLL_TARGETS) ou a
+ * caixa de busca (SEARCH_BOX_TARGET, sessão 2.4; nunca o texto digitado). Qualquer outra coisa vira null.
  */
-export const AUDIT_TARGET_PATTERN = new RegExp('^(?:[0-9]{1,32}|' + [...PAGE_ROUTES, ...SCROLL_TARGETS].join('|') + ')$');
+export const AUDIT_TARGET_PATTERN = new RegExp('^(?:[0-9]{1,32}|' + [...PAGE_ROUTES, ...SCROLL_TARGETS, SEARCH_BOX_TARGET].join('|') + ')$');
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<string>([...Object.values(ErrorCode), ...BLOCK_CODES]);
 

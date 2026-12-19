@@ -11,6 +11,10 @@
           "position": 0,
           "user": {
             "ai_agent_owner_username": null,
+            "aigm_account_label_info": {
+              "attribution_label_text": null,
+              "is_enabled": false
+            },
             "full_name": "Conta Exemplo 1",
             "hd_profile_pic_url_info": {
               "url": "https://cdn.example/perfil1-hd.jpg"
@@ -19,10 +23,11 @@
             "is_unpublished": false,
             "is_verified": true,
             "live_broadcast_id": null,
+            "live_broadcast_visibility": null,
             "pk": "1000000001",
             "profile_pic_url": "https://cdn.example/perfil1.jpg",
-            "search_social_context": "",
-            "search_social_context_snippet_type": "none",
+            "search_social_context": "12,3 mi seguidores",
+            "search_social_context_snippet_type": "typeahead_follow_count",
             "unseen_count": 0,
             "username": "conta_exemplo_1"
           }
@@ -31,6 +36,10 @@
           "position": 1,
           "user": {
             "ai_agent_owner_username": null,
+            "aigm_account_label_info": {
+              "attribution_label_text": null,
+              "is_enabled": false
+            },
             "full_name": "Conta Exemplo 2",
             "hd_profile_pic_url_info": {
               "url": "https://cdn.example/perfil2-hd.jpg"
@@ -39,12 +48,38 @@
             "is_unpublished": false,
             "is_verified": false,
             "live_broadcast_id": null,
+            "live_broadcast_visibility": null,
             "pk": "1000000002",
             "profile_pic_url": "https://cdn.example/perfil2.jpg",
-            "search_social_context": "",
-            "search_social_context_snippet_type": "none",
+            "search_social_context": "Seguido por conta_exemplo_9 e mais 1 pessoas",
+            "search_social_context_snippet_type": "typeahead_mutual_followers",
             "unseen_count": 0,
             "username": "conta_exemplo_2"
+          }
+        },
+        {
+          "position": 2,
+          "user": {
+            "ai_agent_owner_username": null,
+            "aigm_account_label_info": {
+              "attribution_label_text": null,
+              "is_enabled": false
+            },
+            "full_name": "Conta Exemplo 3",
+            "hd_profile_pic_url_info": {
+              "url": "https://cdn.example/perfil3-hd.jpg"
+            },
+            "id": "1000000003",
+            "is_unpublished": false,
+            "is_verified": false,
+            "live_broadcast_id": null,
+            "live_broadcast_visibility": null,
+            "pk": "1000000003",
+            "profile_pic_url": "https://cdn.example/perfil3.jpg",
+            "search_social_context": "381 mil seguidores",
+            "search_social_context_snippet_type": "typeahead_follow_count",
+            "unseen_count": 0,
+            "username": "conta_exemplo_3"
           }
         }
       ]

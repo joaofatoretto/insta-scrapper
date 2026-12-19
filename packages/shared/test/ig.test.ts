@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { NetEntry } from '../src/index';
 import {
-  MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseEmbedded, parseFriendships,
-  parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard,
-  parseUserTimeline,
+  IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia,
+  parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseTopSearch,
+  parseUserClips, parseUserHoverCard, parseUserTimeline,
 } from '../src/ig/index';
 import type { ParseResult, Post, User } from '../src/ig/index';
 
@@ -36,6 +36,8 @@ const CASES: [string, string, (j: unknown) => ParseResult<unknown>][] = [
   ['parseClipsFeed', 'clips-feed', parseClipsFeed],
   ['parseKeywordSearch', 'keyword-search', parseKeywordSearch],
   ['parseTopSearch', 'top-search', parseTopSearch],
+  ['parseTopSearch (hashtags)', 'top-search-hashtags', parseTopSearch],
+  ['parseHashtagHeader', 'hashtag-header', parseHashtagHeader],
   ['parseLikers', 'likers', parseLikers],
   ['parseFriendships (followers)', 'followers', (j) => parseFriendships(j, 'followers')],
   ['parseFriendships (following)', 'following', (j) => parseFriendships(j, 'following')],
@@ -156,13 +158,58 @@ describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos'
     expect(v).toMatchObject({ nextCursor: 'cursor_inventado_kw', hasMore: true });
   });
 
-  it('parseTopSearch: usuários; hashtags e lugares só contados', () => {
+  it('parseTopSearch: usuários em ordem de position, com os seguidores aproximados só do contexto de contagem; lugares só contados', () => {
     const v = parseTopSearch(fx('top-search')).value!;
-    expect(v.users.map((u) => [u.id, u.username, u.isVerified, u.hdProfilePicUrl])).toEqual([
-      ['1000000001', 'conta_exemplo_1', true, 'https://cdn.example/perfil1-hd.jpg'],
-      ['1000000002', 'conta_exemplo_2', false, 'https://cdn.example/perfil2-hd.jpg'],
+    expect(v.users.map((x) => [x.position, x.user.id, x.user.username, x.user.isVerified, x.user.hdProfilePicUrl, x.followersApprox])).toEqual([
+      [0, '1000000001', 'conta_exemplo_1', true, 'https://cdn.example/perfil1-hd.jpg', 12_300_000],
+      // Seguidores em comum: nomeia terceiros, nunca vira número nem sai do parser.
+      [1, '1000000002', 'conta_exemplo_2', false, 'https://cdn.example/perfil2-hd.jpg', null],
+      [2, '1000000003', 'conta_exemplo_3', false, 'https://cdn.example/perfil3-hd.jpg', 381_000],
     ]);
-    expect(v).toMatchObject({ hashtagCount: 0, placeCount: 0 });
+    expect(JSON.stringify(v)).not.toContain('Seguido por');
+    expect(JSON.stringify(v)).not.toContain('seguidores');
+    expect(v).toMatchObject({ hashtags: [], hashtagCount: 0, placeCount: 0 });
+    // Fora de ordem na resposta: sai em ordem de position.
+    const j = fx('top-search');
+    j.data.xdt_api__v1__fbsearch__topsearch_connection.users.reverse();
+    expect(parseTopSearch(j).value!.users.map((x) => x.position)).toEqual([0, 1, 2]);
+  });
+
+  it('parseTopSearch com "#": hashtags com nome (sem #) e media_count; o id numérico (impreciso) não é lido', () => {
+    const r = parseTopSearch(fx('top-search-hashtags'));
+    expect(r.warnings).toEqual([]);
+    expect(r.value).toEqual({
+      users: [],
+      hashtags: [
+        { name: 'palavra_exemplo', mediaCount: 8_200_000, position: 0 },
+        { name: 'palavra_exemplo_facil', mediaCount: 452_000, position: 1 },
+        { name: 'palavra_exemplo_fit', mediaCount: 9_100, position: 2 },
+      ],
+      hashtagCount: 3,
+      placeCount: 0,
+    });
+  });
+
+  it('parseApproxCount: pt-BR (vírgula decimal, mil, mi, bi, ponto de milhar) e inglês (K, M, B); o resto é null', () => {
+    const nbsp = String.fromCharCode(160);
+    const cases: [string, number | null][] = [
+      ['12,3 mi seguidores', 12_300_000], ['381 mil seguidores', 381_000], ['7 mi seguidores', 7_000_000], ['2,6 mi', 2_600_000],
+      ['123 seguidores', 123], ['1 seguidor', 1], ['1.234 seguidores', 1_234], ['1.234.567 seguidores', 1_234_567], ['2,5 bi seguidores', 2_500_000_000],
+      ['2.6M followers', 2_600_000], ['381K followers', 381_000], ['12.5k followers', 12_500], ['1,234 followers', 1_234],
+      ['12,3' + nbsp + 'mi' + nbsp + 'seguidores', 12_300_000],
+      ['Seguido por conta_exemplo_9 e mais 1 pessoas', null], ['', null], ['123', null], ['1.23 seguidores', null], ['1,2,3 seguidores', null],
+      ['muitos seguidores', null], ['2,6 milhão', null],
+    ];
+    for (const [text, want] of cases) expect(parseApproxCount(text), text).toBe(want);
+    expect(parseApproxCount(null)).toBeNull();
+    expect(parseApproxCount(12)).toBeNull();
+  });
+
+  it('parseHashtagHeader: { id } = a tag existe; null = não; chave ausente = aviso', () => {
+    expect(parseHashtagHeader(fx('hashtag-header')).value).toEqual({ tagFound: true });
+    expect(parseHashtagHeader({ data: { fetch__XDTTagInfo: null } })).toEqual({ value: { tagFound: false }, warnings: [] });
+    expect(parseHashtagHeader({ data: {} })).toEqual({ value: null, warnings: [{ path: 'data.fetch__XDTTagInfo', expected: 'object|null', got: 'missing' }] });
+    expect(IG_FRIENDLY_NAMES.PolarisHashtagHeaderActionButtonsQuery).toBe('hashtagHeader');
   });
 
   it('parseLikers: lista cortada, sem cursor e sem saber se há mais', () => {
@@ -330,12 +377,16 @@ describe('parsers do Instagram: formato mudado vira null e aviso, nunca exceçã
     expect(r.warnings).toEqual([{ path: 'status', expected: '"ok"', got: 'string' }]);
   });
 
-  it('busca com hashtags ou lugares (forma nunca observada): contados e avisados para mapear', () => {
+  it('busca com lugares (forma nunca observada): contados e avisados para mapear; hashtag fora do formato é pulada com aviso', () => {
     const j = fx('top-search');
+    j.data.xdt_api__v1__fbsearch__topsearch_connection.places = [{ nome: 'inventado' }];
     j.data.xdt_api__v1__fbsearch__topsearch_connection.hashtags = [{ nome: 'inventado' }];
     const r = parseTopSearch(j);
-    expect(r.value).toMatchObject({ hashtagCount: 1, placeCount: 0 });
-    expect(r.warnings).toEqual([{ path: 'data.xdt_api__v1__fbsearch__topsearch_connection.hashtags[0]', expected: 'não mapeado', got: 'object' }]);
+    expect(r.value).toMatchObject({ hashtags: [], hashtagCount: 1, placeCount: 1 });
+    expect(r.warnings).toEqual([
+      { path: 'data.xdt_api__v1__fbsearch__topsearch_connection.hashtags[0].hashtag', expected: 'object', got: 'missing' },
+      { path: 'data.xdt_api__v1__fbsearch__topsearch_connection.places[0]', expected: 'não mapeado', got: 'object' },
+    ]);
   });
 
   it('campos desconhecidos não vão para a saída', () => {

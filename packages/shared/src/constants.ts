@@ -174,9 +174,10 @@ export const NAVIGATE_MAX_PACING_MS = 20_000;
 // Rolagem (sessão 2.2) ---------------------------------------------------------------------------------------------
 /**
  * Listas que o método scroll rola (o alvo que o governador registra num list_scroll: o tipo de lista, nunca a URL):
- * profile_grid = a grade de publicações do perfil (/<handle>/); profile_reels = a aba Reels (/<handle>/reels/).
+ * profile_grid = a grade de publicações do perfil (/<handle>/); profile_reels = a aba Reels (/<handle>/reels/);
+ * search_results = a página de resultados por palavra ou hashtag (/explore/search/keyword/?q=..., sessão 2.4).
  */
-export const SCROLL_TARGETS = ['profile_grid', 'profile_reels'] as const;
+export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results'] as const;
 export type ScrollTarget = (typeof SCROLL_TARGETS)[number];
 /** Passos de rolagem num pedido scroll (cada um de SCROLL_STEP_MIN_PX a SCROLL_STEP_MAX_PX), padrão 1. */
 export const SCROLL_MAX_STEPS = 3;
@@ -193,6 +194,21 @@ export const SCROLL_DAEMON_MARGIN_MS = 10_000;
  * waiting e volta sozinho).
  */
 export const SCROLL_MAX_PACING_MS = 20_000;
+
+// Digitação na caixa de busca (sessão 2.4) ----------------------------------------------------------------------------
+/** Texto máximo de uma busca digitada (caracteres, já sem os espaços das pontas). */
+export const SEARCH_QUERY_MAX_CHARS = 60;
+/** Caracteres que uma busca nunca leva: controle (C0, DEL e C1), quebras de linha e os separadores de linha e parágrafo. */
+export const SEARCH_QUERY_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+/** search_type: prazo padrão e teto (escolha da aba, clique na caixa, foco, apagar o texto anterior e as teclas). */
+export const SEARCH_TYPE_DEFAULT_TIMEOUT_MS = 30_000;
+export const SEARCH_TYPE_MAX_TIMEOUT_MS = 60_000;
+/** O daemon espera search_type por timeoutMs mais esta folga: a extensão responde TIMEOUT antes. */
+export const SEARCH_TYPE_DAEMON_MARGIN_MS = 10_000;
+/** Quanto search_type espera pela pausa humana do governador (page_view) antes de responder PACING com retryAt. */
+export const SEARCH_TYPE_MAX_PACING_MS = 20_000;
+/** Alvo que a auditoria registra num search_type: só o tipo do controle, nunca o texto digitado. */
+export const SEARCH_BOX_TARGET = 'search_box';
 
 /**
  * Caminhos para onde navigate nunca vai (prefixos, comparados em minúsculas e decodificados): sair da conta, apagar a

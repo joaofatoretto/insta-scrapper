@@ -109,7 +109,7 @@ function sameParams(given: unknown, want: JobParams): boolean {
 }
 
 /** Antes de ler: extensão, aba, login e disjuntor. Algo faltando = o erro (nada começa). */
-async function readyToRead(client: DaemonClient): Promise<CallToolResult | null> {
+export async function readyToRead(client: DaemonClient): Promise<CallToolResult | null> {
   const r = await client.rpc(Method.ig_status);
   if (!r.ok) return failure(r.error.code, r.error.message);
   const parsed = igStatusResultSchema.safeParse(r.result);
@@ -168,10 +168,10 @@ async function findJob(client: DaemonClient, want: JobParams): Promise<{ active:
   return { active: active.find((j) => j.status !== 'paused') ?? active[0] ?? null, cached };
 }
 
-const isJob = (x: JobView | CallToolResult): x is JobView => typeof (x as JobView).rev === 'number' && typeof (x as JobView).id === 'string';
+export const isJob = (x: JobView | CallToolResult): x is JobView => typeof (x as JobView).rev === 'number' && typeof (x as JobView).id === 'string';
 
 /** Espera o job terminar (ou pausar, ou esperar o governador) até o prazo, em esperas de até JOB_WAIT_MAX_S. */
-async function waitJob(client: DaemonClient, job: JobView, waitMs: number): Promise<JobView | CallToolResult> {
+export async function waitJob(client: DaemonClient, job: JobView, waitMs: number): Promise<JobView | CallToolResult> {
   const deadline = Date.now() + waitMs;
   let cur = job;
   for (;;) {
@@ -194,7 +194,7 @@ async function postsList(client: DaemonClient, jobId: string, offset: number): P
 }
 
 /** Um post para a resposta e quantos textos dele foram cortados. */
-function postOut(p: PostListItem, fields: readonly ListPostsField[]): { o: Record<string, unknown>; cut: number } {
+export function postOut(p: PostListItem, fields: readonly ListPostsField[]): { o: Record<string, unknown>; cut: number } {
   let cut = 0;
   const text = (s: string | null, max: number = COMPACT.textChars) => {
     if (s === null) return null;

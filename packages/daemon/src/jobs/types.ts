@@ -3,7 +3,7 @@
 import type { RpcResponse } from '@insta/shared';
 import type { Comment, Post, User } from '@insta/shared/ig';
 import type { z } from 'zod';
-import type { Store } from '../db/store';
+import type { SearchWrite, Store } from '../db/store';
 
 import { FINAL_JOB_STATUSES, JOB_STATUSES } from '@insta/shared';
 import type { JobStatusValue } from '@insta/shared';
@@ -86,7 +86,15 @@ export interface StepResult {
   postLookups?: PostLookup[];
   /** Comentários lidos neste passo (sessão 2.3), de posts que vêm nos itens: gravados em comments na mesma transação. */
   comments?: PostComment[];
+  /**
+   * A busca deste passo (sessão 2.4, job 'search'): a linha de searches (id = o job) e os resultados novos, gravados na mesma
+   * transação dos itens (usuários e posts dos resultados vêm nos itens), com read_by = a conta do job.
+   */
+  search?: SearchStep;
 }
+
+/** O que um passo do job 'search' grava da busca; o runner completa o id (o job) e read_by. */
+export type SearchStep = Omit<SearchWrite, 'id' | 'readBy'>;
 
 /** Resultado da consulta de um shortcode num passo (sessão 2.3). */
 export interface PostLookup {
@@ -116,7 +124,7 @@ export interface ProfileLookup {
 }
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
-export const JOB_RPC_METHODS: readonly string[] = ['navigate', 'scroll', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping'];
+export const JOB_RPC_METHODS: readonly string[] = ['navigate', 'scroll', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping'];
 
 export interface StepContext {
   /** Id do job (para quem precisa marcar a origem, ex.: arestas). */

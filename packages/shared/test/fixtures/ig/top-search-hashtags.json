@@ -1,0 +1,47 @@
+{
+  "data": {
+    "xdt_api__v1__fbsearch__topsearch_connection": {
+      "hashtags": [
+        {
+          "hashtag": {
+            "id": 70000000000000001,
+            "media_count": 8200000,
+            "name": "palavra_exemplo",
+            "search_result_subtitle": "8,2 mi posts"
+          },
+          "position": 0
+        },
+        {
+          "hashtag": {
+            "id": 70000000000000002,
+            "media_count": 452000,
+            "name": "palavra_exemplo_facil",
+            "search_result_subtitle": "452 mil posts"
+          },
+          "position": 1
+        },
+        {
+          "hashtag": {
+            "id": 70000000000000003,
+            "media_count": 9100,
+            "name": "palavra_exemplo_fit",
+            "search_result_subtitle": "9.100 posts"
+          },
+          "position": 2
+        }
+      ],
+      "inform_module": null,
+      "places": [],
+      "rank_token": "rank-inventado",
+      "see_more": null,
+      "users": []
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

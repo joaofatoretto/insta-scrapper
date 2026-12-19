@@ -2,13 +2,17 @@
 // aba são os jobs (tipo 'profile'); estes métodos só dizem o que o banco já sabe e de quando. Os textos vão inteiros (o MCP
 // corta e marca como não confiáveis).
 import {
-  COMPACT, ErrorCode, Method, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, postGetParamsSchema, postsListParamsSchema,
-  profileGetParamsSchema, rpcErr, rpcOk,
+  COMPACT, ErrorCode, Method, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
+  normalizeSearchQuery, postGetParamsSchema, postsListParamsSchema, profileGetParamsSchema, rpcErr, rpcOk, searchGetParamsSchema, searchListParamsSchema,
 } from '@insta/shared';
-import type { PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser } from '@insta/shared';
-import type { Store, UserRow } from './db/store';
+import type {
+  PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
+  SearchView,
+} from '@insta/shared';
+import type { SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
 import { POSTS, resultMarks } from './jobs/posts';
+import { SEARCH } from './jobs/search';
 import { parseParams } from './methods';
 import { postDetail, postListItem } from './post-rows';
 import type { MethodHandler, MethodRegistry } from './methods';
@@ -154,6 +158,104 @@ const postGet: MethodHandler = (params, ctx) => {
   return rpcOk(result);
 };
 
+// Busca (sessão 2.4) -----------------------------------------------------------------------------------------------------
+
+function searchView(row: SearchRow, now: number): SearchView {
+  return {
+    id: row.id,
+    type: row.type,
+    query: row.query,
+    kind: row.kind,
+    limit: row.result_limit,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    code: row.code,
+    stop: row.stop,
+    seen: row.seen,
+    resultCount: row.result_count,
+    tagFound: b(row.tag_found),
+    ageMs: row.finished_at === null ? null : Math.max(0, now - row.finished_at),
+  };
+}
+
+/**
+ * search_get: uma busca (searches, id = o job) e os resultados em ordem de posição, lidos do banco agora: usuários (com os
+ * seguidores exatos do banco, quando um perfil foi lido, e os aproximados que a caixa mostrou), hashtags (nome e media_count)
+ * e mídias (os campos de posts_list). O job da busca vem junto (status, progresso, resumo). Job de busca que ainda não gravou
+ * nada = search null; nem busca nem job = NOT_FOUND. Só o banco: nunca toca no Instagram.
+ */
+const searchGet: MethodHandler = (params, ctx) => {
+  const p = parseParams(searchGetParamsSchema, params);
+  if (!p.ok) return p.error;
+  const row = ctx.store.getSearch(p.data.id);
+  const job = ctx.store.getJob(p.data.id);
+  if (!row && (!job || job.type !== SEARCH)) return rpcErr(ErrorCode.NOT_FOUND, 'Busca não encontrada.');
+  const now = ctx.store.now();
+  const users = new Map<string, string | null>();
+  const owner = (id: string | null): string | null => {
+    if (id === null) return null;
+    if (!users.has(id)) users.set(id, ctx.store.getUser(id)?.username ?? null);
+    return users.get(id) ?? null;
+  };
+  const rows = row ? ctx.store.searchResults(row.id, { offset: p.data.offset ?? 0, limit: p.data.limit ?? COMPACT.defaultLimit }) : [];
+  const results: SearchResultItem[] = rows.flatMap((x): SearchResultItem[] => {
+    if (x.item_type === 'user' && x.user_id !== null) {
+      const u = ctx.store.getUser(x.user_id);
+      if (!u) return [];
+      return [{
+        position: x.position, itemType: 'user',
+        user: {
+          id: u.id, username: u.username, fullName: u.full_name, isVerified: b(u.is_verified), isPrivate: b(u.is_private), followers: n(u.follower_count),
+          followersApprox: n(x.followers_approx),
+        },
+      }];
+    }
+    if (x.item_type === 'hashtag' && x.hashtag !== null) return [{ position: x.position, itemType: 'hashtag', hashtag: { name: x.hashtag, mediaCount: n(x.media_count) } }];
+    if (x.item_type === 'post' && x.post_id !== null) {
+      const post = ctx.store.getPost(x.post_id);
+      if (!post) return [];
+      return [{ position: x.position, itemType: 'post', post: postListItem(post, owner(post.owner_id), ctx.store.getMedia(post.id)) }];
+    }
+    return [];
+  });
+  const result: SearchGetResult = {
+    search: row ? searchView(row, now) : null,
+    job: job ? jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store) : null,
+    total: row ? ctx.store.searchResultCount(row.id) : 0,
+    results,
+  };
+  return rpcOk(result);
+};
+
+/**
+ * search_list: buscas gravadas, mais novas primeiro, filtradas por tipo, texto (normalizado pelo tipo, quando há tipo) e kind:
+ * o cache e o histórico de ig_search. Só o banco.
+ */
+const searchList: MethodHandler = (params, ctx) => {
+  const p = parseParams(searchListParamsSchema, params);
+  if (!p.ok) return p.error;
+  let query: string | undefined;
+  if (p.data.query !== undefined) {
+    const q = p.data.type !== undefined ? normalizeSearchQuery(p.data.type, p.data.query) : p.data.query.trim();
+    if (q === null) return rpcErr(ErrorCode.BAD_REQUEST, 'query inválida para o tipo.');
+    query = q;
+  }
+  const now = ctx.store.now();
+  const rows = ctx.store.listSearches({
+    ...(p.data.type !== undefined ? { type: p.data.type } : {}),
+    ...(query !== undefined ? { query } : {}),
+    ...(p.data.kind !== undefined ? { kind: p.data.kind } : {}),
+    limit: p.data.limit ?? SEARCH_LIST_DEFAULT_LIMIT,
+  });
+  const result: SearchListResult = { searches: rows.map((r) => searchView(r, now)) };
+  return rpcOk(result);
+};
+
 export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
-  return registry.register(Method.profile_get, profileGet).register(Method.posts_list, postsList).register(Method.post_get, postGet);
+  return registry
+    .register(Method.profile_get, profileGet)
+    .register(Method.posts_list, postsList)
+    .register(Method.post_get, postGet)
+    .register(Method.search_get, searchGet)
+    .register(Method.search_list, searchList);
 }

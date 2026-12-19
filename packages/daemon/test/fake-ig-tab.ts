@@ -2,6 +2,7 @@
 // partir dos fixtures user-timeline.json e user-clips.json (a forma real, os valores inventados). Navegar abre a aba (a 1ª
 // página só chega na primeira vez: depois é o cache do Relay); rolar traz a página seguinte; recarregar troca o pageId e
 // esvazia o buffer. Serve à fila com dispatch falso (dispatch) e à extensão simulada do daemon de teste (handlers).
+// FakeSearchTab (sessão 2.4): a caixa de busca e a página de resultados, montadas de top-search.json e keyword-search.json.
 import { readFileSync } from 'node:fs';
 import { rpcErr, rpcOk } from '@insta/shared';
 import type { RpcResponse } from '@insta/shared';
@@ -209,6 +210,240 @@ export class FakeIgTab {
   handlers(): Record<string, (p: unknown) => unknown> {
     const h: Record<string, (p: unknown) => unknown> = { ig_status: () => ({ ...fakeTabStatus(), ...this.#status() }) };
     for (const m of ['net_responses', 'navigate', 'net_wait', 'scroll']) {
+      h[m] = (p) => {
+        const a = this.answer(m, p);
+        if (!a.ok) throw new FakeExtensionError(a.code, a.message);
+        return a.result;
+      };
+    }
+    return h;
+  }
+}
+
+// Busca (sessão 2.4) -------------------------------------------------------------------------------------------------------
+
+export const TOP_Q = 'PolarisSearchBoxRefetchableQuery';
+export const KW_FIRST = 'PolarisKeywordSearchExplorePageRelayQuery';
+export const KW_NEXT = 'PolarisKeywordSearchExplorePageRelayPaginationQuery';
+export const TAG_HEADER = 'PolarisHashtagHeaderActionButtonsQuery';
+/** Dono inventado das mídias da página de resultados (o do fixture keyword-search). */
+export const KW_OWNER_ID = '1000000005';
+export const kwPostId = (n: number): string => postPk(n) + '_' + KW_OWNER_ID;
+
+export interface KwItem {
+  n: number;
+  /** reel (clips), image (feed), carousel (carousel_container) ou video (vídeo que não é clips). Padrão reel. */
+  type?: 'reel' | 'image' | 'carousel' | 'video';
+  /** product_type null (forma sem o campo). */
+  noProductType?: boolean;
+}
+
+/** Página de resultados (PolarisKeywordSearchExplorePageRelayQuery ou ...PaginationQuery): grupos de 3 mídias por edge. */
+export function keywordBody(items: KwItem[], hasNext: boolean): string {
+  const j = JSON.parse(fixtureText('keyword-search'));
+  const conn = j.data.xdt_fbsearch__top_serp_graphql;
+  const image = conn.edges[0].node.items[0];
+  const reel = conn.edges[0].node.items[1];
+  const edgeTpl = conn.edges[0];
+  const media = items.map((it) => {
+    const type = it.type ?? 'reel';
+    const m = structuredClone(type === 'reel' || type === 'video' ? reel : image) as Record<string, any>;
+    Object.assign(m, { id: kwPostId(it.n), pk: postPk(it.n), code: shortcodeOf(it.n), taken_at: 1_765_000_000 + it.n });
+    if (type === 'video') m.product_type = 'feed';
+    if (type === 'carousel') Object.assign(m, { media_type: 8, product_type: 'carousel_container', carousel_media_count: 2 });
+    if (it.noProductType) delete m.product_type;
+    return m;
+  });
+  const edges = [];
+  for (let i = 0; i < media.length; i += 3) {
+    const e = structuredClone(edgeTpl) as { cursor: string | null; node: { items: unknown[] } };
+    e.node.items = media.slice(i, i + 3);
+    e.cursor = 'cursor_inventado_' + i;
+    edges.push(e);
+  }
+  conn.edges = edges;
+  conn.page_info = { end_cursor: hasNext ? 'cursor_inventado_kw_' + items.length : null, has_next_page: hasNext };
+  return JSON.stringify(j);
+}
+
+export interface TopUser {
+  n: number;
+  position?: number;
+  /** Texto de contexto e o tipo dele (padrão: "2,6 mi seguidores", typeahead_follow_count). */
+  context?: string;
+  snippet?: string;
+}
+
+/** Resposta da caixa de busca: usuários conta_exemplo_<n> (id 20000000<n>) e hashtags. */
+export function topSearchBody(users: TopUser[], hashtags: { name: string; mediaCount?: number; position?: number }[] = []): string {
+  const j = JSON.parse(fixtureText('top-search'));
+  const conn = j.data.xdt_api__v1__fbsearch__topsearch_connection;
+  const tpl = conn.users[0];
+  conn.users = users.map((u, i) => {
+    const x = structuredClone(tpl) as { position: number; user: Record<string, unknown> };
+    x.position = u.position ?? i;
+    Object.assign(x.user, {
+      id: topUserId(u.n), pk: topUserId(u.n), username: 'conta_exemplo_' + u.n, full_name: 'Conta Exemplo ' + u.n,
+      search_social_context: u.context ?? '2,6 mi seguidores', search_social_context_snippet_type: u.snippet ?? 'typeahead_follow_count',
+    });
+    return x;
+  });
+  conn.hashtags = hashtags.map((h, i) => ({
+    position: h.position ?? i, hashtag: { id: 70000000000000000 + i, media_count: h.mediaCount ?? 1_000, name: h.name, search_result_subtitle: 'posts' },
+  }));
+  return JSON.stringify(j);
+}
+export const topUserId = (n: number): string => '20000000' + String(n).padStart(2, '0');
+
+/** Uma resposta da caixa: o corpo e quando começou em relação à última tecla (ms; negativo = antes). late = só chega na espera. */
+export interface TopAnswer {
+  body: string;
+  startOffset: number;
+  late?: boolean;
+}
+
+export interface FakeSearchTabOptions {
+  /** URL da aba no começo (ig_status.url). Padrão a página inicial. */
+  url?: string;
+  /** Onde a caixa de busca existe: em /explore/ (padrão), em toda página, ou em nenhuma. */
+  box?: 'explore' | 'always' | 'never';
+  /** Respostas da caixa para cada digitação (padrão: nenhuma). */
+  top?: TopAnswer[];
+  /** Páginas de resultados: a 1ª chega ao abrir a página (se firstPage), as outras uma por rolagem. */
+  pages?: string[];
+  /** A 1ª página chega ao abrir (padrão true). */
+  firstPage?: boolean;
+  /** Corpo do cabeçalho da hashtag (PolarisHashtagHeaderActionButtonsQuery) ao abrir a página; null = não vem. */
+  header?: string | null;
+}
+
+/**
+ * Aba simulada da busca: a caixa (search_type digita e a página responde com a consulta da caixa, com startedAt em volta da
+ * última tecla) e a página de resultados (navegar traz a 1ª página e o cabeçalho; rolar, a seguinte). Mesmo formato de
+ * FakeIgTab (dispatch para a fila, handlers para a extensão simulada).
+ */
+export class FakeSearchTab {
+  readonly calls: { method: string; params: any }[] = [];
+  visible = true;
+  scrollHidden = false;
+  scrollError: { code: string; message: string; retryAt?: number } | null = null;
+  alwaysWrongPage = false;
+  beforeScroll: ((n: number) => void) | null = null;
+  url: string;
+  #pageNo = 0;
+  #seq = 0;
+  #buffer: Entry[] = [];
+  #late: Entry[] = [];
+  #served = 0;
+  #scrolls = 0;
+  readonly #o: Required<FakeSearchTabOptions>;
+
+  constructor(opts: FakeSearchTabOptions = {}) {
+    this.#o = { url: 'https://www.instagram.com/', box: 'explore', top: [], pages: [], firstPage: true, header: null, ...opts };
+    this.url = this.#o.url;
+  }
+
+  get pageId(): string {
+    return 'abcdef0123456789abcdef01234567' + this.#pageNo.toString(16).padStart(2, '0');
+  }
+
+  count(method: string): number {
+    return this.calls.filter((c) => c.method === method).length;
+  }
+
+  /** Muda as páginas de resultados ou as respostas da caixa no meio do teste. */
+  set(opts: Partial<FakeSearchTabOptions>): void {
+    Object.assign(this.#o, opts);
+  }
+
+  /** A aba recarregou: outra página, buffer vazio. */
+  reload(): void {
+    this.#pageNo++;
+    this.#buffer = [];
+    this.#served = 0;
+  }
+
+  #entry(friendlyName: string, body: string, startedAt = Date.now() - 5): Entry {
+    return { seq: 0, kind: 'fetch', method: 'POST', url: 'https://www.instagram.com/graphql/query', status: 200, friendlyName, startedAt, endedAt: Math.max(startedAt, Date.now()), body };
+  }
+
+  #push(e: Entry): void {
+    this.#buffer.push({ ...e, seq: ++this.#seq });
+  }
+
+  #onResults(): boolean {
+    return new URL(this.url).pathname === '/explore/search/keyword/';
+  }
+
+  answer(method: string, params: any): Answer {
+    this.calls.push({ method, params });
+    const ok = (result: unknown): Answer => ({ ok: true, result });
+    if (method === 'net_responses') {
+      const after = params.pageId !== undefined && params.pageId !== this.pageId ? 0 : (params.afterSeq ?? 0);
+      const entries = this.#buffer.filter((e) => e.seq > after);
+      return ok({ pageId: this.pageId, entries, nextSeq: this.#seq, truncated: false, missed: 0, stats: STATS });
+    }
+    if (method === 'navigate') {
+      // Como a extensão com location: página nova (outro pageId, buffer vazio).
+      this.url = params.url;
+      this.reload();
+      if (this.#onResults()) {
+        if (this.#o.firstPage && this.#o.pages[0] !== undefined) {
+          this.#push(this.#entry(KW_FIRST, this.#o.pages[0]));
+          this.#served = 1;
+        }
+        if (this.#o.header !== null) this.#push(this.#entry(TAG_HEADER, this.#o.header));
+      }
+      return ok({ method: 'location', ms: 300, totalMs: 900, pageId: this.pageId });
+    }
+    if (method === 'search_type') {
+      const path = new URL(this.url).pathname;
+      const hasBox = this.#o.box === 'always' || (this.#o.box === 'explore' && path === '/explore/');
+      if (!hasBox) return { ok: false, code: 'NO_SEARCH_BOX', message: 'sem caixa' };
+      const lastKeyAt = Date.now();
+      this.#late = [];
+      for (const t of this.#o.top) {
+        const e = this.#entry(TOP_Q, t.body, lastKeyAt + t.startOffset);
+        if (t.late) this.#late.push(e);
+        else this.#push(e);
+      }
+      return ok({ pageId: this.pageId, typed: String(params.query).length, lastKeyAt, focused: true, visible: this.visible, cleared: false, ms: 50 });
+    }
+    if (method === 'net_wait') {
+      for (const e of this.#late.splice(0)) this.#push(e);
+      const name = params.filter.friendlyName as string | undefined;
+      const after = params.pageId !== undefined && params.pageId !== this.pageId ? 0 : (params.afterSeq ?? this.#seq);
+      const e = this.#buffer.find((x) => x.seq > after && (name === undefined || x.friendlyName === name));
+      return e ? ok({ pageId: this.pageId, entry: e }) : { ok: false, code: 'TIMEOUT', message: 'nada novo' };
+    }
+    if (method === 'scroll') {
+      this.beforeScroll?.(++this.#scrolls);
+      if (this.scrollError) return { ok: false, ...this.scrollError };
+      if (this.alwaysWrongPage || params.target !== 'search_results' || !this.#onResults()) return { ok: false, code: 'WRONG_PAGE', message: 'página errada' };
+      if (this.scrollHidden) return ok({ pageId: this.pageId, moved: 0, atBottom: false, visible: false, steps: params.steps ?? 1, ms: 5 });
+      const pages = this.#o.pages;
+      if (this.#served > 0 && this.#served < pages.length) {
+        this.#push(this.#entry(KW_NEXT, pages[this.#served]!));
+        this.#served++;
+      }
+      return ok({ pageId: this.pageId, moved: 800, atBottom: false, visible: true, steps: params.steps ?? 1, ms: 5 });
+    }
+    return { ok: false, code: 'UNKNOWN_METHOD', message: 'x' };
+  }
+
+  #status() {
+    return { visible: this.visible, url: this.url };
+  }
+
+  readonly dispatch = (method: string, params: any): RpcResponse => {
+    if (method === 'ig_status') return rpcOk({ ...fakeIgStatusResult(), ...this.#status() });
+    const a = this.answer(method, params);
+    return a.ok ? rpcOk(a.result) : rpcErr(a.code, a.message, a.retryAt !== undefined ? { retryAt: a.retryAt } : {});
+  };
+
+  handlers(): Record<string, (p: unknown) => unknown> {
+    const h: Record<string, (p: unknown) => unknown> = { ig_status: () => ({ ...fakeTabStatus(), ...this.#status() }) };
+    for (const m of ['net_responses', 'navigate', 'net_wait', 'scroll', 'search_type']) {
       h[m] = (p) => {
         const a = this.answer(m, p);
         if (!a.ok) throw new FakeExtensionError(a.code, a.message);

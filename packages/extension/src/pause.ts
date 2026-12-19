@@ -19,4 +19,17 @@ export const PAUSE_BETWEEN_SCROLL_STEPS: DelaySpec = { medianMs: 550, sigma: 0.4
 /** Depois do último passo de rolagem (a página reage: pede a próxima página da lista). */
 export const PAUSE_AFTER_SCROLL_STEPS: DelaySpec = { medianMs: 500, sigma: 0.35, minMs: 250, maxMs: 1_000 };
 
+/**
+ * Busca (sessão 2.4). Depois do clique na caixa, antes de olhar se o foco chegou (a caixa abre e a pessoa vê o cursor).
+ */
+export const PAUSE_AFTER_SEARCH_CLICK: DelaySpec = { medianMs: 400, sigma: 0.35, minMs: 200, maxMs: 1_000 };
+/** Depois de apagar o texto que já estava na caixa, antes da primeira tecla. */
+export const PAUSE_AFTER_SEARCH_CLEAR: DelaySpec = { medianMs: 350, sigma: 0.35, minMs: 150, maxMs: 900 };
+/** Entre duas teclas da busca: digitação comum (mediana 140 ms). */
+export const PAUSE_BETWEEN_KEYS: DelaySpec = { medianMs: 140, sigma: 0.4, minMs: 60, maxMs: 450 };
+/** Hesitação ocasional entre duas teclas (a pessoa pensa ou confere o que escreveu), com a chance KEY_HESITATION_CHANCE. */
+export const PAUSE_KEY_HESITATION: DelaySpec = { medianMs: 650, sigma: 0.35, minMs: 400, maxMs: 1_200 };
+/** Chance de uma tecla vir depois de uma hesitação (PAUSE_KEY_HESITATION) em vez da pausa comum. */
+export const KEY_HESITATION_CHANCE = 0.05;
+
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)));

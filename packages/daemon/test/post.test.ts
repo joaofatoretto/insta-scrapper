@@ -125,9 +125,10 @@ describe('banco: migração 5 e Store do post avulso', () => {
         VALUES ('3000000000000000080_1000000080', 'EXEMPLOV4', '1000000080', 'video', 900, '["tag_v4"]', 1, 1);
     `);
     v4.close();
-    const v5 = openDatabase(dir);
-    expect(v5.version).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(5);
+    // Só até a v5 (a v6, da busca, tem o próprio teste em search.test.ts).
+    const v5 = openDatabase(dir, { migrations: MIGRATIONS.slice(0, 5) });
+    expect(v5.version).toBe(5);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(5);
     const cols = (t: string) => (v5.sql.prepare('PRAGMA table_info(' + t + ')').all() as { name: string }[]).map((c) => c.name);
     expect(cols('post_lookups')).toEqual(['shortcode', 'post_id', 'code', 'read_at', 'job_id', 'read_by', 'comments_read']);
     expect(cols('comments')).toEqual([

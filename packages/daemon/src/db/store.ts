@@ -134,6 +134,57 @@ export interface CommentRow {
   read_by: string | null;
 }
 
+/** Uma busca (sessão 2.4). id = o id do job que a fez. */
+export interface SearchRow {
+  id: string;
+  type: 'accounts' | 'hashtag' | 'keyword';
+  /** Texto normalizado (dado do usuário: só no banco e na resposta da tool). */
+  query: string;
+  /** reels ou posts; null em accounts. */
+  kind: 'reels' | 'posts' | null;
+  /** O limit pedido. */
+  result_limit: number;
+  started_at: number;
+  finished_at: number | null;
+  code: string | null;
+  stop: string | null;
+  seen: number;
+  result_count: number;
+  /** 0/1: a hashtag existe (cabeçalho da página); null = não se sabe ou não é hashtag. */
+  tag_found: number | null;
+  read_by: string | null;
+}
+
+/** Um resultado de busca (sessão 2.4), em ordem de position (1 = o primeiro). */
+export interface SearchResultRow {
+  search_id: string;
+  position: number;
+  item_type: 'user' | 'hashtag' | 'post';
+  user_id: string | null;
+  post_id: string | null;
+  hashtag: string | null;
+  media_count: number | null;
+  followers_approx: number | null;
+}
+
+/** O que um passo do job 'search' grava da busca (a linha e os resultados novos deste passo). */
+export interface SearchWrite {
+  id: string;
+  type: SearchRow['type'];
+  query: string;
+  kind: SearchRow['kind'];
+  limit: number;
+  seen: number;
+  resultCount: number;
+  stop: string | null;
+  code: string | null;
+  tagFound: boolean | null;
+  /** A busca terminou neste passo (grava finished_at). */
+  finished: boolean;
+  readBy: string | null;
+  results: { position: number; itemType: SearchResultRow['item_type']; userId?: string | null; postId?: string | null; hashtag?: string | null; mediaCount?: number | null; followersApprox?: number | null }[];
+}
+
 /** Um post de um job com a posição em que apareceu pela primeira vez (seq de job_items). */
 export interface JobPostRow extends PostRow {
   seq: number;
@@ -632,6 +683,69 @@ export class Store {
       if (r) out.push(r);
     }
     return out;
+  }
+
+  // Busca (sessão 2.4) --------------------------------------------------------------------------------------------------
+
+  /**
+   * Grava a busca de um passo: cria a linha no primeiro (started_at agora) e atualiza as contagens, a parada, o código e
+   * tag_found (null não apaga) nos seguintes; finished grava finished_at. Os resultados (usuários e posts já gravados no
+   * mesmo passo) entram por posição; um usuário ou post que não está no banco fica de fora. Chamado na transação do passo.
+   */
+  recordSearch(w: SearchWrite): void {
+    const now = this.#clock.now();
+    this.#run(
+      `INSERT INTO searches (id, type, query, kind, result_limit, started_at, finished_at, code, stop, seen, result_count, tag_found, read_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET finished_at = COALESCE(searches.finished_at, excluded.finished_at), code = excluded.code,
+         stop = excluded.stop, seen = excluded.seen, result_count = excluded.result_count,
+         tag_found = COALESCE(excluded.tag_found, searches.tag_found), read_by = COALESCE(excluded.read_by, searches.read_by)`,
+      w.id, w.type, w.query, w.kind, int(w.limit) ?? 0, now, w.finished ? now : null, w.code, w.stop, int(w.seen) ?? 0, int(w.resultCount) ?? 0,
+      bool(w.tagFound), w.readBy,
+    );
+    const stmt = this.#db.sql.prepare(
+      `INSERT INTO search_results (search_id, position, item_type, user_id, post_id, hashtag, media_count, followers_approx)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (search_id, position) DO UPDATE SET item_type = excluded.item_type, user_id = excluded.user_id, post_id = excluded.post_id,
+         hashtag = excluded.hashtag, media_count = excluded.media_count, followers_approx = excluded.followers_approx`,
+    );
+    for (const x of w.results) {
+      const userId = x.itemType === 'user' && typeof x.userId === 'string' && this.getUser(x.userId) !== null ? x.userId : null;
+      const postId = x.itemType === 'post' && typeof x.postId === 'string' && this.getPost(x.postId) !== null ? x.postId : null;
+      const hashtag = x.itemType === 'hashtag' ? str(x.hashtag) : null;
+      if (!Number.isInteger(x.position) || x.position < 1) continue;
+      if ((x.itemType === 'user' && userId === null) || (x.itemType === 'post' && postId === null) || (x.itemType === 'hashtag' && hashtag === null)) continue;
+      stmt.run(w.id, x.position, x.itemType, userId, postId, hashtag, int(x.mediaCount), int(x.followersApprox));
+    }
+  }
+
+  getSearch(id: string): SearchRow | null {
+    return this.#get<SearchRow>('SELECT * FROM searches WHERE id = ?', id) ?? null;
+  }
+
+  /** Resultados de uma busca em ordem de posição, de offset até limit (até 1000). */
+  searchResults(id: string, opts: { offset?: number; limit?: number } = {}): SearchResultRow[] {
+    const limit = Math.max(1, Math.min(1_000, Math.floor(opts.limit ?? 100)));
+    const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+    return this.#all<SearchResultRow>('SELECT * FROM search_results WHERE search_id = ? ORDER BY position LIMIT ' + limit + ' OFFSET ' + offset, id);
+  }
+
+  searchResultCount(id: string): number {
+    return this.#get<{ n: number }>('SELECT COUNT(*) AS n FROM search_results WHERE search_id = ?', id)?.n ?? 0;
+  }
+
+  /** Buscas mais novas primeiro; type, query e kind filtram (iguais ao gravado). limit até 1000. */
+  listSearches(opts: { type?: string; query?: string; kind?: string; limit?: number } = {}): SearchRow[] {
+    const limit = Math.max(1, Math.min(1_000, Math.floor(opts.limit ?? 10)));
+    const where: string[] = [];
+    const params: Bind[] = [];
+    for (const [col, v] of [['type', opts.type], ['query', opts.query], ['kind', opts.kind]] as const) {
+      if (v === undefined) continue;
+      where.push(col + ' = ?');
+      params.push(v);
+    }
+    const sql = 'SELECT * FROM searches' + (where.length > 0 ? ' WHERE ' + where.join(' AND ') : '') + ' ORDER BY started_at DESC, rowid DESC LIMIT ' + limit;
+    return this.#all<SearchRow>(sql, ...params);
   }
 
   counts(): { users: number; posts: number; media: number; edges: number } {

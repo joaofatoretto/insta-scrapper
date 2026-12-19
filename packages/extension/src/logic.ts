@@ -8,6 +8,7 @@ import { HELLO } from './messages';
 import { navigateTab } from './navigate';
 import { netResponses, netWait } from './net';
 import { scrollTab } from './scroll';
+import { searchTypeTab } from './search-type';
 import { CONTENT_TIMEOUT_MS, askOnce, frontmost, isInstagramTabUrl, selectIgTab } from './tabs';
 import type { BrowserApi, SelectTabOptions, TabInfo } from './tabs';
 
@@ -107,6 +108,9 @@ export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: S
   }
   if (req.method === Method.scroll) {
     return respond(req.id, await scrollTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
+  }
+  if (req.method === Method.search_type) {
+    return respond(req.id, await searchTypeTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   }
   if (req.method === Method.local_guard_reset) {
     // Só o breaker_reset do daemon (pedido pelo usuário na CLI) manda isto.
