@@ -519,6 +519,11 @@ export class JobQueue {
         }
       }
       this.#store.addJobItems(id, refs);
+      for (const l of r.lookups ?? []) {
+        // Usuário que não foi gravado (id fora do formato) não vira referência: a consulta fica sem ele.
+        const userId = l.userId !== null && this.#store.getUser(l.userId) !== null ? l.userId : null;
+        this.#store.recordProfileLookup({ handle: l.handle, userId, code: l.code, jobId: id, readBy });
+      }
       const patch: Parameters<Store['updateJob']>[1] = { cursor: r.cursor ?? null, progress: r.progress };
       // O arquivo é gravado aqui, antes do COMMIT: result_path só vai ao banco quando a escrita deu certo.
       if (lines.length > 0 && this.#appendResult(id, path, lines) && j.resultPath === null) patch.resultPath = path;
@@ -694,6 +699,7 @@ function validStep(r: unknown): r is StepResult {
   const p = s.progress as unknown as Record<string, unknown> | undefined;
   if (!p || typeof p.done !== 'number' || !(p.total === null || typeof p.total === 'number') || typeof p.unit !== 'string') return false;
   if (s.items !== undefined && !Array.isArray(s.items)) return false;
+  if (s.lookups !== undefined && (!Array.isArray(s.lookups) || !s.lookups.every(validLookup))) return false;
   if (s.done !== undefined && (typeof s.done !== 'object' || s.done === null)) return false;
   try {
     JSON.stringify(s.cursor ?? null);
@@ -702,6 +708,12 @@ function validStep(r: unknown): r is StepResult {
     return false;
   }
   return true;
+}
+
+function validLookup(l: unknown): boolean {
+  if (typeof l !== 'object' || l === null) return false;
+  const { handle, userId, code } = l as Record<string, unknown>;
+  return typeof handle === 'string' && handle !== '' && (userId === null || typeof userId === 'string') && (code === null || typeof code === 'string');
 }
 
 export type { JobType };

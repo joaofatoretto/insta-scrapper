@@ -1,5 +1,5 @@
 // Regras de URL da navegação (sem zod: o content script usa também).
-import { INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS } from './constants';
+import { IG_HANDLE_PATTERN, INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS, PROFILE_RESERVED_SEGMENTS } from './constants';
 
 /** Decodificações seguidas no máximo (%256C -> %6C -> l ...); passou disso sem estabilizar = recusa. */
 const MAX_DECODE_ROUNDS = 5;
@@ -164,4 +164,48 @@ export function sameDestination(current: string, target: string): boolean {
   }
   if (a.origin !== b.origin || normPath(a.pathname) !== normPath(b.pathname)) return false;
   return b.search === '' || sortedQuery(a.search) === sortedQuery(b.search);
+}
+
+// Perfil (sessão 2.1) -------------------------------------------------------------------------------------------------
+
+/**
+ * Handle de perfil normalizado (minúsculas), ou null. Vale exatamente quando tem a forma de handle (IG_HANDLE_PATTERN) e
+ * https://www.instagram.com/<handle>/ é uma página de perfil navegável (pageRouteOf 'profile', fora dos caminhos
+ * bloqueados) e não é uma rota do Instagram (PROFILE_RESERVED_SEGMENTS: p, reel, explore, accounts, about, legal...).
+ * Um nome só de pontos também fica de fora.
+ */
+export function profileHandle(raw: string): string | null {
+  if (typeof raw !== 'string' || !IG_HANDLE_PATTERN.test(raw) || /^\.+$/.test(raw)) return null;
+  const h = raw.toLowerCase();
+  if (PROFILE_RESERVED_SEGMENTS.includes(h)) return null;
+  const url = INSTAGRAM_ORIGIN + '/' + h + '/';
+  if (navigableUrl(url) === null || pageRouteOf(url) !== 'profile') return null;
+  // '.' e '..' somem na normalização da URL: o caminho precisa continuar sendo o handle.
+  return new URL(url).pathname === '/' + h + '/' ? h : null;
+}
+
+/** Começo de uma URL do Instagram (https, http ou sem esquema; com ou sem www), seguido de /, ?, # ou do fim. */
+const PROFILE_URL_PREFIX = /^(?:https?:\/\/)?(?:www\.)?instagram\.com(?=[/?#]|$)/i;
+
+/**
+ * Entrada de quem pede um perfil → handle normalizado, ou null. Aceita "@handle", "handle" e a URL do perfil
+ * (https://www.instagram.com/<handle>/, com ou sem www e esquema, com query, e as abas do perfil como /<handle>/reels/).
+ * URL de post, de outra rota ou de outro site = null.
+ */
+export function profileHandleFromInput(input: string): string | null {
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  if (s === '' || s.length > 2_048) return null;
+  if (s.startsWith('@')) return profileHandle(s.slice(1));
+  if (!PROFILE_URL_PREFIX.test(s)) return profileHandle(s);
+  let u: URL;
+  try {
+    u = new URL(s.replace(PROFILE_URL_PREFIX, INSTAGRAM_ORIGIN));
+  } catch {
+    return null;
+  }
+  if (u.origin !== INSTAGRAM_ORIGIN || u.username !== '' || u.password !== '') return null;
+  if (pageRouteOf(INSTAGRAM_ORIGIN + u.pathname) !== 'profile') return null;
+  const seg = u.pathname.split('/').filter((x) => x !== '')[0];
+  return seg === undefined ? null : profileHandle(seg);
 }

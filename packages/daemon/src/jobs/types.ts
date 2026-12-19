@@ -74,6 +74,21 @@ export interface StepResult {
   items?: JobItem[];
   /** Resumo final (só números e códigos: nada de conteúdo do Instagram). */
   done?: Record<string, unknown>;
+  /**
+   * Consultas de perfil deste passo (sessão 2.1): gravadas em profile_lookups (e users.profile_read_at) na mesma transação dos
+   * itens, com read_by = a conta do job. Passo descartado (troca de conta) = nada gravado.
+   */
+  lookups?: ProfileLookup[];
+}
+
+/** Resultado da consulta de um handle num passo. userId precisa vir também nos itens (o usuário é gravado antes). */
+export interface ProfileLookup {
+  /** Em minúsculas. */
+  handle: string;
+  /** null = perfil não achado. */
+  userId: string | null;
+  /** null = perfil lido; PRIVATE, NOT_FOUND ou PROFILE_UNAVAILABLE. */
+  code: string | null;
 }
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */

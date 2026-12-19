@@ -120,9 +120,8 @@ describe('banco: migrações', () => {
         VALUES ('00000000-0000-4000-8000-000000000001', 'profile_probe', 'done', '{}', 3, 1, 2);
     `);
     v1.close();
-    const v2 = open(dir);
+    const v2 = open(dir, MIGRATIONS.slice(0, 2));
     expect(v2.version).toBe(2);
-    expect(SCHEMA_VERSION).toBe(2);
     const s = new Store(v2, clock);
     // Os dados de antes ficam, com read_by e account_id null.
     expect(s.getUser('1000000050')).toMatchObject({ username: 'conta_inventada_v1', follower_count: 7, read_by: null });
@@ -147,7 +146,40 @@ describe('banco: migrações', () => {
     expect(() => s.upsertUser(user('1000000051'), '9000000099')).toThrow();
     // Reabrir não reaplica.
     v2.close();
-    expect(open(dir).version).toBe(2);
+    expect(open(dir, MIGRATIONS.slice(0, 2)).version).toBe(2);
+  });
+
+  it('migração 3: um banco v2 com dados sobe para a v3 sem perder nada (users.profile_read_at, profile_lookups)', () => {
+    const dir = tempDir();
+    const clock = new FakeClock();
+    const v2 = open(dir, MIGRATIONS.slice(0, 2));
+    expect(v2.version).toBe(2);
+    v2.sql.exec(`
+      INSERT INTO accounts (id, username, first_seen_at, last_seen_at) VALUES ('9000000001', 'conta_teste_a', 1, 1);
+      INSERT INTO users (id, username, follower_count, first_seen_at, updated_at, read_by) VALUES ('1000000060', 'conta_inventada_v2', 9, 1, 1, '9000000001');
+      INSERT INTO posts (id, shortcode, owner_id, media_type, taken_at, first_seen_at, updated_at)
+        VALUES ('3000000000000000060_1000000060', 'EXEMPLOV2', '1000000060', 'image', 5, 1, 1);
+    `);
+    v2.close();
+    const v3 = open(dir);
+    expect(v3.version).toBe(3);
+    expect(SCHEMA_VERSION).toBe(3);
+    const s = new Store(v3, clock);
+    expect(s.getUser('1000000060')).toMatchObject({ username: 'conta_inventada_v2', follower_count: 9, read_by: '9000000001', profile_read_at: null });
+    expect(s.latestPostsOf('1000000060').map((p) => p.shortcode)).toEqual(['EXEMPLOV2']);
+    const cols = (t: string) => (v3.sql.prepare('PRAGMA table_info(' + t + ')').all() as { name: string }[]).map((c) => c.name);
+    expect(cols('profile_lookups')).toEqual(['handle', 'user_id', 'code', 'read_at', 'job_id', 'read_by']);
+    expect(cols('users')).toContain('profile_read_at');
+    // A consulta grava (minúsculas), substitui a anterior e marca a data da coleta no usuário.
+    s.recordProfileLookup({ handle: 'Conta_Inventada_V2', userId: '1000000060', code: null, jobId: 'j1', readBy: '9000000001' });
+    expect(s.getUser('1000000060')!.profile_read_at).toBe(clock.now());
+    clock.setNow(clock.now() + 1_000);
+    s.recordProfileLookup({ handle: 'conta_inventada_v2', userId: null, code: 'NOT_FOUND', jobId: 'j2', readBy: null });
+    expect(s.profileLookups(['conta_inventada_v2', 'outra'])).toEqual([
+      { handle: 'conta_inventada_v2', user_id: null, code: 'NOT_FOUND', read_at: clock.now(), job_id: 'j2', read_by: null },
+    ]);
+    // Usuário inexistente na consulta = chave estrangeira recusa.
+    expect(() => s.recordProfileLookup({ handle: 'x', userId: '1999999999', code: null, jobId: null, readBy: null })).toThrow();
   });
 
   it('arquivo que não é um banco SQLite: DatabaseError, sem recomeçar o banco', () => {

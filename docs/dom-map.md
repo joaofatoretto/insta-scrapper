@@ -139,6 +139,23 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 
 **Modal de post: o "Fechar" fica FORA do `[role=dialog]`** (ao vivo: 1 `svg` "Fechar" num `div[role=button]`, 0 dentro do diálogo). Para ele há `postModalClose` (o mesmo ícone, sem escopo de diálogo), e `dialogClose` **não** o acha. O jeito observado de fechar o modal de post é a tecla **Escape** (depois dela, 0 diálogos).
 
+## Página indisponível (perfil inexistente; sessão 2.1)
+
+Abrir `/<handle>/` de um perfil que não existe (2026-12-19, logado): a sonda de rede (net-probe) viu a URL ficar igual, sem `PolarisProfilePageContentQuery` e sem perfil embutido (ver endpoints.md, "Perfil"). Com a extensão nova, o detector abaixo achou o aviso ao vivo no mesmo dia numa interface pt-BR (`ig_status` respondeu `pageNotice: "unavailable"` e `get_profile` devolveu `NOT_FOUND`), **sem registrar qual rótulo casou nem o elemento que leva o texto**:
+
+| Rótulo | Texto | Status |
+|---|---|---|
+| `pageUnavailable` (título) | "Esta página não está disponível." (pt-BR, com e sem o ponto); "Sorry, this page isn't available." | pt-BR detectado ao vivo (um dos rótulos pt-BR casou; qual, não se registrou); inglês hipótese |
+| `pageUnavailableDetail` (linha de baixo, só documentação; o detector não a usa) | "O link em que você clicou pode não estar funcionando, ou a página pode ter sido removida."; "The link you followed may be broken, or the page may have been removed." | hipótese (textos não conferidos letra a letra) |
+
+| Seletor | O que acha | Status |
+|---|---|---|
+| `pageUnavailable` / `findPageUnavailable` | candidatos `h1, h2, h3, [role="heading"], span` cujo texto visível (até 120 caracteres) é **exatamente** um rótulo de `LABELS.pageUnavailable`, fora de `[role="dialog"]` e `article` (uma legenda ou comentário com a mesma frase não conta) | parcial: detectado ao vivo, o elemento que o leva não foi anotado |
+
+- O content script responde `pageNotice: "unavailable"` no `CONTENT_STATUS` (e o `ig_status` repassa) quando acha o título, **só numa página de perfil** (`pageRouteOf` do caminho = `profile`; em outra rota nada é procurado). **Só o tipo do aviso**, nunca o texto da página. Extensão anterior à 2.1 não manda o campo; um valor desconhecido (extensão mais nova) é descartado pelo daemon.
+- Quem usa: o job `profile` pergunta `ig_status` só quando a consulta do perfil não veio; com o aviso, o handle fica `NOT_FOUND`; sem, `PROFILE_UNAVAILABLE`.
+- Falta conferir: o elemento (tag e `role`) do título, qual rótulo casa e o texto exato da linha de baixo; depois, trocar o status para observado.
+
 ## Avisos de bloqueio e checkpoint (nenhum observado)
 
 Não dá para provocar com segurança; **nada abaixo foi visto na tela**. Detecção conservadora, sem classe. Cada sinal tem um código (`packages/shared/src/block.ts`) e abre o disjuntor do daemon (sessão 1.4):

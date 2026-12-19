@@ -70,6 +70,8 @@ export async function igStatus(api: BrowserApi, opts: IgStatusOptions = {}): Pro
     // Conta ativa (sessão 1.6): só repassada (nunca para log). Ausente = content script anterior à 1.6.
     ...(sel.status.account !== undefined ? { account: sel.status.account } : {}),
     ...(sel.status.accountReason !== undefined ? { accountReason: sel.status.accountReason } : {}),
+    // Aviso de página (sessão 2.1): só o tipo.
+    ...(sel.status.pageNotice !== undefined ? { pageNotice: sel.status.pageNotice } : {}),
   });
   if (!parsed.success) return { ok: false, error: { code: ErrorCode.INVALID_RESPONSE, message: 'Estado da aba fora do formato.' } };
   return { ok: true, result: parsed.data };

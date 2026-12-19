@@ -3,7 +3,7 @@ import {
   NAVIGATE_MAX_TIMEOUT_MS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
-  ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS,
+  ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
 } from './constants';
 import { ACTION_CLASSES } from './actions';
 import type { ActionClass } from './actions';
@@ -38,7 +38,7 @@ export const Method = {
   local_guard_reset: 'local_guard_reset',
   /** Uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor (resolvido pelo daemon; tool ig_limits). */
   limits: 'limits',
-  // Jobs (sessão 1.5), resolvidos pelo daemon. job_start não tem tool MCP (profile_probe é diagnóstico).
+  // Jobs (sessão 1.5), resolvidos pelo daemon. job_start não tem tool MCP própria (get_profile começa o tipo 'profile').
   /** Cria um job na fila (tipo e params). */
   job_start: 'job_start',
   /** Um job: status, progresso, resumo, contagens e amostra; wait_s espera mudar (tool get_job). */
@@ -49,6 +49,9 @@ export const Method = {
   job_cancel: 'job_cancel',
   /** Retoma um job pausado do cursor salvo; recusa com o disjuntor aberto (tool resume_job). */
   job_resume: 'job_resume',
+  // Leitura (sessão 2.1), resolvidos pelo daemon só sobre o banco (não tocam no Instagram).
+  /** Perfis pedidos: a última consulta de cada handle e o usuário do banco (tool get_profile). */
+  profile_get: 'profile_get',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
@@ -116,6 +119,12 @@ export const igTabStatusSchema = z.object({
   account: activeAccountSchema.nullable().optional(),
   /** Por que account é null, ou por que account.handle é null. */
   accountReason: z.enum(ACCOUNT_REASONS).optional(),
+  /**
+   * Aviso de página visto agora (sessão 2.1): 'unavailable' = "Esta página não está disponível" (perfil inexistente). Só o
+   * tipo, nunca o texto. Ausente = nenhum aviso, ou extensão anterior à 2.1. Valor desconhecido (aviso de uma extensão mais
+   * nova) é descartado: um daemon mais velho nunca falha o ig_status por ele.
+   */
+  pageNotice: z.enum(PAGE_NOTICES).optional().catch(undefined),
 });
 export type IgTabStatus = z.infer<typeof igTabStatusSchema>;
 

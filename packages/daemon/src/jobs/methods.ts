@@ -1,5 +1,6 @@
 // Métodos job_* do /rpc (sessão 1.5, T3): resolvidos pelo daemon, só sobre o banco e a fila (não tocam no Instagram).
-// job_start não tem tool MCP: os tipos embutidos (profile_probe, media_probe) são diagnóstico. As respostas trazem ids e campos curtos;
+// job_start não tem tool MCP própria: o tipo 'profile' (sessão 2.1) é começado pela tool get_profile; profile_probe e
+// media_probe são diagnóstico. As respostas trazem ids e campos curtos;
 // caption e biography só quando pedidos em fields (o MCP corta e marca como não confiável).
 import {
   COMPACT, ErrorCode, FINAL_JOB_STATUSES, JOB_GET_DEFAULT_FIELDS, JOB_LIST_DEFAULT_FIELDS, Method, jobGetParamsSchema, jobIdParamsSchema,

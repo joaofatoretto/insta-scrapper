@@ -42,6 +42,21 @@ export interface UserRow {
   updated_at: number;
   /** Conta do Instagram (accounts.id) que leu a linha por último; null = desconhecida (antes da 1.6 ou extensão antiga). */
   read_by: string | null;
+  /** Última leitura completa do perfil (sessão 2.1, epoch ms): a data da coleta. null = só visto em listas. */
+  profile_read_at: number | null;
+}
+
+/** Resultado da última consulta de um handle (sessão 2.1). */
+export interface ProfileLookupRow {
+  /** Em minúsculas. */
+  handle: string;
+  /** null = sem perfil (NOT_FOUND, PROFILE_UNAVAILABLE). */
+  user_id: string | null;
+  /** null = perfil lido; PRIVATE, NOT_FOUND ou PROFILE_UNAVAILABLE. */
+  code: string | null;
+  read_at: number;
+  job_id: string | null;
+  read_by: string | null;
 }
 
 export interface PostRow {
@@ -377,6 +392,48 @@ export class Store {
 
   edges(kind: EdgeKind, dstId: string): EdgeRow[] {
     return this.#all<EdgeRow>('SELECT * FROM edges WHERE kind = ? AND dst_id = ? ORDER BY first_seen_at, src_id', kind, dstId);
+  }
+
+  // Perfis (sessão 2.1) --------------------------------------------------------------------------------------------------
+
+  /** Hora do relógio do banco (a mesma de read_at e updated_at). */
+  now(): number {
+    return this.#clock.now();
+  }
+
+  /**
+   * Grava o resultado da consulta de um handle (substitui a anterior). Com usuário (já gravado), marca também
+   * users.profile_read_at. Handle em minúsculas.
+   */
+  recordProfileLookup(l: { handle: string; userId: string | null; code: string | null; jobId: string | null; readBy: string | null }): void {
+    const now = this.#clock.now();
+    const handle = l.handle.toLowerCase();
+    this.#run(
+      `INSERT INTO profile_lookups (handle, user_id, code, read_at, job_id, read_by) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (handle) DO UPDATE SET user_id = excluded.user_id, code = excluded.code, read_at = excluded.read_at,
+         job_id = excluded.job_id, read_by = excluded.read_by`,
+      handle, l.userId, l.code, now, l.jobId, l.readBy,
+    );
+    if (l.userId !== null) this.#run('UPDATE users SET profile_read_at = ? WHERE id = ?', now, l.userId);
+  }
+
+  /** Últimas consultas dos handles (minúsculas), na ordem pedida; handle nunca consultado fica de fora. */
+  profileLookups(handles: readonly string[]): ProfileLookupRow[] {
+    const out: ProfileLookupRow[] = [];
+    for (const h of handles) {
+      const r = this.#get<ProfileLookupRow>('SELECT * FROM profile_lookups WHERE handle = ?', h.toLowerCase());
+      if (r) out.push(r);
+    }
+    return out;
+  }
+
+  /** Posts mais recentes de um dono (taken_at decrescente; sem data por último), até limit. */
+  latestPostsOf(ownerId: string, limit = 12): PostRow[] {
+    const n = Math.max(1, Math.min(100, Math.floor(limit)));
+    return this.#all<PostRow>(
+      'SELECT * FROM posts WHERE owner_id = ? ORDER BY taken_at IS NULL, taken_at DESC, id DESC LIMIT ' + n,
+      ownerId,
+    );
   }
 
   counts(): { users: number; posts: number; media: number; edges: number } {

@@ -123,6 +123,14 @@ export const LABELS = {
   viewReplies: L(['Ver respostas'], ['View replies', 'View all replies']),
   // busca
   searchInput: L(['Entrada da pesquisa'], ['Search input']),
+  // página indisponível (perfil inexistente; sessão 2.1). "observed" aqui = detectado ao vivo: em 2026-12-19 o detector achou o
+  // aviso numa interface pt-BR (pageNotice "unavailable"), sem registrar qual rótulo pt-BR casou nem o elemento que o leva.
+  pageUnavailable: L(['Esta página não está disponível.'], ['Esta página não está disponível', "Sorry, this page isn't available.", 'Sorry, this page isn’t available.', "Sorry, this page isn't available"]),
+  // Linha de baixo do aviso: só documentação (o detector não a usa); textos não conferidos letra a letra.
+  pageUnavailableDetail: L([], [
+    'O link em que você clicou pode não estar funcionando, ou a página pode ter sido removida.',
+    'The link you followed may be broken, or the page may have been removed.',
+  ]),
   // avisos de bloqueio (nenhum observado)
   blockNotice: L([], ['Tente novamente mais tarde', 'Try again later']),
   restrictionNotice: L([], [
@@ -254,6 +262,13 @@ const CLICKABLE = '[role="button"], button, a[href], [role="link"]';
 
 const ROLE_BUTTON = '[role="button"], button';
 
+/** Onde o título de página indisponível pode estar (sessão 2.1): títulos e spans de texto. */
+export const PAGE_UNAVAILABLE_CANDIDATES = 'h1, h2, h3, [role="heading"], span';
+/** Dentro destes, um texto igual ao aviso é conteúdo de alguém (comentário, legenda), não o aviso da página. */
+const PAGE_UNAVAILABLE_EXCLUDED = '[role="dialog"], article';
+/** Texto máximo de um candidato (o título é curto; um bloco maior nem é juntado inteiro). */
+const PAGE_UNAVAILABLE_MAX_CHARS = 120;
+
 const CONTROLS = {
   // ---- Navegação lateral (todas as páginas; observado) ----
   navHome: { css: 'a[role="link"][href="/"]', via: 'none', labels: LABELS.navHome, role: 'link', status: 'observado', what: 'Link "Página inicial" da navegação lateral.' },
@@ -384,6 +399,9 @@ const CONTROLS = {
 
   // ---- Busca ----
   searchInput: { css: labelSelector('input', 'aria-label', LABELS.searchInput.all), via: 'aria', labels: LABELS.searchInput, role: 'searchbox', status: 'parcial', what: 'Caixa de busca do topo (aria-label "Entrada da pesquisa", placeholder "Pesquisar"). Um div[role=button] a cobre e recebe o clique: o alvo certo é o elemento que está no ponto do input (elementFromPoint), não um seletor.' },
+
+  // ---- Página indisponível (sessão 2.1) ----
+  pageUnavailable: { css: PAGE_UNAVAILABLE_CANDIDATES, via: 'text', labels: LABELS.pageUnavailable, role: 'heading', status: 'parcial', what: 'Título "Esta página não está disponível." da página de um perfil inexistente. Detectado ao vivo em 2026-12-19 numa interface pt-BR (pageNotice "unavailable"), sem registrar qual rótulo casou nem o elemento que o leva: procura em títulos e spans, texto exato, fora de diálogos e posts, só em página de perfil. Use findPageUnavailable.' },
 
   // ---- Bloqueio e checkpoint (nenhum observado: hipóteses conservadoras) ----
   blockNotice: { css: '[role="dialog"], [role="alert"]', via: 'contains', labels: LABELS.blockNotice, role: 'dialog', status: 'hipotese', what: 'Diálogo ou alerta com o aviso "Tente novamente mais tarde" (sinal SCREEN_TRY_AGAIN_LATER). Nunca visto. Use findBlockNotice.' },
@@ -697,6 +715,23 @@ export function findProfileHandle(root: RootLike): string | null {
     found ??= handle;
   }
   return found;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Página indisponível (sessão 2.1)
+
+/**
+ * O aviso de página indisponível está na tela? Um título ou span cujo texto visível (curto) é exatamente um dos rótulos de
+ * LABELS.pageUnavailable, fora de diálogos e de posts (um comentário ou legenda com a mesma frase não conta). Só diz sim ou
+ * não: o texto da página nunca sai daqui.
+ */
+export function findPageUnavailable(root: RootLike): boolean {
+  for (const el of Array.from(root.querySelectorAll(PAGE_UNAVAILABLE_CANDIDATES))) {
+    if (el.closest(PAGE_UNAVAILABLE_EXCLUDED) !== null) continue;
+    const text = visibleTextUpTo(el, PAGE_UNAVAILABLE_MAX_CHARS);
+    if (text !== null && labelMatches(text, LABELS.pageUnavailable.all)) return true;
+  }
+  return false;
 }
 
 /** Blocos de JSON embutido no HTML da carga (sessão 1.6): o content script lê o textContent, sem mudar nada. */

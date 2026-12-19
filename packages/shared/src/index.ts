@@ -11,3 +11,4 @@ export * from './actions';
 export * from './pause';
 export * from './block';
 export * from './jobs';
+export * from './profile';

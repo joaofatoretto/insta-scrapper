@@ -9,6 +9,8 @@ const text = (value: unknown, isError = false): CallToolResult => ({
   ...(isError ? { isError: true } : {}),
 });
 
+export const NOT_LOGGED_IN_HINT = 'A aba do Instagram está aberta, mas sem sessão: faça login nela (a conta é escolha sua).';
+
 /** Como resolver cada erro conhecido. */
 export const HINTS: Record<string, string> = {
   [ErrorCode.EXTENSION_NOT_CONNECTED]: 'Carregue a extensão no perfil dedicado do Chrome e cole o token de ~/.config/insta/token (e a porta) nas opções dela.',
@@ -26,6 +28,10 @@ export const HINTS: Record<string, string> = {
     'trocar de conta, sem digitar senha) e retome com resume_job, ou cancele com cancel_job.',
   [ErrorCode.ACCOUNT_UNKNOWN]:
     'A aba está logada, mas a conta ativa não pôde ser lida: recarregue a aba do Instagram (F5) e confira ig_status (campo account).',
+  [ErrorCode.NOT_LOGGED_IN]: NOT_LOGGED_IN_HINT,
+  [ErrorCode.PROFILE_UNAVAILABLE]:
+    'O perfil abriu sem os dados e sem o aviso de página inexistente (restrição de idade, bloqueio pelo dono ou outro motivo): ' +
+    'confira na aba do Instagram; o código não diz qual.',
 };
 
 /** Dica quando a extensão não informa a conta ativa (anterior à sessão 1.6). */
@@ -65,7 +71,6 @@ export function breakerOpenHint(b: { code?: string; closesAt?: number }): string
     ', quando ele fecha sozinho. Não tente contornar nem insistir. Reset antes do prazo só pelo próprio usuário, num terminal.'
   );
 }
-export const NOT_LOGGED_IN_HINT = 'A aba do Instagram está aberta, mas sem sessão: faça login nela (a conta é escolha sua).';
 export const NOT_VISIBLE_HINT =
   'A aba não está visível: deixe-a como aba ativa numa janela própria, não minimizada (em segundo plano o Chrome estica os timers e não redesenha).';
 

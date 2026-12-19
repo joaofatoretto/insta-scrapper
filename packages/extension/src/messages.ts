@@ -2,9 +2,9 @@
 // Sem zod: este arquivo entra no content script.
 import {
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_BATCH_MAX_BYTES, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS,
-  PAGE_ID_PATTERN,
+  PAGE_ID_PATTERN, PAGE_NOTICES,
 } from '@insta/shared/constants';
-import type { AccountReason } from '@insta/shared/constants';
+import type { AccountReason, PageNotice } from '@insta/shared/constants';
 import type { ActiveAccount, NetFilter } from '@insta/shared';
 import { isBlockCode, isBlockSource } from '@insta/shared/block';
 import type { BlockCode, BlockSource } from '@insta/shared/block';
@@ -42,6 +42,8 @@ export interface ContentStatus {
   account?: ActiveAccount | null;
   /** Por que account é null, ou por que account.handle é null. */
   accountReason?: AccountReason;
+  /** Aviso de página visto agora (sessão 2.1): só o tipo ('unavailable'), nunca o texto. */
+  pageNotice?: PageNotice;
 }
 
 /** Conta { id, handle, viewerChecked } válida (só esses campos), ou null. */
@@ -58,6 +60,10 @@ function isAccountReason(v: unknown): v is AccountReason {
   return typeof v === 'string' && (ACCOUNT_REASONS as readonly string[]).includes(v);
 }
 
+function isPageNotice(v: unknown): v is PageNotice {
+  return typeof v === 'string' && (PAGE_NOTICES as readonly string[]).includes(v);
+}
+
 /** Sinal de bloqueio { code, source } válido, ou null. */
 export function parseBlockFields(raw: unknown): { code: BlockCode; source: BlockSource } | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -68,16 +74,18 @@ export function parseBlockFields(raw: unknown): { code: BlockCode; source: Block
 /**
  * Valida a resposta do content script; null se vier fora do formato. Campos extras são descartados (e um block inválido).
  * Conta: ausente fica ausente (content script anterior à 1.6); presente e fora do formato vira null (conta não legível, o
- * lado seguro: o job pausa em vez de seguir sem conferir); accountReason fora da lista é descartado.
+ * lado seguro: o job pausa em vez de seguir sem conferir); accountReason fora da lista é descartado. pageNotice fora da lista
+ * também é descartado.
  */
 export function parseContentStatus(raw: unknown): ContentStatus | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { loggedIn, visibility, block, account, accountReason } = raw as {
+  const { loggedIn, visibility, block, account, accountReason, pageNotice } = raw as {
     loggedIn?: unknown;
     visibility?: unknown;
     block?: unknown;
     account?: unknown;
     accountReason?: unknown;
+    pageNotice?: unknown;
   };
   if (typeof loggedIn !== 'boolean') return null;
   if (visibility !== 'visible' && visibility !== 'hidden') return null;
@@ -89,6 +97,7 @@ export function parseContentStatus(raw: unknown): ContentStatus | null {
     ...(b ? { block: b } : {}),
     ...(hasAccount ? { account: parseAccountFields(account) } : {}),
     ...(hasAccount && isAccountReason(accountReason) ? { accountReason } : {}),
+    ...(isPageNotice(pageNotice) ? { pageNotice } : {}),
   };
 }
 

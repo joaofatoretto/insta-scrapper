@@ -1,11 +1,12 @@
 // Lógica do content script, sem APIs do Chrome (testável com DOM inventado).
 import { detectBlockInPath } from '@insta/shared/block';
 import type { BlockCode, BlockSource } from '@insta/shared/block';
-import { IG_USER_ID_PATTERN } from '@insta/shared/constants';
-import type { AccountReason } from '@insta/shared/constants';
+import { IG_USER_ID_PATTERN, INSTAGRAM_ORIGIN } from '@insta/shared/constants';
+import { pageRouteOf } from '@insta/shared/navigation';
+import type { AccountReason, PageNotice } from '@insta/shared/constants';
 import type { ActiveAccount } from '@insta/shared';
 import type { ContentStatus } from './messages';
-import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, findProfileHandle, findScreenNotice } from './selectors';
+import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, findPageUnavailable, findProfileHandle, findScreenNotice } from './selectors';
 import type { RootLike } from './selectors';
 
 /** O pedaço do document que o content script usa. Sem querySelectorAll, o link Perfil não é procurado (handle null). */
@@ -135,19 +136,36 @@ export function readActiveAccount(doc: PageLike & Partial<RootLike>, loggedIn: b
 }
 
 /**
- * Resposta a CONTENT_STATUS (com o sinal de bloqueio da página, se houver: só código e origem, e a conta ativa lida agora).
- * viewer: o último data.viewer desta página (ViewerTracker.last).
+ * Aviso de página visto agora (sessão 2.1): 'unavailable' = o título "Esta página não está disponível" (perfil inexistente).
+ * Só numa página de perfil (pageRouteOf do caminho = 'profile'): em outra rota, ou sem caminho, nada é procurado. Sem
+ * querySelectorAll (o PageLike mínimo), nada. Só o tipo do aviso sai daqui, nunca texto da página.
+ */
+export function detectPageNotice(doc: PageLike & Partial<RootLike>, pathname: string | undefined): PageNotice | null {
+  if (pathname === undefined || typeof doc.querySelectorAll !== 'function') return null;
+  if (pageRouteOf(INSTAGRAM_ORIGIN + (pathname.startsWith('/') ? pathname : '/' + pathname)) !== 'profile') return null;
+  try {
+    return findPageUnavailable(doc as RootLike) ? 'unavailable' : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resposta a CONTENT_STATUS (com o sinal de bloqueio da página, se houver: só código e origem, a conta ativa lida agora e,
+ * desde a sessão 2.1, o aviso de página indisponível). viewer: o último data.viewer desta página (ViewerTracker.last).
  */
 export function answerStatus(doc: PageLike & Partial<RootLike>, pathname?: string, viewer: ViewerSeen | null = null): ContentStatus {
   const block = detectPageBlock(doc, pathname);
   const loggedIn = detectLoggedIn(doc);
   const { account, accountReason } = readActiveAccount(doc, loggedIn, viewer);
+  const pageNotice = detectPageNotice(doc, pathname);
   return {
     loggedIn,
     visibility: doc.visibilityState === 'visible' ? 'visible' : 'hidden',
     ...(block ? { block } : {}),
     account,
     ...(accountReason !== undefined ? { accountReason } : {}),
+    ...(pageNotice !== null ? { pageNotice } : {}),
   };
 }
 

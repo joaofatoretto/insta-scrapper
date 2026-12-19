@@ -31,6 +31,14 @@ export const ErrorCode = {
   ACCOUNT_CHANGED: 'ACCOUNT_CHANGED',
   /** Logada, mas a conta ativa não pôde ser lida (sem id ou data.viewer divergente): o job pausa. */
   ACCOUNT_UNKNOWN: 'ACCOUNT_UNKNOWN',
+  // Perfil (sessão 2.1)
+  /** Perfil privado que a conta ativa não segue: só os dados do perfil, sem posts. Na tool, é uma nota no perfil, não um erro. */
+  PRIVATE: 'PRIVATE',
+  /**
+   * A página do perfil abriu sem a consulta do perfil e sem o aviso de página indisponível: restrição de idade, bloqueio
+   * pelo dono ou outro motivo (não observado ao vivo).
+   */
+  PROFILE_UNAVAILABLE: 'PROFILE_UNAVAILABLE',
   // Ponte daemon ⇄ extensão
   TIMEOUT: 'TIMEOUT',
   EXTENSION_NOT_CONNECTED: 'EXTENSION_NOT_CONNECTED',

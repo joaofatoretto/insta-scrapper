@@ -100,6 +100,8 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 - **Paginação:** não há.
 - **Junto na mesma navegação (úteis ou ruído):** `PolarisProfilePostsQuery` (primeira página da grade, ver [Posts](#posts-de-uma-conta)); `PolarisProfileStoryHighlightsTrayContentQuery` (doc 29801247896135976; vars `first`, `user_id`; `data.highlights.edges[].node` = `id`, `title`, `cover_media.cropped_image_version.url`, `user.{id,username}`; 7 destaques vistos; `page_info.end_cursor` veio `null`); `PolarisProfileSuggestedUsersWithPreloadableQuery` (doc 27929823133325729; vars `module`, `target_id`; `data.xdt_api__v1__discover__chaining.users[]`, 0 ou 76 itens, ruído); `PolarisProfileNoteBubbleQuery`, `PolarisSchoolPartnerProfileBadgeQuery`, `PolarisProfileDirectOrPartnershipInboxMessageEligibilityQuery` (ruído).
 - **Logado/deslogado:** tudo observado logado. `friendship_status` e contagens de relação dependem do usuário logado.
+- **Perfil inexistente (observado ao vivo em 2026-12-19):** pela sonda de rede (net-probe), a URL continua `/<handle>/`, não vem nenhuma `PolarisProfilePageContentQuery` nem perfil embutido no HTML; a página só baixa as consultas de fundo de sempre (notificações, contadores de DMs, bandeja de stories, a timeline do feed inicial). No mesmo dia, com a extensão nova, o detector de página indisponível achou o aviso numa interface pt-BR (`ig_status` com `pageNotice: "unavailable"`, e `get_profile` devolveu `NOT_FOUND`), sem registrar qual rótulo casou nem o elemento (ver `docs/dom-map.md`, "Página indisponível"). O job `profile` (sessão 2.1) espera a consulta do perfil por 20 s e, sem ela, pergunta à aba: com o aviso = `NOT_FOUND`; sem o aviso = `PROFILE_UNAVAILABLE`.
+- **Privado e restrito por idade: não observados.** Perfil privado: espera-se `is_private: true` e, se a conta logada não segue (`friendship_status.following` diferente de `true`), nenhuma grade; o job grava o perfil com o código `PRIVATE` e não espera `PolarisProfilePostsQuery`. Restrição de idade, bloqueio pelo dono e outros casos em que a consulta do perfil não vem e não há o aviso caem em `PROFILE_UNAVAILABLE` (nenhum deles foi visto: conferir quando aparecer).
 
 ## Posts de uma conta
 - **Tela e ação:** abrir `/<handle>/` (aba Publicações, a padrão) traz a primeira página; **rolar a grade com a roda do mouse** (passos de 700 a 1000 px a cada 2 a 3,5 s) traz as seguintes. 6 rolagens = 6 páginas. Voltar à aba Publicações pela SPA **não refaz** a consulta (cache do Relay).
@@ -384,6 +386,7 @@ Fim real das listas (`has_next_page: false`) e profundidade máxima de paginaç�
 - **Dependem de quem está logado** (não são propriedades do alvo): `friendship_status` em qualquer `User`, `has_liked`, `has_liked_comment`, `mutual_followers_count`, `profile_context_facepile_users[]`, o corte de seguidores (`should_limit_list_of_followers`) e tudo de DMs.
 - **Exigem estar logado por natureza:** DMs (inbox, conversa, solicitações), buscas recentes, estado de seguir (`show_many`).
 - Conta privada, conta que bloqueou o usuário logado, mídia removida e post com comentários desligados: **não observados**.
+- **Perfil inexistente** (logado, 2026-12-19): sem `PolarisProfilePageContentQuery` e sem perfil embutido; só as consultas de fundo (notificações, DMs, stories, feed inicial). O aviso de página indisponível foi detectado na tela pela extensão (ver [Perfil](#perfil-user)).
 
 ## Sinais de bloqueio
 **Não observados** (não dá para provocar com segurança): o que segue é o formato que a arquitetura e as APIs web documentam, sem confirmação nesta sondagem. Detector único: `detectBlockInResponse` e `detectBlockInPath` em `packages/shared/src/block.ts` (sem zod; o content script usa). Um sinal é só `{ code, source, at }`: nunca conteúdo, nunca a URL. Qualquer um abre o disjuntor.
@@ -445,7 +448,7 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **Cursor das respostas** a comentários (a origem de `min_id` nas respostas é inferida) e **paginação de conversas e de mensagens** em DMs.
 - **Forma de `hashtags[]` e `places[]`** na busca por caixa (vieram vazios).
 - **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `account_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
-- **Conta privada, mídia removida, comentários desligados, perfil que bloqueou o usuário.**
+- **Conta privada, perfil restrito por idade, mídia removida, comentários desligados, perfil que bloqueou o usuário.** (Perfil inexistente foi visto em 2026-12-19: ver [Perfil](#perfil-user).)
 - **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
 - **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).
 - **Chamada direta** (`direct_call`) a qualquer endpoint; esta sessão só capturou o que a página baixou.

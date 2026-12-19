@@ -153,7 +153,30 @@ const accounts: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts];
+/**
+ * Perfil de uma conta (sessão 2.1): users.profile_read_at (epoch ms da última leitura completa do perfil: a data da coleta)
+ * e profile_lookups, o resultado da última consulta de cada handle (em minúsculas). code null = perfil lido; senão PRIVATE
+ * (lido, sem posts), NOT_FOUND ou PROFILE_UNAVAILABLE (user_id null). read_by = a conta que leu (como em users).
+ */
+const profiles: Migration = {
+  version: 3,
+  name: 'perfil de uma conta',
+  up(sql) {
+    sql.exec(`
+      ALTER TABLE users ADD COLUMN profile_read_at INTEGER;
+      CREATE TABLE profile_lookups (
+        handle TEXT PRIMARY KEY,
+        user_id TEXT REFERENCES users (id),
+        code TEXT,
+        read_at INTEGER NOT NULL,
+        job_id TEXT,
+        read_by TEXT REFERENCES accounts (id)
+      ) STRICT;
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

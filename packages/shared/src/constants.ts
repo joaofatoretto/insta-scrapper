@@ -131,6 +131,26 @@ export const IG_HANDLE_PATTERN = /^[A-Za-z0-9._]{1,30}$/;
 export const ACCOUNT_REASONS = ['not_logged_in', 'no_id', 'no_profile_link', 'viewer_mismatch'] as const;
 export type AccountReason = (typeof ACCOUNT_REASONS)[number];
 
+// Perfil (sessão 2.1) -----------------------------------------------------------------------------------------------
+/**
+ * Avisos de página que o content script informa no ig_status (só o tipo, nunca o texto da página): 'unavailable' = o
+ * aviso de página indisponível ("Esta página não está disponível."), que o perfil inexistente mostra. Detectado ao vivo
+ * em 2026-12-19 numa interface pt-BR (pageNotice "unavailable"), sem registrar qual rótulo casou nem o elemento que o leva.
+ */
+export const PAGE_NOTICES = ['unavailable'] as const;
+export type PageNotice = (typeof PAGE_NOTICES)[number];
+
+/**
+ * Primeiros segmentos de caminho do instagram.com que são rotas, não contas: nunca valem como handle de perfil (comparados
+ * em minúsculas). Lista fechada de propósito: um nome fora dela pode ser uma conta real, então só entra aqui uma rota
+ * conhecida do Instagram.
+ */
+export const PROFILE_RESERVED_SEGMENTS: readonly string[] = [
+  'about', 'api', 'graphql', 'legal', 'developer', 'web', 'emails', 'session', 'oauth', 'privacy', 'directory', 'create', 'accounts',
+  'challenge', 'explore', 'direct', 'stories', 'reels', 'reel', 'p', 'tv', 'ar', 'lite', 'your_activity', 'nametag', 'ajax', 'static',
+  'download', 'logging',
+];
+
 // Navegação (sessão 1.2, T5) -----------------------------------------------------------------------------------------
 /** navigate: prazo padrão e teto (escolha da aba, pausas, clique ou location, chegada e pausa depois). */
 export const NAVIGATE_DEFAULT_TIMEOUT_MS = 30_000;
