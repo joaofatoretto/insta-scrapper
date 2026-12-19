@@ -26,11 +26,11 @@ Decidido com o usuário ao fim da 2.3: get_post já concilia com list_posts (o b
 - Padrão false: nada muda no custo do get_post. Com true, só reels sem views (ou com views mais velhas que um limite, ex.: 24 h, com refresh) vão para a aba Reels.
 - A aba precisa estar visível só nesse caso (rolagem); sem estar, TAB_HIDDEN só para essa parte e o resto da resposta vem.
 ### T3 — Busca na aba Reels do dono
-- Agrupar por dono: N reels de um dono = uma visita. Parar ao achar todos, ao passar do pk mais velho pedido, no fim da lista ou no teto.
+- Agrupar por dono: N reels de um dono = **uma visita**, qualquer que seja N (50 posts do mesmo criador = uma ida à aba Reels dele, rolando até o mais velho pedido). Parar ao achar todos, ao passar do pk mais velho pedido (os ids crescem com o tempo), no fim da lista ou no teto.
 - Reaproveitar a rolagem e as páginas do job posts (mesmas consultas e parsers).
 ### T4 — Segurança (anti-bloqueio)
 - Toda navegação é page_view e toda rolagem é list_scroll, pelo governador (orçamentos por hora e por dia, pausa humana, descanso entre blocos) e pelo disjuntor; nenhum contorno.
-- Teto fixo e baixo: ex.: 6 rolagens por dono e 20 por job; passou, o reel fica sem views com o motivo (budget), sem insistir.
+- Teto de rolagens proporcional ao pedido, como o maxScrolls do list_posts (≈ 2 por página esperada de reels até o mais velho pedido, mais uma folga pequena; teto absoluto 100 por job), nunca fixo baixo a ponto de exigir várias visitas. O limite duro é o orçamento list_scroll do governador (por hora e por dia): se acabar no meio, o job espera (waiting) ou devolve o que achou com o motivo (budget), sem insistir nem abrir a aba de novo.
 - Rolagem como pessoa (a do job posts: passos, pausas, aba visível); nada de rolagem em segundo plano.
 - Qualquer sinal de bloqueio (HTTP 429, tela "tente mais tarde", checkpoint) abre o disjuntor e o job pausa.
 - Log e resumo só com contagens.
