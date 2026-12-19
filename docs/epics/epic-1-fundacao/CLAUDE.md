@@ -19,6 +19,8 @@ Cobre ponte, captura, mapa, ritmo, banco e jobs. Não cobre nenhuma tool de dado
 5. [Sessão 1.5 — Banco local e jobs](./session-1.5-banco-local-e-jobs.md)
 6. [Sessão 1.6 — Conta ativa e dados embutidos no HTML](./session-1.6-conta-ativa-e-dados-embutidos-no.md)
 7. [Sessão 1.7 — Recarga automática da extensão](./session-1.7-recarga-automatica-da-extensao.md)
+8. [Sessão 1.8 — Chrome separado para o Instagram](./session-1.8-chrome-separado-para-o-instagram.md)
+9. [Sessão 1.9 — Limites num arquivo só e leitura mais rápida](./session-1.9-limites-num-arquivo-so-e-leitura.md)
 
 ## Pronto quando
 - `ig_status` responde pelo Claude Code; a captura funciona numa conta real; `docs/endpoints.md` e `docs/dom-map.md` existem; o disjuntor abre com um sinal simulado; jobs pausam e retomam.
