@@ -42,3 +42,7 @@ Feito a pedido do usuário, com o mesmo desenho da sessão 0.4 do Zap (Chrome se
 Notas:
 - `.claude/worktrees/` não estava no `.gitignore` deste repo; ficou só em `.git/info/exclude` nesta máquina. Vale pôr no `.gitignore`.
 - O Chrome do Zap e o do insta-scrapper são processos separados e podem rodar ao mesmo tempo (portas 47821 e 47822, tokens e ids de extensão diferentes).
+
+### 2026-12-19 — Claude
+
+Correção do registro anterior (T2): quando a sessão foi para review, a extensão ainda estava num perfil do Chrome normal. O log do daemon mostrava a conexão antiga substituída pela nova e nenhuma troca depois porque a antiga estava na espera de 5 minutos depois de ser substituída, e não porque tinha sido removida. O usuário a removeu depois. O teste com a janela coberta (T4) continua valendo: ele rodou dentro dessa espera, com a extensão do Chrome novo conectada (a única conexão do daemon), e o `visible` é dessa aba.
