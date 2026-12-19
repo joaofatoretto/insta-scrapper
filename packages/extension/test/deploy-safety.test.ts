@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEPLOY_MARKER, deployDecision, isWindowsPath } from '../src/deploy-safety';
+import { EXTENSION_RELOAD_PENDING_FILE } from '@insta/shared';
+import { DEPLOY_MARKER, RELOAD_LATER_REASONS, RELOAD_PENDING_FILE, deployDecision, isWindowsPath } from '../src/deploy-safety';
 import type { DeployCheck } from '../src/deploy-safety';
 
 // Caminhos inventados.
@@ -57,5 +58,12 @@ describe('isWindowsPath', () => {
     expect(isWindowsPath('\\\\wsl.localhost\\Ubuntu\\tmp')).toBe(true);
     expect(isWindowsPath('/mnt/c/perfil-inventado')).toBe(false);
     expect(isWindowsPath('dist')).toBe(false);
+  });
+});
+
+describe('recarga pendente (sessão 1.7)', () => {
+  it('o marcador do deploy:win tem o mesmo nome que o daemon procura; só daemon parado e extensão desconectada ficam pendentes', () => {
+    expect(RELOAD_PENDING_FILE).toBe(EXTENSION_RELOAD_PENDING_FILE);
+    expect([...RELOAD_LATER_REASONS]).toEqual(['daemon_down', 'not_connected']);
   });
 });

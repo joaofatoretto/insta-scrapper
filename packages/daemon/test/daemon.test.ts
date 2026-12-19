@@ -1,10 +1,10 @@
 import http from 'node:http';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BREAKER_RESET_CONFIRM, ErrorCode, Method, PROTOCOL_VERSION } from '@insta/shared';
-import { createDaemon, governorStatePath, httpStatusFor, resolveGovernorConfig } from '../src/index';
+import { BREAKER_RESET_CONFIRM, EXTENSION_RELOAD_PENDING_FILE, ErrorCode, Method, PROTOCOL_VERSION } from '@insta/shared';
+import { createDaemon, governorStatePath, httpStatusFor, resolveGovernorConfig, stateDir } from '../src/index';
 import {
   FakeExtensionError, TEST_ORIGIN, connectExtensionSocket, connectFakeExtension, httpRequest, rpcCall, startTestDaemon, testGovernorConfig, TEST_EPOCH, FakeClock,
 } from '../src/testing';
@@ -237,6 +237,47 @@ describe('WebSocket', () => {
     const c = await connectExtensionSocket(s.port);
     c.send({ type: 'auth', token: s.token, version: '999' });
     expect(await c.closed).toBe(4003);
+  });
+  it('extensão de protocolo mais velho: auth_ok, um pedido de recarga e 4003; não vira a conexão; a 2ª dentro de 10 min só fecha', async () => {
+    const s = await start();
+    const c = await connectExtensionSocket(s.port);
+    c.send({ type: 'auth', token: s.token, version: '1' });
+    expect(await c.next()).toEqual({ type: 'auth_ok', version: PROTOCOL_VERSION });
+    expect(await c.next()).toMatchObject({ type: 'request', method: 'reload_extension' });
+    // Sinal de bloqueio ainda vale no modo restrito (segurança da conta).
+    c.send({ type: 'signal', code: 'HTTP_429', source: 'network', at: TEST_EPOCH });
+    await waitUntil(() => s.daemon.breaker.snapshot().open);
+    // Nenhum outro request chega a ela: o /rpc vê a extensão como desconectada.
+    expect((await rpcCall(s.port, s.token, Method.reload_extension)).json.error.code).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
+    expect(await c.closed).toBe(4003);
+    expect(s.logs).toContain('extensão desatualizada (protocolo mais velho): recarga pedida');
+    const again = await connectExtensionSocket(s.port);
+    again.send({ type: 'auth', token: s.token, version: '1' });
+    expect(await again.closed).toBe(4003);
+    expect(s.logs.filter((l) => l.includes('recarga pedida'))).toHaveLength(1);
+    // Um deploy novo (marcador) vale mesmo dentro do intervalo: a pasta copiada mudou.
+    mkdirSync(stateDir(s.dataDir), { recursive: true });
+    writeFileSync(join(stateDir(s.dataDir), EXTENSION_RELOAD_PENDING_FILE), 'x');
+    const third = await connectExtensionSocket(s.port);
+    third.send({ type: 'auth', token: s.token, version: '1' });
+    expect(await third.next()).toEqual({ type: 'auth_ok', version: PROTOCOL_VERSION });
+    expect(await third.next()).toMatchObject({ type: 'request', method: 'reload_extension' });
+    expect(existsSync(join(stateDir(s.dataDir), EXTENSION_RELOAD_PENDING_FILE))).toBe(false);
+  });
+  it('recarga pendente de um deploy: a extensão que conectar é recarregada uma vez e o marcador some', async () => {
+    const s = await start();
+    const dir = stateDir(s.dataDir);
+    mkdirSync(dir, { recursive: true });
+    const marker = join(dir, EXTENSION_RELOAD_PENDING_FILE);
+    writeFileSync(marker, 'x');
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { reload_extension: () => ({ reloading: true }) } });
+    await waitUntil(() => ext.requests.some((r) => r.method === 'reload_extension'));
+    expect(existsSync(marker)).toBe(false);
+    expect(s.logs).toContain('recarga da extensão pendente de um deploy: pedida');
+    ext.ws.close();
+    const ext2 = await connectFakeExtension(s.port, { token: s.token, handlers: { reload_extension: () => ({ reloading: true }) } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ext2.requests).toHaveLength(0);
   });
   it('auth fora do prazo fecha com 4001', async () => {
     const s = await start({ authTimeoutMs: 100 });

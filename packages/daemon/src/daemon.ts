@@ -27,6 +27,9 @@ import { registerJobMethods } from './jobs/methods';
 import { registerReadMethods } from './read-methods';
 import type { JobType } from './jobs/index';
 import { join } from 'node:path';
+import { existsSync, unlinkSync } from 'node:fs';
+import { EXTENSION_RELOAD_PENDING_FILE } from '@insta/shared';
+import { stateDir } from './state-file';
 
 export interface DaemonOptions {
   /** 0 = porta livre aleatória (testes). */
@@ -142,6 +145,17 @@ export function createDaemon(options: DaemonOptions): Daemon {
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.rng ? { rng: options.rng } : {}),
   });
+  /** Consome o marcador de recarga pendente do deploy:win (true se havia). */
+  const takePendingReload = (): boolean => {
+    const marker = join(stateDir(options.dataDir), EXTENSION_RELOAD_PENDING_FILE);
+    if (!existsSync(marker)) return false;
+    try {
+      unlinkSync(marker);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const extension = createExtensionLink({
     token,
     authTimeoutMs: options.authTimeoutMs ?? AUTH_TIMEOUT_MS,
@@ -149,6 +163,15 @@ export function createDaemon(options: DaemonOptions): Daemon {
     requestTimeoutMs: options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
     log,
     onSignal: (s) => breaker.trip({ code: s.code, source: s.source, at: s.at, replay: s.queued === true }),
+    // Recarga pendente (sessão 1.7): o deploy:win copiou a extensão com o daemon parado ou a extensão desconectada e deixou o
+    // marcador; a primeira extensão que conectar é recarregada (o marcador é apagado antes: nunca vira laço).
+    takePendingReload,
+    onConnected: () => {
+      if (!takePendingReload()) return;
+      log('recarga da extensão pendente de um deploy: pedida');
+      // Um instante depois do auth_ok: a extensão termina de entrar no estado conectado antes do primeiro request.
+      setTimeout(() => void extension.request('reload_extension'), 200).unref();
+    },
   });
   // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.3): profile_get, posts_list e post_get.
   const methods = registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())));

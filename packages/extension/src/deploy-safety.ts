@@ -1,6 +1,16 @@
 // Regras de segurança do deploy:win (que apaga e recria a pasta de destino). Puro, sem APIs do Node: o deploy-win.mjs
 // importa este arquivo direto (Node 24 roda TypeScript simples) e os testes cobrem cada caso.
 
+/**
+ * Marcador de recarga pendente (sessão 1.7), gravado em <dataDir>/state quando o deploy:win não consegue pedir a recarga ao
+ * daemon (parado, ou extensão desconectada): o daemon pede a recarga quando a extensão conectar. Mesmo nome que
+ * EXTENSION_RELOAD_PENDING_FILE em @insta/shared (um teste confere).
+ */
+export const RELOAD_PENDING_FILE = 'extension-reload-pending';
+
+/** Motivos de recarga que não deu na hora e que o daemon resolve sozinho depois (com o marcador). */
+export const RELOAD_LATER_REASONS = ['daemon_down', 'not_connected'] as const;
+
 /** Arquivo que o deploy:win grava no destino: só uma pasta com ele (ou vazia) pode ser apagada. */
 export const DEPLOY_MARKER = '.insta-extension-deploy';
 

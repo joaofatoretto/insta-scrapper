@@ -16,6 +16,8 @@ Perfis, posts, post avulso e busca. Não cobre download de mídia nem público (
 2. [Sessão 2.2 — Posts de uma conta](./session-2.2-posts-de-uma-conta.md)
 3. [Sessão 2.3 — Post avulso](./session-2.3-post-avulso.md)
 4. [Sessão 2.4 — Busca](./session-2.4-busca.md)
+5. [Sessão 2.5 — Views de reels no get_post](./session-2.5-views-de-reels-no-get-post.md)
+6. [Sessão 2.6 — Chamada direta com segurança](./session-2.6-chamada-direta-com-seguranca.md)
 
 ## Pronto quando
 - `get_profile`, `list_posts`, `get_post` e `ig_search` funcionam em contas reais dentro do orçamento.

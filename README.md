@@ -202,7 +202,7 @@ The extension runs in a Chrome profile used only for Instagram, apart from your 
 6. **Open Instagram in its own window.** In the dedicated profile, open a new window on https://www.instagram.com, maximised or at least not minimised, with the Instagram tab active.
 7. **Log in** with the account you choose. Which account is up to you.
 
-After changing extension code, run `pnpm --filter @insta/extension deploy:win` again with the daemon up: it copies the files and asks the extension to reload itself (open Instagram tabs get the new content script without a page reload).
+After changing extension code, run `pnpm --filter @insta/extension deploy:win` again: it copies the files and asks the extension to reload itself (open Instagram tabs get the new content script without a page reload). If the daemon is down or the extension is not connected, the reload stays pending and happens on its own when the extension connects to the daemon. An extension built for an older protocol version is reloaded by the daemon too (at most once every 10 minutes, or right away after a new deploy). Only the first install needs `chrome://extensions`.
 </details>
 
 <details open>

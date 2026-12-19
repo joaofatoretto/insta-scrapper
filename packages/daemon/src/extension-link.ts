@@ -16,6 +16,31 @@ export interface ExtensionLinkOptions {
   log: (msg: string) => void;
   /** Sinal de bloqueio que a extensão viu (já validado: código e origem conhecidos). O daemon abre o disjuntor. */
   onSignal?: (signal: Omit<SignalMessage, 'type'>) => void;
+  /** Chamado a cada extensão conectada (versão certa), depois do auth_ok: ex.: a recarga pendente de um deploy. */
+  onConnected?: () => void;
+  /**
+   * Há uma recarga pendente de um deploy? Consome o pedido (true uma vez). Uma extensão desatualizada com recarga pendente é
+   * recarregada mesmo dentro do intervalo mínimo: a pasta copiada mudou.
+   */
+  takePendingReload?: () => boolean;
+  /** Relógio do intervalo entre recargas de extensão desatualizada (testes); padrão Date.now. */
+  now?: () => number;
+}
+
+/**
+ * Extensão com versão de protocolo MAIS VELHA (sessão 1.7): em vez de só fechar com 4003 (ela nunca receberia a recarga e o
+ * deploy:win pediria a recarga manual), o daemon a aceita num modo restrito: manda auth_ok (que destrava a extensão velha
+ * para responder), um único request reload_extension e fecha com 4003 logo depois. O socket nunca vira a conexão atual: nenhum
+ * outro request chega a ela. No máximo uma recarga a cada OUTDATED_RELOAD_MIN_INTERVAL_MS (a pasta copiada pode ainda ser a
+ * velha, e recarregar de novo não adiantaria). Extensão mais NOVA que o daemon só é recusada (atualize e reinicie o daemon).
+ */
+export const OUTDATED_RELOAD_MIN_INTERVAL_MS = 10 * 60_000;
+/** Quanto o socket da extensão desatualizada fica aberto depois do pedido de recarga. */
+export const OUTDATED_RELOAD_CLOSE_MS = 3_000;
+
+/** A versão da extensão é um número menor que o do daemon? (versões fora do formato numérico: não.) */
+export function isOlderProtocol(version: string): boolean {
+  return /^[0-9]{1,6}$/.test(version) && /^[0-9]{1,6}$/.test(PROTOCOL_VERSION) && Number(version) < Number(PROTOCOL_VERSION);
 }
 
 /** A conexão com a extensão: uma por vez, autenticada, com requests pendentes por id. */
@@ -40,6 +65,8 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
   let current: WebSocket | null = null;
   const sockets = new Set<WebSocket>();
   const pending = new Map<string, Pending>();
+  const now = opts.now ?? Date.now;
+  let lastOutdatedReload = Number.NEGATIVE_INFINITY;
 
   function send(ws: WebSocket, msg: DaemonMessage): void {
     ws.send(JSON.stringify(msg));
@@ -80,6 +107,8 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
     let authed = false;
     let lastSeen = Date.now();
     let idleTimer: NodeJS.Timeout | null = null;
+    /** Extensão desatualizada no modo restrito: só a recarga foi pedida; nada mais é tratado, a não ser sinal de bloqueio. */
+    let restricted = false;
     const authTimer = setTimeout(() => {
       if (!authed) {
         log('auth expirou');
@@ -106,6 +135,33 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
       }
       send(ws, { type: 'auth_ok', version: PROTOCOL_VERSION });
       log('extensão conectada');
+      try {
+        opts.onConnected?.();
+      } catch {
+        log('falha no aviso de extensão conectada');
+      }
+    }
+
+    function reloadOutdated(): void {
+      restricted = true;
+      clearTimeout(authTimer);
+      lastOutdatedReload = now();
+      log('extensão desatualizada (protocolo mais velho): recarga pedida');
+      send(ws, { type: 'auth_ok', version: PROTOCOL_VERSION });
+      send(ws, { type: 'request', id: randomUUID(), method: 'reload_extension' });
+      const t = setTimeout(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.close(CLOSE_VERSION_MISMATCH, 'protocol version');
+      }, OUTDATED_RELOAD_CLOSE_MS);
+      ws.once('close', () => clearTimeout(t));
+    }
+
+    function forwardSignal(msg: SignalMessage): void {
+      log('sinal de bloqueio da extensão: ' + msg.code + ' (' + msg.source + ')');
+      try {
+        opts.onSignal?.({ code: msg.code, source: msg.source, at: msg.at, ...(msg.queued ? { queued: true } : {}) });
+      } catch {
+        log('falha ao processar o sinal de bloqueio');
+      }
     }
 
     ws.on('message', (data, isBinary) => {
@@ -115,6 +171,11 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
         return;
       }
       const parsed = parseExtensionMessage(data.toString());
+      if (restricted) {
+        // Só o sinal de bloqueio vale (segurança da conta); resposta da recarga e keepalive são ignorados.
+        if (parsed.success && parsed.data.type === 'signal') forwardSignal(parsed.data);
+        return;
+      }
       if (!authed) {
         if (!parsed.success || parsed.data.type !== 'auth' || !tokensEqual(parsed.data.token, opts.token)) {
           log('auth recusada');
@@ -122,6 +183,13 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
           return;
         }
         if (parsed.data.version !== PROTOCOL_VERSION) {
+          if (
+            isOlderProtocol(parsed.data.version) &&
+            (now() - lastOutdatedReload >= OUTDATED_RELOAD_MIN_INTERVAL_MS || opts.takePendingReload?.() === true)
+          ) {
+            reloadOutdated();
+            return;
+          }
           log('auth recusada: versão do protocolo diferente');
           ws.close(CLOSE_VERSION_MISMATCH, 'protocol version');
           return;
@@ -143,12 +211,7 @@ export function createExtensionLink(opts: ExtensionLinkOptions): ExtensionLink {
         pending.delete(msg.id);
         p.settle(msg.ok ? { ok: true, result: msg.result } : { ok: false, error: msg.error });
       } else if (msg.type === 'signal') {
-        log('sinal de bloqueio da extensão: ' + msg.code + ' (' + msg.source + ')');
-        try {
-          opts.onSignal?.({ code: msg.code, source: msg.source, at: msg.at, ...(msg.queued ? { queued: true } : {}) });
-        } catch {
-          log('falha ao processar o sinal de bloqueio');
-        }
+        forwardSignal(msg);
       }
       // keepalive (e auth repetido): só renova lastSeen.
     });

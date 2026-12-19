@@ -57,7 +57,7 @@ Conta ativa (sessão 1.6): `account.id` é o `ds_user_id` (cookie), `account.han
 | Logada sem `ds_user_id` | `null`, `accountReason: "no_id"` | recarregar a aba (F5); jobs pausam com `ACCOUNT_UNKNOWN` |
 | Página em transição de conta | `null`, `accountReason: "viewer_mismatch"` | terminar a troca e recarregar; jobs pausam com `ACCOUNT_UNKNOWN` |
 | Deslogada | `null`, `accountReason: "not_logged_in"` | só a dica de login |
-| Campo ausente | (sem `account`) | a extensão é anterior à 1.6: atualizar com `pnpm --filter @insta/extension deploy:win` (e recarregar em `chrome://extensions` se ela não se recarregar); até lá os jobs seguem sem registrar a conta |
+| Campo ausente | (sem `account`) | a extensão é anterior à 1.6: atualizar com `pnpm --filter @insta/extension deploy:win` (a recarga é sozinha, também com o daemon parado: acontece quando a extensão conectar); até lá os jobs seguem sem registrar a conta |
 
 ### `ig_limits`
 Orçamentos do governador por classe de ação (uso na hora e no dia, limite, o que resta, rampa), horário ativo, descanso e disjuntor. Sem parâmetros. Texto curto, uma linha por classe; só números e horários.

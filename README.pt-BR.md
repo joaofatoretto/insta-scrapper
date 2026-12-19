@@ -203,7 +203,7 @@ A extensão roda num perfil do Chrome só para o Instagram, separado do seu uso 
 6. **Abra o Instagram numa janela própria.** No perfil dedicado, abra uma janela nova com https://www.instagram.com, maximizada ou ao menos não minimizada, com a aba do Instagram como aba ativa.
 7. **Faça login** com a conta que você escolher. A escolha da conta é sua.
 
-Depois de mudar o código da extensão: `pnpm --filter @insta/extension deploy:win` com o daemon no ar copia e pede à extensão que se recarregue sozinha (as abas do Instagram abertas recebem o content script novo sem recarregar a página).
+Depois de mudar o código da extensão: `pnpm --filter @insta/extension deploy:win` copia e pede à extensão que se recarregue sozinha (as abas do Instagram abertas recebem o content script novo sem recarregar a página). Com o daemon parado ou a extensão desconectada, a recarga fica pendente e acontece sozinha quando ela conectar ao daemon. Uma extensão de protocolo mais velho também é recarregada pelo daemon (no máximo uma vez a cada 10 minutos, ou na hora depois de um deploy novo). Só a primeira instalação precisa de `chrome://extensions`.
 </details>
 
 <details open>

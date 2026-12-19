@@ -9,7 +9,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync,
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEPLOY_MARKER, deployDecision, isWindowsPath } from './src/deploy-safety.ts';
+import { DEPLOY_MARKER, RELOAD_LATER_REASONS, RELOAD_PENDING_FILE, deployDecision, isWindowsPath } from './src/deploy-safety.ts';
 
 /** Erro esperado: mensagem clara, sem stack. */
 function fail(message) {
@@ -98,7 +98,7 @@ cpSync(DIST, dest, { recursive: true });
 writeFileSync(join(dest, DEPLOY_MARKER), 'Pasta gerada por pnpm --filter @insta/extension deploy:win; pode ser apagada e recriada por ele.\n');
 console.log('Extensão copiada para ' + target.windows + '.');
 
-/** Pede à extensão (pelo daemon) que se recarregue. Devolve null se deu certo, ou o motivo. */
+/** Pede à extensão (pelo daemon) que se recarregue. Devolve null se deu certo, ou { code, text } com o motivo. */
 async function reloadViaDaemon() {
   const configDir = process.env.INSTA_CONFIG_DIR || join(homedir(), '.config', 'insta');
   const port = Number(process.env.INSTA_PORT) || 47822;
@@ -106,7 +106,7 @@ async function reloadViaDaemon() {
   try {
     token = readFileSync(join(configDir, 'token'), 'utf8').trim();
   } catch {
-    return 'sem token: o daemon ainda não rodou nenhuma vez (pnpm daemon)';
+    return { code: 'daemon_down', text: 'sem token: o daemon ainda não rodou nenhuma vez (pnpm daemon)' };
   }
   try {
     const res = await fetch('http://127.0.0.1:' + port + '/rpc', {
@@ -117,11 +117,24 @@ async function reloadViaDaemon() {
     });
     const body = await res.json();
     if (body.ok) return null;
-    if (body.error.code === 'EXTENSION_NOT_CONNECTED') return 'a extensão não está conectada ao daemon';
-    if (body.error.code === 'UNKNOWN_METHOD') return 'a versão carregada no Chrome ainda não sabe se recarregar';
-    return body.error.code;
+    if (body.error.code === 'EXTENSION_NOT_CONNECTED') return { code: 'not_connected', text: 'a extensão não está conectada ao daemon' };
+    if (body.error.code === 'UNKNOWN_METHOD') return { code: 'unknown_method', text: 'a versão carregada no Chrome ainda não sabe se recarregar' };
+    return { code: 'other', text: body.error.code };
   } catch {
-    return 'daemon fora do ar (rode pnpm daemon no WSL)';
+    return { code: 'daemon_down', text: 'daemon fora do ar' };
+  }
+}
+
+/** Deixa o marcador para o daemon pedir a recarga quando a extensão conectar. true = gravado. */
+function leaveReloadPending() {
+  const dataDir = process.env.INSTA_DATA_DIR || join(homedir(), '.local', 'share', 'insta');
+  try {
+    const dir = join(dataDir, 'state');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, RELOAD_PENDING_FILE), new Date().toISOString() + '\n', { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -129,9 +142,14 @@ if (process.env.INSTA_NO_RELOAD) {
   console.log('Recarregue a extensão em chrome://extensions (perfil dedicado do Instagram).');
 } else {
   const why = await reloadViaDaemon();
-  console.log(
-    why === null
-      ? 'Extensão recarregada pelo daemon; as abas do Instagram abertas ganham o content script novo sem recarregar a página.'
-      : 'Não deu para recarregar sozinho (' + why + '): recarregue a extensão em chrome://extensions, no perfil dedicado do Instagram.',
-  );
+  if (why === null) {
+    console.log('Extensão recarregada pelo daemon; as abas do Instagram abertas ganham o content script novo sem recarregar a página.');
+  } else if (RELOAD_LATER_REASONS.includes(why.code) && leaveReloadPending()) {
+    console.log(
+      'Ainda não deu para recarregar (' + why.text + '): a recarga fica pendente e acontece sozinha quando ' +
+        (why.code === 'daemon_down' ? 'o daemon subir (pnpm daemon no WSL) e ' : '') + 'a extensão conectar. Nada a fazer no Chrome.',
+    );
+  } else {
+    console.log('Não deu para recarregar sozinho (' + why.text + '): recarregue a extensão em chrome://extensions, no perfil dedicado do Instagram.');
+  }
 }

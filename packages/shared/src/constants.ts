@@ -4,6 +4,12 @@
 export const DEFAULT_PORT = 47822;
 /** O daemon só escuta no loopback. */
 export const DAEMON_HOST = '127.0.0.1';
+/**
+ * Marcador de recarga pendente da extensão (sessão 1.7), em <dataDir>/state: o deploy:win grava quando não conseguiu pedir a
+ * recarga (daemon parado ou extensão desconectada); o daemon apaga e pede a recarga quando a extensão conectar. O mesmo nome
+ * está em packages/extension/src/deploy-safety.ts (RELOAD_PENDING_FILE; um teste confere).
+ */
+export const EXTENSION_RELOAD_PENDING_FILE = 'extension-reload-pending';
 /** Caminho do WebSocket da extensão. */
 export const WS_PATH = '/ext';
 /** Versão do protocolo do WebSocket; a extensão manda na mensagem auth e o daemon recusa outra. */
