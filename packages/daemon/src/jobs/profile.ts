@@ -8,11 +8,11 @@
 // do perfil, o job pergunta à aba (ig_status): aviso "Esta página não está disponível" = NOT_FOUND; senão
 // PROFILE_UNAVAILABLE (idade, bloqueio do dono: não observados). Um código por handle não é falha do job: ele segue.
 // Resumo só com contagens e códigos (nenhum handle).
-import { ErrorCode, PROFILE_MAX_HANDLES, igStatusResultSchema, profileHandlesSchema } from '@insta/shared';
-import type { Post, User } from '@insta/shared/ig';
+import { ErrorCode, PROFILE_MAX_HANDLES, profileHandlesSchema } from '@insta/shared';
+import type { Post } from '@insta/shared/ig';
 import { z } from 'zod';
 import { USER_ID_PATTERN } from '../db/store';
-import { latestInBuffer, navigateFresh, pageOf, postsOf, profileOf, sameHandle, waitFor } from './capture';
+import { closedTo, latestInBuffer, missingCode, navigateFresh, pageOf, postsOf, profileOf, sameHandle, waitFor } from './capture';
 import { JobInterrupt } from './types';
 import type { JobItem, JobType, ProfileLookup, StepContext, StepResult } from './types';
 
@@ -40,20 +40,6 @@ const cursorSchema = z.object({
 type Cursor = z.infer<typeof cursorSchema>;
 
 const START: Cursor = { i: 0, read: 0, private: 0, notFound: 0, unavailable: 0, posts: 0, warnings: 0 };
-
-/** Privado e a conta ativa não segue: a grade não vem. */
-const closedTo = (u: User) => u.isPrivate === true && u.friendship?.following !== true;
-
-/** Sem a consulta do perfil: a aba diz se é a página de perfil inexistente. Sem aba, sem extensão ou deslogada = o código. */
-async function missingCode(ctx: StepContext): Promise<string> {
-  const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
-  if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
-  if (!st.data.extensionConnected) throw new JobInterrupt(ErrorCode.EXTENSION_NOT_CONNECTED);
-  if (!st.data.tabOpen) throw new JobInterrupt(ErrorCode.NO_IG_TAB);
-  // Deslogada, a página do perfil não traz a consulta: não é um perfil indisponível.
-  if (!st.data.loggedIn) throw new JobInterrupt(ErrorCode.NOT_LOGGED_IN);
-  return st.data.pageNotice === 'unavailable' ? ErrorCode.NOT_FOUND : ErrorCode.PROFILE_UNAVAILABLE;
-}
 
 async function readOne(ctx: StepContext, handle: string): Promise<{ items: JobItem[]; lookup: ProfileLookup; posts: number; warnings: number }> {
   const at = await navigateFresh(ctx, 'https://www.instagram.com/' + handle + '/');

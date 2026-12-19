@@ -92,7 +92,7 @@ export interface ProfileLookup {
 }
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
-export const JOB_RPC_METHODS: readonly string[] = ['navigate', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping'];
+export const JOB_RPC_METHODS: readonly string[] = ['navigate', 'scroll', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping'];
 
 export interface StepContext {
   /** Id do job (para quem precisa marcar a origem, ex.: arestas). */
@@ -107,7 +107,7 @@ export interface StepContext {
   /** rpc que devolve o result, ou lança JobInterrupt com o código do erro (o runner decide: espera, pausa ou falha). */
   call(method: string, params?: unknown): Promise<unknown>;
   /** Só leitura do banco. Os dados de um passo vão pelo StepResult (gravados na transação do commit, nunca depois do aborto). */
-  read: Readonly<Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges'>>;
+  read: Readonly<Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges' | 'postsByIds' | 'jobPosts'>>;
   now(): number;
 }
 

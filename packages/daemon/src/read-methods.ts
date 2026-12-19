@@ -1,10 +1,16 @@
 // Métodos de leitura do /rpc (sessão 2.1): resolvidos pelo daemon só sobre o banco; nunca tocam no Instagram. Quem lê na
 // aba são os jobs (tipo 'profile'); estes métodos só dizem o que o banco já sabe e de quando. Os textos vão inteiros (o MCP
 // corta e marca como não confiáveis).
-import { ErrorCode, Method, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, profileGetParamsSchema, rpcOk } from '@insta/shared';
-import type { ProfileEntry, ProfileGetResult, ProfileUser } from '@insta/shared';
+import {
+  COMPACT, ErrorCode, Method, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, postsListParamsSchema, profileGetParamsSchema, rpcErr,
+  rpcOk,
+} from '@insta/shared';
+import type { PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser } from '@insta/shared';
 import type { Store, UserRow } from './db/store';
+import { jobView } from './jobs/methods';
+import { POSTS, resultMarks } from './jobs/posts';
 import { parseParams } from './methods';
+import { postListItem } from './post-rows';
 import type { MethodHandler, MethodRegistry } from './methods';
 
 const b = (v: number | null): boolean | null => (v === null ? null : v !== 0);
@@ -59,6 +65,50 @@ const profileGet: MethodHandler = (params, ctx) => {
   return rpcOk(result);
 };
 
+/**
+ * posts_list: os posts do resultado de um job 'posts' (job_items do tipo post, na ordem em que apareceram), lidos do banco
+ * agora (o complemento e leituras depois do job já contam). Com params.since, os mais velhos ficam de fora (olderThanSince):
+ * os de data conhecida mais velha e os que o cursor marcou (kind reels: a aba Reels não traz data; o complemento descobre
+ * depois). isPinned = fixado na lista principal do job (cursor). Job de outro tipo = BAD_REQUEST.
+ */
+const postsList: MethodHandler = (params, ctx) => {
+  const p = parseParams(postsListParamsSchema, params);
+  if (!p.ok) return p.error;
+  const job = ctx.store.getJob(p.data.jobId);
+  if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
+  if (job.type !== POSTS) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo posts.');
+  const since = (job.params as { since?: unknown } | null)?.since;
+  // O resultado tem no máximo POSTS_MAX_LIMIT posts distintos (o teto do job): cabe numa leitura só.
+  const rows = ctx.store.jobPosts(job.id, { limit: Math.max(POSTS_MAX_LIMIT, 1_000) });
+  // Marcas do cursor do job: o fixado da lista principal e os que o complemento achou mais velhos que since.
+  const marks = resultMarks(job.cursor);
+  const older = (r: (typeof rows)[number]) =>
+    marks?.get(r.id)?.old === true || (typeof since === 'number' && r.taken_at !== null && r.taken_at < since);
+  const kept = rows.filter((r) => !older(r));
+  const offset = p.data.offset ?? 0;
+  const limit = p.data.limit ?? COMPACT.defaultLimit;
+  const users = new Map<string, string | null>();
+  const owner = (id: string | null): string | null => {
+    if (id === null) return null;
+    if (!users.has(id)) users.set(id, ctx.store.getUser(id)?.username ?? null);
+    return users.get(id) ?? null;
+  };
+  const posts: PostListItem[] = kept.slice(offset, offset + limit).map((r) => {
+    const item = postListItem(r, owner(r.owner_id), ctx.store.getMedia(r.id));
+    // isPinned do banco é o da última forma lida (grade ou aba Reels); o do resultado é o da lista principal do job.
+    const pinned = marks?.get(r.id)?.pinned;
+    return pinned === undefined ? item : { ...item, isPinned: pinned };
+  });
+  const result: PostsListResult = {
+    job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
+    total: kept.length,
+    olderThanSince: rows.length - kept.length,
+    ageMs: job.finishedAt === null ? null : Math.max(0, ctx.store.now() - job.finishedAt),
+    posts,
+  };
+  return rpcOk(result);
+};
+
 export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
-  return registry.register(Method.profile_get, profileGet);
+  return registry.register(Method.profile_get, profileGet).register(Method.posts_list, postsList);
 }

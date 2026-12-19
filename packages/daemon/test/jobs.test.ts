@@ -501,6 +501,32 @@ describe('fila de jobs', () => {
     expect(denied).toMatchObject({ class: 'page_view', code: ErrorCode.TIMEOUT, job: job.id });
   });
 
+  it('fila: um job rola pela aba (scroll): list_scroll licenciado com o id do job e o tipo de lista na auditoria', async () => {
+    const scrollType: JobType<{ steps: number }> = {
+      type: 'rola',
+      paramsSchema: { safeParse: (v: unknown) => ({ success: true as const, data: v as { steps: number } }) } as never,
+      async step(ctx) {
+        const r = (await ctx.call('scroll', { target: 'profile_grid', steps: 2 })) as { moved: number };
+        return { cursor: null, progress: { done: 1, total: 1, unit: 'rolagens' }, done: { moved: r.moved } };
+      },
+    };
+    const td = await startTestDaemon({ jobTypes: [scrollType] });
+    cleanups.push(() => td.close());
+    const ext = await connectFakeExtension(td.port, {
+      token: td.token,
+      handlers: { ig_status: () => fakeTabStatus(), scroll: () => ({ pageId: PAGE, moved: 1_700, atBottom: false, visible: true, steps: 2, ms: 2_000 }) },
+    });
+    const job = started(td.daemon.jobs.start('rola', { steps: 1 }));
+    await until(statusIs(td.daemon.jobs, job.id, 'done'));
+    expect(td.daemon.jobs.get(job.id)!.summary).toMatchObject({ moved: 1_700 });
+    expect(ext.requests.filter((r) => r.method === 'scroll').map((r) => r.params)).toEqual([{ target: 'profile_grid', steps: 2 }]);
+    const audit = td.daemon.store.auditOfJob(job.id).filter((a) => a.class !== undefined);
+    expect(audit).toEqual([
+      expect.objectContaining({ event: 'action_granted', class: 'list_scroll', target: 'profile_grid', job: job.id }),
+      expect.objectContaining({ event: 'action_completed', class: 'list_scroll', target: 'profile_grid', result: 'ok', job: job.id }),
+    ]);
+  });
+
   it('fila: retryAt no passado espera pelo menos 1 s (sem laço apertado)', async () => {
     const calls: number[] = [];
     let n = 0;
@@ -527,7 +553,7 @@ describe('fila de jobs', () => {
     expect(seen).not.toBeNull();
     expect(seen!).not.toHaveProperty('store');
     const read = seen!.read as Record<string, unknown>;
-    expect(Object.keys(read).sort()).toEqual(['edges', 'getMedia', 'getPost', 'getUser', 'usersByUsername']);
+    expect(Object.keys(read).sort()).toEqual(['edges', 'getMedia', 'getPost', 'getUser', 'jobPosts', 'postsByIds', 'usersByUsername']);
     expect(read).not.toHaveProperty('upsertUser');
     expect(Object.isFrozen(read)).toBe(true);
     expect((read.getUser as (id: string) => unknown)('1000')).toMatchObject({ id: '1000' });

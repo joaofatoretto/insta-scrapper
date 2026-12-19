@@ -39,6 +39,11 @@ export const ErrorCode = {
    * pelo dono ou outro motivo (não observado ao vivo).
    */
   PROFILE_UNAVAILABLE: 'PROFILE_UNAVAILABLE',
+  // Posts (sessão 2.2)
+  /** A aba do Instagram não está visível (outra aba na frente, janela minimizada ou coberta por outras janelas): a lista não carrega ao rolar. O job pausa. */
+  TAB_HIDDEN: 'TAB_HIDDEN',
+  /** scroll: a aba não está na lista pedida (/<handle>/ para profile_grid, /<handle>/reels/ para profile_reels): nada rolado. */
+  WRONG_PAGE: 'WRONG_PAGE',
   // Ponte daemon ⇄ extensão
   TIMEOUT: 'TIMEOUT',
   EXTENSION_NOT_CONNECTED: 'EXTENSION_NOT_CONNECTED',

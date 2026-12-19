@@ -4,6 +4,8 @@ export type { BioLink, ChildCommentPage, ChildPaging, Comment, FriendshipPage, F
 export type { JsonKind, ParseResult, ShapeWarning } from './read';
 export { MAX_WARNINGS, kindOf } from './read';
 export { hashtagsOf, mentionsOf } from './caption';
+export type { PostType } from './post-view';
+export { childrenMissing, postTypeOf, viewsOf } from './post-view';
 export {
   parseChildComments, parseClipsFeed, parseComments, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
   parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,

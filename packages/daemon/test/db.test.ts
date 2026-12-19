@@ -161,9 +161,8 @@ describe('banco: migrações', () => {
         VALUES ('3000000000000000060_1000000060', 'EXEMPLOV2', '1000000060', 'image', 5, 1, 1);
     `);
     v2.close();
-    const v3 = open(dir);
+    const v3 = open(dir, MIGRATIONS.slice(0, 3));
     expect(v3.version).toBe(3);
-    expect(SCHEMA_VERSION).toBe(3);
     const s = new Store(v3, clock);
     expect(s.getUser('1000000060')).toMatchObject({ username: 'conta_inventada_v2', follower_count: 9, read_by: '9000000001', profile_read_at: null });
     expect(s.latestPostsOf('1000000060').map((p) => p.shortcode)).toEqual(['EXEMPLOV2']);
@@ -180,6 +179,48 @@ describe('banco: migrações', () => {
     ]);
     // Usuário inexistente na consulta = chave estrangeira recusa.
     expect(() => s.recordProfileLookup({ handle: 'x', userId: '1999999999', code: null, jobId: null, readBy: null })).toThrow();
+  });
+
+  it('migração 4: um banco v3 com dados sobe para a v4 sem perder nada (campos novos de posts, null nas linhas antigas)', () => {
+    const dir = tempDir();
+    const clock = new FakeClock();
+    const v3 = open(dir, MIGRATIONS.slice(0, 3));
+    expect(v3.version).toBe(3);
+    v3.sql.exec(`
+      INSERT INTO accounts (id, username, first_seen_at, last_seen_at) VALUES ('9000000001', 'conta_teste_a', 1, 1);
+      INSERT INTO users (id, username, first_seen_at, updated_at, read_by, profile_read_at) VALUES ('1000000070', 'conta_inventada_v3', 1, 1, '9000000001', 3);
+      INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count, first_seen_at, updated_at, read_by)
+        VALUES ('3000000000000000070_1000000070', 'EXEMPLOV3', '1000000070', 'video', 'clips', 'legenda inventada #tag_v3', 5, 10, 2, 900, 1, 1, '9000000001');
+      INSERT INTO media (post_id, position, media_type, video_url, width, height, duration_s) VALUES ('3000000000000000070_1000000070', 0, 'video', 'https://cdn.example/v3.mp4', 1, 1, 12.5);
+      INSERT INTO profile_lookups (handle, user_id, code, read_at) VALUES ('conta_inventada_v3', '1000000070', NULL, 3);
+    `);
+    v3.close();
+    const v4 = open(dir);
+    expect(v4.version).toBe(4);
+    expect(SCHEMA_VERSION).toBe(4);
+    const s = new Store(v4, clock);
+    const id = '3000000000000000070_1000000070';
+    expect(s.getPost(id)).toMatchObject({
+      shortcode: 'EXEMPLOV3', caption: 'legenda inventada #tag_v3', like_count: 10, play_count: 900, read_by: '9000000001',
+      hashtags: null, mentions: null, video_duration: null, music: null, is_pinned: null, is_paid_partnership: null,
+      combined_view_count: null, reshare_count: null, carousel_count: null,
+    });
+    expect(s.getMedia(id)).toEqual([expect.objectContaining({ video_url: 'https://cdn.example/v3.mp4', duration_s: 12.5 })]);
+    expect(s.getUser('1000000070')).toMatchObject({ username: 'conta_inventada_v3', profile_read_at: 3 });
+    expect(s.profileLookups(['conta_inventada_v3'])).toHaveLength(1);
+    const cols = (v4.sql.prepare('PRAGMA table_info(posts)').all() as { name: string }[]).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining([
+      'hashtags', 'mentions', 'video_duration', 'music', 'is_pinned', 'is_paid_partnership', 'combined_view_count', 'reshare_count', 'carousel_count',
+    ]));
+    // A linha antiga recebe os campos novos sem perder os de antes.
+    const reel = timeline().find((p) => p.media.kind === 'video')!;
+    s.upsertPost({ ...reel, id, shortcode: 'EXEMPLOV3', caption: null, likeCount: null });
+    expect(s.getPost(id)).toMatchObject({
+      caption: 'legenda inventada #tag_v3', like_count: 10, hashtags: null, video_duration: reel.videoDuration,
+      combined_view_count: reel.combinedViewCount, reshare_count: reel.reshareCount,
+    });
+    v4.close();
+    expect(open(dir).version).toBe(4);
   });
 
   it('arquivo que não é um banco SQLite: DatabaseError, sem recomeçar o banco', () => {
@@ -241,6 +282,69 @@ describe('banco: repositório', () => {
     // Reels do mesmo dono.
     for (const p of parseUserClips(fixture('user-clips')).value!.items) s.upsertPost(p);
     expect(s.counts()).toMatchObject({ users: 1, posts: 5 });
+  });
+
+  it('post: campos da sessão 2.2 (hashtags, menções, duração, música, fixado, parceria, contagens, carrossel)', () => {
+    const { s } = store();
+    const posts = timeline();
+    for (const p of posts) s.upsertPost(p);
+    const reel = posts.find((p) => p.media.kind === 'video')!;
+    const row = s.getPost(reel.id!)!;
+    expect(row).toMatchObject({
+      video_duration: reel.videoDuration, is_paid_partnership: reel.isPaidPartnership ? 1 : 0, combined_view_count: reel.combinedViewCount,
+      reshare_count: reel.reshareCount, is_pinned: reel.isPinned ? 1 : 0, carousel_count: null,
+    });
+    expect(JSON.parse(row.hashtags!)).toEqual(reel.hashtags);
+    expect(JSON.parse(row.mentions!)).toEqual(reel.mentions);
+    expect(row.music === null ? null : JSON.parse(row.music)).toEqual(reel.music);
+    const carousel = posts.find((p) => p.media.kind === 'carousel')!;
+    expect(s.getPost(carousel.id!)!.carousel_count).toBe(carousel.carouselCount);
+    const pinned = posts.find((p) => p.isPinned === true)!;
+    expect(s.getPost(pinned.id!)!.is_pinned).toBe(1);
+  });
+
+  it('post: campos novos seguem o COALESCE; hashtags e menções só mudam quando a legenda vem', () => {
+    const { s } = store();
+    const base = timeline().find((p) => p.media.kind === 'video')!;
+    const id = base.id!;
+    const music = { title: 'Música inventada', artist: 'conta_exemplo', audioId: '1000000123', original: true };
+    s.upsertPost({
+      ...base, caption: 'legenda #tag_um com @conta_exemplo_2', hashtags: ['tag_um'], mentions: ['conta_exemplo_2'], videoDuration: 30.5,
+      music, isPinned: true, isPaidPartnership: true, combinedViewCount: 100, reshareCount: 4, carouselCount: null,
+    });
+    // Uma resposta enxuta (aba de reels: sem legenda, sem música, sem duração): nada apaga o que se sabia.
+    s.upsertPost({
+      ...base, caption: null, hashtags: [], mentions: [], videoDuration: null, music: null, isPinned: null, isPaidPartnership: null,
+      combinedViewCount: null, reshareCount: null, playCount: 9_000,
+    });
+    const kept = s.getPost(id)!;
+    expect(kept).toMatchObject({
+      caption: 'legenda #tag_um com @conta_exemplo_2', video_duration: 30.5, is_pinned: 1, is_paid_partnership: 1, combined_view_count: 100,
+      reshare_count: 4, play_count: 9_000,
+    });
+    expect(JSON.parse(kept.hashtags!)).toEqual(['tag_um']);
+    expect(JSON.parse(kept.mentions!)).toEqual(['conta_exemplo_2']);
+    expect(JSON.parse(kept.music!)).toEqual(music);
+    // Valor novo substitui (false também é valor); legenda nova sem tags zera as listas.
+    s.upsertPost({ ...base, caption: 'legenda nova sem tags', hashtags: [], mentions: [], isPinned: false, reshareCount: 6, combinedViewCount: 150 });
+    expect(s.getPost(id)).toMatchObject({ hashtags: '[]', mentions: '[]', is_pinned: 0, reshare_count: 6, combined_view_count: 150 });
+  });
+
+  it('postsByIds na ordem pedida; jobPosts na ordem em que apareceram no job (distintos, paginável)', () => {
+    const { s } = store();
+    const posts = timeline();
+    for (const p of posts) s.upsertPost(p);
+    const [a, b, c] = posts.map((p) => p.id!) as [string, string, string];
+    expect(s.postsByIds([c, 'inexistente', a, c]).map((r) => r.id)).toEqual([c, a]);
+    expect(s.postsByIds([])).toEqual([]);
+    const job = s.insertJob('00000000-0000-4000-8000-0000000000aa', 'teste', {});
+    s.addJobItems(job.id, [{ kind: 'post', refId: b }, { kind: 'user', refId: '1000000001' }, { kind: 'post', refId: a }, { kind: 'post', refId: b }]);
+    s.addJobItems(job.id, [{ kind: 'post', refId: c }, { kind: 'post', refId: '3000000000000000999_1000000001' }]);
+    const rows = s.jobPosts(job.id);
+    expect(rows.map((r) => [r.seq, r.id])).toEqual([[1, b], [3, a], [5, c]]);
+    expect(rows[0]).toMatchObject({ shortcode: posts[1]!.shortcode, owner_id: '1000000001' });
+    expect(s.jobPosts(job.id, { afterSeq: 1, limit: 1 }).map((r) => r.id)).toEqual([a]);
+    expect(s.jobPosts('00000000-0000-4000-8000-0000000000bb')).toEqual([]);
   });
 
   it('post: carrossel que encolhe apaga as posições a mais; resposta sem os filhos mantém as que existiam', () => {

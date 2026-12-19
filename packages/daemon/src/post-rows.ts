@@ -1,0 +1,80 @@
+// Leituras de um post do banco (posts e media) no formato do resultado de list_posts (sessão 2.2): tipo, views, música,
+// carrossel incompleto. As mesmas regras de @insta/shared/ig (postTypeOf, viewsOf, childrenMissing), sobre as linhas.
+import type { PostListItem, PostTypeValue } from '@insta/shared';
+import type { MediaRow, PostRow } from './db/store';
+
+/** media_type do banco → tipo do map_ig: vídeo = reel, carrossel, o resto (imagem ou desconhecido) = imagem. */
+export function rowType(row: Pick<PostRow, 'media_type'>): PostTypeValue {
+  if (row.media_type === 'video') return 'reel';
+  if (row.media_type === 'carousel') return 'carousel';
+  return 'image';
+}
+
+const n = (v: number | null): number | null => (v === null || v < 0 ? null : v);
+const b = (v: number | null): boolean | null => (v === null ? null : v !== 0);
+
+/** play_count, senão view_count, senão combined_view_count. */
+export function rowViews(row: Pick<PostRow, 'play_count' | 'view_count' | 'combined_view_count'>): number | null {
+  return n(row.play_count) ?? n(row.view_count) ?? n(row.combined_view_count);
+}
+
+/**
+ * Carrossel sem os filhos no banco (só a linha da própria mídia, que vem quando a resposta não traz carousel_media) ou com
+ * menos linhas que carousel_count. Fora de carrossel, false.
+ */
+export function rowChildrenMissing(row: Pick<PostRow, 'media_type' | 'carousel_count'>, media: readonly Pick<MediaRow, 'media_type'>[]): boolean {
+  if (row.media_type !== 'carousel') return false;
+  const hasChildren = media.length > 1 || media.some((m) => m.media_type !== 'carousel');
+  if (!hasChildren) return true;
+  return row.carousel_count !== null && media.length < row.carousel_count;
+}
+
+function jsonList(s: string | null): string[] | null {
+  if (s === null) return null;
+  try {
+    const v: unknown = JSON.parse(s);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+function music(s: string | null): PostListItem['music'] {
+  if (s === null) return null;
+  try {
+    const v = JSON.parse(s) as Record<string, unknown> | null;
+    if (typeof v !== 'object' || v === null) return null;
+    const str = (x: unknown) => (typeof x === 'string' ? x : null);
+    return { title: str(v['title']), artist: str(v['artist']), audioId: str(v['audioId']), original: v['original'] === true };
+  } catch {
+    return null;
+  }
+}
+
+/** Um post do banco no formato de posts_list (textos inteiros). */
+export function postListItem(row: PostRow, ownerUsername: string | null, media: readonly MediaRow[]): PostListItem {
+  const type = rowType(row);
+  return {
+    id: row.id,
+    shortcode: row.shortcode,
+    ownerUsername,
+    type,
+    productType: row.product_type,
+    takenAt: row.taken_at,
+    caption: row.caption,
+    hashtags: jsonList(row.hashtags),
+    mentions: jsonList(row.mentions),
+    videoDuration: row.video_duration,
+    views: rowViews(row),
+    playCount: n(row.play_count),
+    viewCount: n(row.view_count),
+    likes: n(row.like_count),
+    comments: n(row.comment_count),
+    shares: n(row.reshare_count),
+    music: music(row.music),
+    isPinned: b(row.is_pinned),
+    isPaidPartnership: b(row.is_paid_partnership),
+    mediaCount: type === 'carousel' ? n(row.carousel_count) ?? (media.length > 0 ? media.length : null) : 1,
+    childrenMissing: rowChildrenMissing(row, media),
+  };
+}

@@ -24,6 +24,8 @@ export const NET_LIST = 'insta:netList';
 export const NET_WAIT = 'insta:netWait';
 /** service worker -> content script: navegar até uma URL (link visível ou location). */
 export const NAV_GO = 'insta:navigate';
+/** service worker -> content script: rolar a página como pessoa (passos de roda, sessão 2.2). */
+export const SCROLL_GO = 'insta:scroll';
 /** content script -> service worker: sinal de bloqueio visto na página (só código e origem). */
 export const BLOCK_SIGNAL = 'insta:blockSignal';
 /** Alarme que acorda o service worker para reconectar (setTimeout não acorda um worker parado). */

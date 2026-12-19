@@ -558,6 +558,108 @@ describe('navigate', () => {
   });
 });
 
+describe('scroll (sessão 2.2)', () => {
+  const PAGE = 'abcdef0123456789abcdef0123456789';
+  const RESULT = { pageId: PAGE, moved: 850, atBottom: false, visible: true, steps: 1, ms: 1_400 };
+  const auditRows = (s: TestDaemon) =>
+    s.daemon.db.sql.prepare('SELECT event, class, target, result, code FROM audit ORDER BY id').all() as Record<string, unknown>[];
+
+  it('conta um list_scroll, encaminha com prazo acima do da rolagem e valida o resultado; auditoria com a classe e o tipo de lista', async () => {
+    const s = await start({ requestTimeoutMs: 100 });
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { scroll: async () => { await sleep(300); return RESULT; } },
+    });
+    const r = await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_reels', steps: 2, timeoutMs: 500 });
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, result: RESULT });
+    expect(ext.requests).toEqual([expect.objectContaining({ method: 'scroll', params: { target: 'profile_reels', steps: 2, timeoutMs: 500 } })]);
+    expect(s.daemon.governor.limits().classes.list_scroll.hour.used).toBe(1);
+    expect(s.daemon.governor.limits().classes.page_view.hour.used).toBe(0);
+    expect(auditRows(s)).toEqual([
+      { event: 'action_granted', class: 'list_scroll', target: 'profile_reels', result: null, code: null },
+      { event: 'action_completed', class: 'list_scroll', target: 'profile_reels', result: 'ok', code: null },
+    ]);
+  });
+
+  it('params inválidos (sem alvo, alvo desconhecido, URL, passos ou prazo fora do intervalo, extras): 400 sem chegar à extensão nem gastar orçamento', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { scroll: () => RESULT } });
+    for (const params of [
+      {},
+      { target: 'feed' },
+      { target: 'https://www.instagram.com/perfil_inventado/' },
+      { target: 'profile_grid', steps: 0 },
+      { target: 'profile_grid', steps: 4 },
+      { target: 'profile_grid', steps: 1.5 },
+      { target: 'profile_grid', timeoutMs: 30_001 },
+      { target: 'profile_grid', url: 'https://www.instagram.com/' },
+    ]) {
+      const r = await rpcCall(s.port, s.token, Method.scroll, params);
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe('BAD_REQUEST');
+    }
+    expect(ext.requests).toHaveLength(0);
+    expect(s.daemon.governor.limits().classes.list_scroll.day.used).toBe(0);
+  });
+
+  it('sem extensão conectada: EXTENSION_NOT_CONNECTED sem gastar orçamento de list_scroll', async () => {
+    const s = await start();
+    const r = await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' });
+    expect(r.json.error.code).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
+    expect(s.daemon.governor.limits().classes.list_scroll.day.used).toBe(0);
+    expect(auditRows(s)).toEqual([]);
+  });
+
+  it('recusa do governador (orçamento de list_scroll gasto) volta com retryAt e nunca chega à extensão; auditada com o alvo', async () => {
+    const s = await start({ governorConfig: resolveGovernorConfig({ classes: { list_scroll: { perHour: 2, perDay: 2 } } }, testGovernorConfig()) });
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { scroll: () => RESULT } });
+    for (let i = 0; i < 2; i++) expect((await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' })).json.ok).toBe(true);
+    const r = await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' });
+    expect(r.json.ok).toBe(false);
+    expect(r.json.error.code).toBe(ErrorCode.BUDGET_EXHAUSTED);
+    expect(r.json.error.retryAt).toBeGreaterThanOrEqual(TEST_EPOCH + 86_400_000);
+    expect(ext.requests).toHaveLength(2);
+    expect(auditRows(s).at(-1)).toEqual({ event: 'action_denied', class: 'list_scroll', target: 'profile_grid', result: null, code: 'BUDGET_EXHAUSTED' });
+  });
+
+  it('disjuntor aberto: BLOCKED sem chegar à extensão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { scroll: () => RESULT } });
+    s.daemon.breaker.trip({ code: 'FEEDBACK_REQUIRED', source: 'network' });
+    const r = await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' });
+    expect(r.json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(ext.requests).toHaveLength(0);
+  });
+
+  it('resultado fora do formato: 502; erro da extensão (BUSY, TIMEOUT) chega ao chamador e a licença é completada com o código', async () => {
+    const s = await start();
+    let answer: () => unknown = () => ({ ...RESULT, moved: 'muito' });
+    await connectFakeExtension(s.port, { token: s.token, handlers: { scroll: () => answer() } });
+    expect((await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' })).status).toBe(502);
+    answer = () => ({ ...RESULT, steps: 4 });
+    expect((await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' })).status).toBe(502);
+    answer = () => { throw new FakeExtensionError(ErrorCode.TIMEOUT, 'A rolagem não coube no prazo.'); };
+    const r = await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' });
+    expect(r.status).toBe(504);
+    expect(r.json.error.code).toBe('TIMEOUT');
+    const completed = auditRows(s).filter((a) => a.event === 'action_completed');
+    expect(completed.map((a) => a.code)).toEqual(['INVALID_RESPONSE', 'INVALID_RESPONSE', 'TIMEOUT']);
+  });
+
+  it('extensão anterior à 2.2 (não conhece scroll): UNKNOWN_METHOD claro, sem derrubar a conexão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { ig_status: () => TAB } });
+    const r = await rpcCall(s.port, s.token, Method.scroll, { target: 'profile_grid' });
+    expect(r.json.ok).toBe(false);
+    expect(r.json.error.code).toBe('UNKNOWN_METHOD');
+    expect(ext.requests.map((q) => q.method)).toEqual(['scroll']);
+    // A conexão segue de pé.
+    expect((await rpcCall(s.port, s.token, Method.ig_status)).json.result.extensionConnected).toBe(true);
+    expect(auditRows(s).at(-1)).toMatchObject({ event: 'action_completed', class: 'list_scroll', code: 'UNKNOWN_METHOD' });
+  });
+});
+
 describe('disjuntor (sessão 1.4)', () => {
   const PAGE = '0123456789abcdef0123456789abcdef';
   const NAV_RESULT = { method: 'click', ms: 420, totalMs: 2_100, pageId: PAGE };

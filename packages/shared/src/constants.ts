@@ -162,6 +162,29 @@ export const NAVIGATE_DAEMON_MARGIN_MS = 10_000;
  * prazo máximo da navegação e a folga (20 + 60 + 10 s) dentro dos 90 s que a sonda net-probe dá a cada navigate.
  */
 export const NAVIGATE_MAX_PACING_MS = 20_000;
+// Rolagem (sessão 2.2) ---------------------------------------------------------------------------------------------
+/**
+ * Listas que o método scroll rola (o alvo que o governador registra num list_scroll: o tipo de lista, nunca a URL):
+ * profile_grid = a grade de publicações do perfil (/<handle>/); profile_reels = a aba Reels (/<handle>/reels/).
+ */
+export const SCROLL_TARGETS = ['profile_grid', 'profile_reels'] as const;
+export type ScrollTarget = (typeof SCROLL_TARGETS)[number];
+/** Passos de rolagem num pedido scroll (cada um de SCROLL_STEP_MIN_PX a SCROLL_STEP_MAX_PX), padrão 1. */
+export const SCROLL_MAX_STEPS = 3;
+/** Tamanho de um passo de rolagem (px), sorteado entre os dois (observado: 700 a 1000 px por rolagem da roda). */
+export const SCROLL_STEP_MIN_PX = 700;
+export const SCROLL_STEP_MAX_PX = 1_000;
+/** scroll: prazo padrão e teto (escolha da aba, passos, pausas entre eles e a pausa do fim). */
+export const SCROLL_DEFAULT_TIMEOUT_MS = 15_000;
+export const SCROLL_MAX_TIMEOUT_MS = 30_000;
+/** O daemon espera scroll por timeoutMs mais esta folga: a extensão responde TIMEOUT antes. */
+export const SCROLL_DAEMON_MARGIN_MS = 10_000;
+/**
+ * Quanto scroll espera pela pausa humana do governador (list_scroll) antes de responder PACING com retryAt (um job vira
+ * waiting e volta sozinho).
+ */
+export const SCROLL_MAX_PACING_MS = 20_000;
+
 /**
  * Caminhos para onde navigate nunca vai (prefixos, comparados em minúsculas e decodificados): sair da conta, apagar a
  * conta, trocar a senha e o desafio de segurança (o disjuntor cuida dele; nunca entrar de propósito).

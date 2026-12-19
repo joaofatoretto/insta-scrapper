@@ -128,6 +128,18 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 - **Tamanho de página:** 12 itens na 1ª; 5 nas seguintes (valores vistos).
 - **Contagem de visualizações:** `media.play_count` (inteiro). `view_count` e `combined_view_count` vêm `null` aqui.
 - **Logado/deslogado:** só logado observado.
+- **O que o job `posts` (sessão 2.2) supõe e ainda não foi observado (a conferir ao vivo):**
+  - a rolagem por `scrollBy` (método `scroll`, passos de 700 a 1000 px) dispara as páginas seguintes da grade e da aba Reels como a roda do mouse;
+  - a aba Reels, como a grade, vai do mais novo ao mais velho com os fixados no topo (o complemento para quando o último coletado não fixado aparece);
+  - na aba Reels, só os itens `media_type` 2 aparecem (todo item é reel), e um reel com `is_in_profile_grid: false` não aparece na grade (fica sem data e legenda);
+  - voltar de `/<handle>/reels/` para a aba Publicações pela SPA não refaz `PolarisProfilePostsQuery` (achada no buffer da mesma página);
+  - depois de rolar a grade para baixo, o link da aba Reels sai da tela e o `navigate` usa `location` (carga do zero): não se sabe se a 1ª página da aba Reels então vem pela rede (`PolarisProfileReelsTabContentQuery`) ou embutida no HTML;
+  - com a aba em segundo plano, `scroll` volta `visible: false` e `moved: 0` e nenhuma página chega (visto ao vivo em 2026-12-19; o job pausa com `TAB_HIDDEN`).
+- **Visto ao vivo em 2026-12-19 (sessão 2.2, aba em segundo plano, perfil público grande):**
+  - com a aba escondida (`ig_status` `visible: false`: a janela do Chrome estava atrás de outras), `navigate` funciona (por clique ou `location`) e as primeiras páginas chegam pela rede, mas `scroll` volta `moved: 0` em todos os pedidos e nenhuma página seguinte chega (3 rolagens na grade e 3 na aba Reels): a rolagem só funciona com a aba visível;
+  - indo do perfil para `/<handle>/reels/`, o `navigate` clicou no link da aba (SPA) e veio `PolarisProfileReelsTabContentQuery` (12 itens, todos `media_type` 2, `product_type` `clips`, sem `caption`, `taken_at`, `video_duration` nem `clips_metadata`); logo depois, sem rolar, a própria página pediu uma `PolarisProfileReelsTabContentQuery_connection` (5 itens);
+  - na 1ª página da grade, os reels (`product_type` `clips`) trazem `video_duration` numérico e `clips_metadata` com `original_sound_info`; carrosséis e fotos trazem os dois `null`;
+  - com o content script recém-recarregado (`deploy:win`) e a aba já em `/<handle>/reels/`, ir para `/<handle>/` pela SPA não refez `PolarisProfilePageContentQuery` (cache do Relay) e o buffer novo estava vazio: o perfil não foi achado e o job terminou com `PROFILE_UNAVAILABLE` (vale também para o job `profile`); partindo de outra página, o perfil veio normalmente.
 
 ## Post e reel por shortcode
 - **Dois caminhos para a mesma forma:**

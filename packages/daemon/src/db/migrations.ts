@@ -176,7 +176,30 @@ const profiles: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles];
+/**
+ * Posts de uma conta (sessão 2.2): os campos do Post que o map_ig do video-script usa e que a v1 não guardava. hashtags e
+ * mentions = JSON array de strings (extraídas da legenda); music = JSON { title, artist, audioId, original }; is_pinned e
+ * is_paid_partnership = 0/1; video_duration em segundos. Linhas de antes desta migração ficam com null (desconhecido).
+ */
+const postFields: Migration = {
+  version: 4,
+  name: 'posts de uma conta',
+  up(sql) {
+    sql.exec(`
+      ALTER TABLE posts ADD COLUMN hashtags TEXT;
+      ALTER TABLE posts ADD COLUMN mentions TEXT;
+      ALTER TABLE posts ADD COLUMN video_duration REAL;
+      ALTER TABLE posts ADD COLUMN music TEXT;
+      ALTER TABLE posts ADD COLUMN is_pinned INTEGER;
+      ALTER TABLE posts ADD COLUMN is_paid_partnership INTEGER;
+      ALTER TABLE posts ADD COLUMN combined_view_count INTEGER;
+      ALTER TABLE posts ADD COLUMN reshare_count INTEGER;
+      ALTER TABLE posts ADD COLUMN carousel_count INTEGER;
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

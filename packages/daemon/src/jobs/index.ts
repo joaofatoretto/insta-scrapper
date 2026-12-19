@@ -10,13 +10,18 @@ export { MEDIA_PROBE, MEDIA_PROBE_MAX_URLS, MEDIA_WAIT_MS, mediaProbeJob, mediaP
 export type { MediaProbeParams, MediaTarget } from './media-probe';
 export { PROFILE, PROFILE_POSTS_WAIT_MS, PROFILE_QUERY_WAIT_MS, profileJob, profileParamsSchema } from './profile';
 export type { ProfileParams } from './profile';
+export {
+  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, defaultMaxScrolls, postsJob, postsParamsSchema, resultMarks,
+} from './posts';
+export type { PostsParams } from './posts';
 
 import { JobRegistry } from './registry';
 import { mediaProbeJob } from './media-probe';
+import { postsJob } from './posts';
 import { profileJob } from './profile';
 import { profileProbeJob } from './profile-probe';
 
-/** Registro com os tipos de job embutidos: profile (tool get_profile) e os de diagnóstico profile_probe e media_probe. */
+/** Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts) e os de diagnóstico profile_probe e media_probe. */
 export function builtinJobRegistry(): JobRegistry {
-  return new JobRegistry().register(profileJob).register(profileProbeJob).register(mediaProbeJob);
+  return new JobRegistry().register(profileJob).register(postsJob).register(profileProbeJob).register(mediaProbeJob);
 }

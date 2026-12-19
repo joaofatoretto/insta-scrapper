@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  NAVIGATE_MAX_TIMEOUT_MS,
+  NAVIGATE_MAX_TIMEOUT_MS, SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_TARGETS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
@@ -27,6 +27,8 @@ export const Method = {
   net_wait: 'net_wait',
   /** Leva a aba do Instagram a uma URL como pessoa: clica num link visível da SPA ou usa location (sem tool MCP). */
   navigate: 'navigate',
+  /** Rola a página da aba do Instagram como pessoa (passos de roda), para a lista baixar a próxima página (sem tool MCP). */
+  scroll: 'scroll',
   /** Estado do disjuntor (resolvido pelo daemon; usado pela CLI pnpm breaker). */
   breaker_status: 'breaker_status',
   /**
@@ -52,6 +54,8 @@ export const Method = {
   // Leitura (sessão 2.1), resolvidos pelo daemon só sobre o banco (não tocam no Instagram).
   /** Perfis pedidos: a última consulta de cada handle e o usuário do banco (tool get_profile). */
   profile_get: 'profile_get',
+  /** Posts do resultado de um job 'posts', lidos do banco agora (tool list_posts; sessão 2.2). */
+  posts_list: 'posts_list',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
@@ -273,6 +277,38 @@ export const navigateResultSchema = z.object({
   pageId: pageIdSchema,
 });
 export type NavigateResult = z.infer<typeof navigateResultSchema>;
+
+// scroll (sessão 2.2) -----------------------------------------------------------------------------------------------
+
+/** Lista rolada: só o tipo (auditoria do list_scroll), nunca a URL ou o handle. */
+export const scrollTargetSchema = z.enum(SCROLL_TARGETS);
+
+export const scrollParamsSchema = z
+  .object({
+    target: scrollTargetSchema,
+    /** Passos de rolagem (700 a 1000 px cada); padrão 1. */
+    steps: z.number().int().min(1).max(SCROLL_MAX_STEPS).optional(),
+    /** Prazo total; padrão SCROLL_DEFAULT_TIMEOUT_MS. */
+    timeoutMs: z.number().int().min(1).max(SCROLL_MAX_TIMEOUT_MS).optional(),
+  })
+  .strict();
+export type ScrollParams = z.infer<typeof scrollParamsSchema>;
+
+export const scrollResultSchema = z.object({
+  /** Página rolada (cursor da captura: net_responses/net_wait com este pageId). */
+  pageId: pageIdSchema,
+  /** Pixels efetivamente rolados (diferença de scrollY; 0 = não andou, negativo se a página voltou). */
+  moved: z.number().int(),
+  /** Chegou ao fim do documento (scrollY + altura da janela >= altura do documento - uma margem pequena). */
+  atBottom: z.boolean(),
+  /** A aba estava visível (ativa numa janela não minimizada e a página visível): aba escondida pode não carregar mais. */
+  visible: z.boolean(),
+  /** Passos feitos (menos que os pedidos quando chegou ao fim antes ou o prazo apertou). */
+  steps: z.number().int().min(0).max(SCROLL_MAX_STEPS),
+  /** Tudo, com a escolha da aba e as pausas. */
+  ms: z.number().int().nonnegative(),
+});
+export type ScrollResult = z.infer<typeof scrollResultSchema>;
 
 // Disjuntor e guarda local -------------------------------------------------------------------------------------------
 

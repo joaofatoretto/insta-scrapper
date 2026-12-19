@@ -4,7 +4,7 @@
 // disso: um valor que o Instagram REMOVEU (bio apagada, legenda tirada, link externo removido) chega como null e o valor
 // antigo fica no banco até chegar outro não nulo. Strings vazias contam como valor e substituem.
 import { IG_HANDLE_PATTERN, IG_USER_ID_PATTERN } from '@insta/shared';
-import type { Media, Post, User } from '@insta/shared/ig';
+import type { Media, Music, Post, User } from '@insta/shared/ig';
 import type { AuditRecord } from '../audit';
 import type { Clock } from '../governor/clock';
 import type { EdgeKind, JobProgress, JobRecord, JobStatus } from '../jobs/types';
@@ -74,6 +74,32 @@ export interface PostRow {
   first_seen_at: number;
   updated_at: number;
   read_by: string | null;
+  // Sessão 2.2 (migração 4): null = desconhecido (linha de antes, ou nenhuma resposta trouxe o campo).
+  /** JSON array de strings: hashtags da legenda (sem '#'). Só muda quando a legenda vem. */
+  hashtags: string | null;
+  /** JSON array de strings: menções da legenda (sem '@', minúsculas). Só muda quando a legenda vem. */
+  mentions: string | null;
+  /** Segundos (video_duration; só a grade traz). */
+  video_duration: number | null;
+  /** JSON { title, artist, audioId, original } (Music). */
+  music: string | null;
+  /**
+   * 0/1: fixado no perfil do dono, conforme a última resposta que trouxe o campo (grade: timeline_pinned_user_ids; aba de
+   * reels: clips_tab_pinned_user_ids). Não é o fixado de uma lista: o resultado de um job posts usa o do cursor (resultMarks).
+   */
+  is_pinned: number | null;
+  /** 0/1. */
+  is_paid_partnership: number | null;
+  combined_view_count: number | null;
+  /** Compartilhamentos. */
+  reshare_count: number | null;
+  /** carousel_media_count (null fora de carrossel). */
+  carousel_count: number | null;
+}
+
+/** Um post de um job com a posição em que apareceu pela primeira vez (seq de job_items). */
+export interface JobPostRow extends PostRow {
+  seq: number;
 }
 
 export interface MediaRow {
@@ -196,8 +222,23 @@ function toJob(r: JobDbRow): JobRecord {
   };
 }
 
+/** Music como JSON (coluna posts.music), ou null. */
+function musicJson(m: Music | null | undefined): string | null {
+  if (typeof m !== 'object' || m === null) return null;
+  return JSON.stringify({ title: str(m.title), artist: str(m.artist), audioId: str(m.audioId), original: m.original === true });
+}
+
+/** Lista extraída da legenda como JSON (hashtags, menções): só quando a legenda veio (sem legenda = null, não apaga). */
+function captionList(caption: string | null | undefined, list: readonly string[] | null | undefined): string | null {
+  if (typeof caption !== 'string' || !Array.isArray(list)) return null;
+  return JSON.stringify(list.filter((s) => typeof s === 'string'));
+}
+
 /** Linhas de mídia de um post: os filhos do carrossel (posição 0..n-1) ou a própria mídia na posição 0. */
 export function mediaRowsOf(post: Post): Omit<MediaRow, 'post_id'>[] {
+  // Carrossel sem carousel_media nesta resposta: nenhuma linha (a posição 0 é o filho 0, que a mídia do carrossel
+  // sobrescreveria). As linhas que já existiam ficam; sem nenhuma, o post fica marcado para get_post (childrenMissing).
+  if (post.media.kind === 'carousel' && post.media.children.length === 0) return [];
   const list: Media[] = post.media.children.length > 0 ? post.media.children : [post.media];
   return list.map((m, position) => ({
     position,
@@ -292,8 +333,9 @@ export class Store {
       if (shortcode !== null) this.#run('UPDATE posts SET shortcode = NULL WHERE shortcode = ? AND id <> ?', shortcode, id);
       this.#run(
         `INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count,
-           view_count, first_seen_at, updated_at, read_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           view_count, first_seen_at, updated_at, read_by, hashtags, mentions, video_duration, music, is_pinned, is_paid_partnership,
+           combined_view_count, reshare_count, carousel_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            shortcode = COALESCE(excluded.shortcode, posts.shortcode),
            owner_id = COALESCE(excluded.owner_id, posts.owner_id),
@@ -306,9 +348,22 @@ export class Store {
            play_count = COALESCE(excluded.play_count, posts.play_count),
            view_count = COALESCE(excluded.view_count, posts.view_count),
            updated_at = excluded.updated_at,
-           read_by = COALESCE(excluded.read_by, posts.read_by)`,
+           read_by = COALESCE(excluded.read_by, posts.read_by),
+           hashtags = COALESCE(excluded.hashtags, posts.hashtags),
+           mentions = COALESCE(excluded.mentions, posts.mentions),
+           video_duration = COALESCE(excluded.video_duration, posts.video_duration),
+           music = COALESCE(excluded.music, posts.music),
+           is_pinned = COALESCE(excluded.is_pinned, posts.is_pinned),
+           is_paid_partnership = COALESCE(excluded.is_paid_partnership, posts.is_paid_partnership),
+           combined_view_count = COALESCE(excluded.combined_view_count, posts.combined_view_count),
+           reshare_count = COALESCE(excluded.reshare_count, posts.reshare_count),
+           carousel_count = COALESCE(excluded.carousel_count, posts.carousel_count)`,
         id, shortcode, ownerId, str(p.media.kind), str(p.productType), str(p.caption), int(p.takenAt), int(p.likeCount),
         int(p.commentCount), int(p.playCount), int(p.viewCount), now, now, readBy,
+        // Listas da legenda só quando a legenda veio: a aba de reels (sem legenda) não apaga as que já se sabia.
+        captionList(p.caption, p.hashtags), captionList(p.caption, p.mentions),
+        real(p.videoDuration), musicJson(p.music), bool(p.isPinned), bool(p.isPaidPartnership), int(p.combinedViewCount),
+        int(p.reshareCount), int(p.carouselCount),
       );
       const rows = mediaRowsOf(p);
       for (const m of rows) {
@@ -384,6 +439,20 @@ export class Store {
 
   getPost(id: string): PostRow | null {
     return this.#get<PostRow>('SELECT * FROM posts WHERE id = ?', id) ?? null;
+  }
+
+  /** Posts destes ids, na ordem pedida; id sem linha fica de fora (repetido sai uma vez). */
+  postsByIds(ids: readonly string[]): PostRow[] {
+    const stmt = this.#db.sql.prepare('SELECT * FROM posts WHERE id = ?');
+    const out: PostRow[] = [];
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const r = stmt.get(id) as PostRow | undefined;
+      if (r) out.push(r);
+    }
+    return out;
   }
 
   getMedia(postId: string): MediaRow[] {
@@ -548,6 +617,20 @@ export class Store {
     }
     params.push(opts.afterSeq ?? 0);
     return this.#all<JobItemRow>(sql + ' GROUP BY kind, ref_id HAVING MIN(seq) > ? ORDER BY seq LIMIT ' + limit, ...params);
+  }
+
+  /**
+   * Posts distintos do resultado do job, na ordem em que apareceram pela primeira vez (seq = a primeira), com a linha do
+   * banco. afterSeq pagina (só os que apareceram depois); limit até 1000.
+   */
+  jobPosts(jobId: string, opts: { limit?: number; afterSeq?: number } = {}): JobPostRow[] {
+    const limit = Math.max(1, Math.min(1_000, Math.floor(opts.limit ?? 100)));
+    return this.#all<JobPostRow>(
+      `SELECT p.*, j.seq AS seq FROM (
+         SELECT MIN(seq) AS seq, ref_id FROM job_items WHERE job_id = ? AND kind = 'post' GROUP BY ref_id HAVING MIN(seq) > ?
+       ) j JOIN posts p ON p.id = j.ref_id ORDER BY j.seq LIMIT ` + limit,
+      jobId, opts.afterSeq ?? 0,
+    );
   }
 
   /** Próximo job a rodar: o mais antigo entre 'queued' e 'waiting' com retry_at vencido. */

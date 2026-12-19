@@ -29,6 +29,10 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.ACCOUNT_UNKNOWN]:
     'A aba está logada, mas a conta ativa não pôde ser lida: recarregue a aba do Instagram (F5) e confira ig_status (campo account).',
   [ErrorCode.NOT_LOGGED_IN]: NOT_LOGGED_IN_HINT,
+  [ErrorCode.TAB_HIDDEN]:
+    'A aba do Instagram não está visível (outra aba na frente, janela minimizada ou coberta por outras janelas) e a lista não ' +
+    'carrega ao rolar: deixe a aba do Instagram visível, numa janela própria, não minimizada e não coberta.',
+  [ErrorCode.WRONG_PAGE]: 'A aba do Instagram não estava na lista a rolar (um post aberto, outra aba do perfil): feche o que abriu e tente de novo.',
   [ErrorCode.PROFILE_UNAVAILABLE]:
     'O perfil abriu sem os dados e sem o aviso de página inexistente (restrição de idade, bloqueio pelo dono ou outro motivo): ' +
     'confira na aba do Instagram; o código não diz qual.',

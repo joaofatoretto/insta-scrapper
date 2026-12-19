@@ -72,6 +72,7 @@ export const WAIT_CODES: readonly string[] = [
 export const PAUSE_CODES: readonly string[] = [
   ErrorCode.EXTENSION_NOT_CONNECTED, ErrorCode.EXTENSION_DISCONNECTED, ErrorCode.NO_IG_TAB, ErrorCode.NOT_LOGGED_IN,
   ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, ErrorCode.LOCAL_CAP, ErrorCode.BUSY, ErrorCode.ACCOUNT_CHANGED, ErrorCode.ACCOUNT_UNKNOWN,
+  ErrorCode.TAB_HIDDEN,
 ];
 
 /** Código interno de um passo abortado (nunca gravado: o motivo do aborto é que decide o estado). */
@@ -416,6 +417,8 @@ export class JobQueue {
       getMedia: (id) => s.getMedia(id),
       usersByUsername: (u) => s.usersByUsername(u),
       edges: (k, d) => s.edges(k, d),
+      postsByIds: (ids) => s.postsByIds(ids),
+      jobPosts: (id, o) => s.jobPosts(id, o),
     };
     return {
       jobId,

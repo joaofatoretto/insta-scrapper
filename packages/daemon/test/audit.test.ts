@@ -103,20 +103,21 @@ describe('log de auditoria (T5)', () => {
     expect(statSync(auditPath(s.dataDir, localDate(clock.now(), SP))).mode & 0o777).toBe(0o600);
   });
 
-  it('alvo que parece URL, handle ou texto livre é gravado como null; id numérico e tipo de página ficam', () => {
+  it('alvo que parece URL, handle ou texto livre é gravado como null; id numérico, tipo de página e tipo de lista ficam', () => {
     const dir = mkdtempSync(join(tmpdir(), 'insta-audit-test-'));
     dirs.push(dir);
     const clock = new FakeClock();
     const audit = new AuditLog({ dataDir: dir, timeZone: 'UTC', clock });
-    const bad = ['https://www.instagram.com/perfil_inventado/', 'perfil_inventado', '@perfil_inventado', 'olá, tudo bem?', '/p/ABC/', '12 34', ''];
+    const bad = ['https://www.instagram.com/perfil_inventado/', 'perfil_inventado', '@perfil_inventado', 'olá, tudo bem?', '/p/ABC/', '12 34', '', 'profile_grid_x'];
     for (const t of bad) {
       expect(sanitizeTarget(t)).toBeNull();
       expect(audit.write({ event: 'action_granted', class: 'like', target: t })).toBe(true);
     }
     audit.write({ event: 'action_granted', class: 'like', target: '17841400000000001' });
     audit.write({ event: 'action_granted', class: 'page_view', target: 'reel' });
+    audit.write({ event: 'action_granted', class: 'list_scroll', target: 'profile_reels' });
     const got = lines(dir, localDate(clock.now(), 'UTC')).map((l) => l.target);
-    expect(got).toEqual([...bad.map(() => null), '17841400000000001', 'reel']);
+    expect(got).toEqual([...bad.map(() => null), '17841400000000001', 'reel', 'profile_reels']);
     expect(readFileSync(auditPath(dir, localDate(clock.now(), 'UTC')), 'utf8')).not.toMatch(/perfil_inventado|olá|ABC/);
   });
 

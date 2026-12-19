@@ -1,7 +1,7 @@
-// Ajudantes de captura dos jobs de leitura (profile_probe e profile): navegar marcando o buffer da página, esperar uma
-// consulta pelo friendly name, procurar no buffer (consulta em cache do Relay) e normalizar perfil e posts com os parsers de
-// packages/shared/src/ig. Nenhum clique de ação; o navigate passa pelo governador.
-import { ErrorCode, navigateResultSchema, netResponsesResultSchema, netWaitResultSchema } from '@insta/shared';
+// Ajudantes de captura dos jobs de leitura (profile_probe, profile e posts): navegar marcando o buffer da página, esperar
+// uma consulta pelo friendly name, procurar no buffer (consulta em cache do Relay), normalizar perfil e posts com os parsers
+// de packages/shared/src/ig e o que um perfil sem dados quer dizer. Nenhum clique de ação; o navigate passa pelo governador.
+import { ErrorCode, igStatusResultSchema, navigateResultSchema, netResponsesResultSchema, netWaitResultSchema } from '@insta/shared';
 import type { NetEntry } from '@insta/shared';
 import { parseNetEntry } from '@insta/shared/ig';
 import type { Post, User } from '@insta/shared/ig';
@@ -61,10 +61,10 @@ export function profileOf(e: NetEntry | null): { user: User | null; warnings: nu
   return { user: p.result.value, warnings: p.result.warnings.length };
 }
 
-export function postsOf(e: NetEntry | null, kind: 'timeline' | 'clips'): { posts: Post[] | null; warnings: number } {
+export function postsOf(e: NetEntry | null, kind: 'timeline' | 'clips'): { posts: Post[] | null; warnings: number; hasMore: boolean | null } {
   const p = e ? parseNetEntry(e) : null;
-  if (!p || p.kind !== kind) return { posts: null, warnings: 0 };
-  return { posts: p.result.value?.items ?? null, warnings: p.result.warnings.length };
+  if (!p || p.kind !== kind) return { posts: null, warnings: 0, hasMore: null };
+  return { posts: p.result.value?.items ?? null, warnings: p.result.warnings.length, hasMore: p.result.value?.hasMore ?? null };
 }
 
 /**
@@ -78,3 +78,17 @@ export function pageOf(posts: Post[] | null, userId: string): boolean {
 
 /** O perfil lido é o do handle (sem diferença de maiúsculas). */
 export const sameHandle = (u: User | null, handle: string): boolean => u !== null && u.username !== null && u.username.toLowerCase() === handle.toLowerCase();
+
+/** Privado e a conta ativa não segue: a grade não vem. */
+export const closedTo = (u: User): boolean => u.isPrivate === true && u.friendship?.following !== true;
+
+/** Sem a consulta do perfil: a aba diz se é a página de perfil inexistente. Sem aba, sem extensão ou deslogada = o código. */
+export async function missingCode(ctx: StepContext): Promise<string> {
+  const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
+  if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+  if (!st.data.extensionConnected) throw new JobInterrupt(ErrorCode.EXTENSION_NOT_CONNECTED);
+  if (!st.data.tabOpen) throw new JobInterrupt(ErrorCode.NO_IG_TAB);
+  // Deslogada, a página do perfil não traz a consulta: não é um perfil indisponível.
+  if (!st.data.loggedIn) throw new JobInterrupt(ErrorCode.NOT_LOGGED_IN);
+  return st.data.pageNotice === 'unavailable' ? ErrorCode.NOT_FOUND : ErrorCode.PROFILE_UNAVAILABLE;
+}

@@ -89,10 +89,10 @@ async function runJob(t: TestDaemon, params: Params, status = 'done'): Promise<s
 }
 
 describe('tools de job no MCP', () => {
-  it('o servidor lista as tools de job (e get_profile, a única que começa um job: o de leitura), sem nenhuma que mexa no disjuntor', async () => {
+  it('o servidor lista as tools de job (e get_profile e list_posts, as que começam um job: os de leitura), sem nenhuma que mexa no disjuntor', async () => {
     const { mcp } = await setup();
     const names = (await mcp.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile']);
+    expect(names).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts']);
     expect(names.some((n) => /start|probe|breaker|reset/.test(n))).toBe(false);
   });
 

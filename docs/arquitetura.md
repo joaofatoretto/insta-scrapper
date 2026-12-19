@@ -15,7 +15,7 @@ Claude Code ⇄ (stdio) packages/mcp ⇄ (HTTP 127.0.0.1:47822) packages/daemon 
 - `packages/shared`: protocolo (tipos e schemas zod), modelos normalizados (User, Post, Media, Comment) e **os parsers das respostas do Instagram** (`src/ig/`), o único lugar que conhece o formato delas.
 - `packages/daemon`: processo de longa duração. Ponte com a extensão, banco, jobs, governador de ritmo, disjuntor, agendador de envios, downloads e a página de revisão.
 - `packages/mcp`: servidor MCP stdio. Só fala com o daemon por HTTP; sem daemon no ar, erro claro (`rode pnpm daemon`).
-- `packages/extension`: Chrome MV3. Script no main world (captura de rede), content script (navegação, rolagem, ações na tela), service worker (ponte). Seletores só em `src/selectors.ts`.
+- `packages/extension`: Chrome MV3. Script no main world (captura de rede), content script (navegação, rolagem, ações na tela), service worker (ponte). Seletores só em `src/selectors.ts`. Navegar (`navigate`, um `page_view`) e rolar (`scroll`, sessão 2.2, um `list_scroll` por pedido) são métodos do `/rpc` sem tool, usados pelos jobs: ver [tools.md](tools.md#métodos-da-aba-no-rpc-sem-tool).
 
 ## O que muda em relação ao Zap (e por quê)
 1. **Leitura pela rede, não pela tela.** O DOM do Instagram não traz a URL do vídeo (o player usa blob/MSE) nem as métricas completas, e ler a tela custaria tempo e tokens. A extensão navega e rola como pessoa e um script no main world **captura o JSON que a própria página baixa** (`/graphql/query`, `/api/v1/...`). Para o Instagram é igual a um humano navegando. Para consultas avulsas e baratas (um perfil, um post por shortcode) pode haver **chamada direta** aos mesmos endpoints web, com os headers da página, contada no orçamento `direct_call`.

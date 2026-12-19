@@ -1,7 +1,8 @@
 import {
   ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_MAX_PACING_MS, breakerResetParamsSchema, detectBlockInResponse,
   detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
-  navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
+  navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
+  scrollParamsSchema, scrollResultSchema, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
 import type {
@@ -29,7 +30,7 @@ export interface MethodContext {
   /** Fila de jobs (sessão 1.5): start, get, list, cancel, resume, waitForChange. */
   jobs: JobQueue;
   /**
-   * Só nas chamadas de um job: aborta quando o job é cancelado ou pausado. O navigate o passa ao governor.acquire, para
+   * Só nas chamadas de um job: aborta quando o job é cancelado ou pausado. O navigate e o scroll o passam ao governor.acquire, para
    * soltar a espera da pausa humana. Pelo /rpc não há signal (nada muda).
    */
   signal?: AbortSignal;
@@ -199,6 +200,34 @@ const navigate: MethodHandler = async (params, ctx) => {
   }
 };
 
+/**
+ * scroll: conta um list_scroll no governador (espera a pausa humana até SCROLL_MAX_PACING_MS; recusa = o erro do governador,
+ * sem chegar à extensão) e encaminha com prazo maior que o da rolagem (timeoutMs + SCROLL_DAEMON_MARGIN_MS). O alvo
+ * registrado é o tipo de lista (profile_grid, profile_reels), nunca a URL. Uma extensão anterior à 2.2 responde
+ * UNKNOWN_METHOD (a licença fica contada e completada com esse código).
+ */
+const scroll: MethodHandler = async (params, ctx) => {
+  const p = parseParams(scrollParamsSchema, params);
+  if (!p.ok) return p.error;
+  // Sem extensão não há rolagem: não gasta orçamento nem pausa.
+  if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  const grant = await ctx.governor.acquire('list_scroll', {
+    target: p.data.target,
+    maxWaitMs: SCROLL_MAX_PACING_MS,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
+  });
+  if (!grant.ok) return denialResponse(grant);
+  const timeoutMs = (p.data.timeoutMs ?? SCROLL_DEFAULT_TIMEOUT_MS) + SCROLL_DAEMON_MARGIN_MS;
+  let res: RpcResponse | undefined;
+  try {
+    res = await forwardToExtension(Method.scroll, { resultSchema: scrollResultSchema, timeoutMs })(p.data, ctx);
+    return res;
+  } finally {
+    ctx.governor.complete(grant, res ? outcomeOf(res) : ErrorCode.INTERNAL);
+  }
+};
+
 /** limits: uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor (tool ig_limits). Só números e códigos. */
 const limits: MethodHandler = (params, ctx) => {
   const p = parseParams(noParamsSchema, params);
@@ -248,6 +277,8 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     .register(Method.net_wait, netWait)
     // Navegação humana (sessão 1.2, T5): sem tool MCP.
     .register(Method.navigate, navigate)
+    // Rolagem humana (sessão 2.2): sem tool MCP; quem usa é o job de posts.
+    .register(Method.scroll, scroll)
     // Governador e disjuntor (sessão 1.4): limits alimenta a tool ig_limits; breaker_reset é só da CLI do usuário.
     .register(Method.limits, limits)
     .register(Method.breaker_status, breakerStatus)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CLOSE_AUTH_FAILED, CLOSE_REPLACED, CLOSE_VERSION_MISMATCH, DEFAULT_PORT, EXTENSION_ID, EXTENSION_ID_PATTERN, ErrorCode,
   Method, PROTOCOL_VERSION, WS_PATH, healthResponseSchema, igStatusResultSchema, igTabStatusSchema, isErrorCode,
-  isMethodName, noParamsSchema, parseDaemonMessage, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
+  isMethodName, noParamsSchema, parseDaemonMessage, scrollParamsSchema, scrollResultSchema, SCROLL_TARGETS, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
   rpcErr, rpcOk, rpcRequestSchema, rpcResponseSchema,
 } from '../src/index';
 
@@ -131,6 +131,28 @@ describe('métodos', () => {
     // block: só código e origem conhecidos; o resultado para o MCP não o leva.
     expect(igTabStatusSchema.parse({ ...tab, block: { code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen' } }).block).toEqual({ code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen' });
     expect(igTabStatusSchema.safeParse({ ...tab, block: { code: 'QUALQUER', source: 'screen' } }).success).toBe(false);
+  });
+  it('scroll: alvo é o tipo de lista (nunca URL), 1 a 3 passos, prazo até 30 s; resultado com pageId e números', () => {
+    expect(Method.scroll).toBe('scroll');
+    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels']);
+    expect(scrollParamsSchema.parse({ target: 'profile_grid' })).toEqual({ target: 'profile_grid' });
+    expect(scrollParamsSchema.safeParse({ target: 'profile_reels', steps: 3, timeoutMs: 30_000 }).success).toBe(true);
+    for (const bad of [
+      {}, { target: 'feed' }, { target: 'https://www.instagram.com/conta_exemplo/' }, { target: 'profile_grid', steps: 0 },
+      { target: 'profile_grid', steps: 4 }, { target: 'profile_grid', steps: 2.5 }, { target: 'profile_grid', timeoutMs: 0 },
+      { target: 'profile_grid', timeoutMs: 30_001 }, { target: 'profile_grid', extra: 1 },
+    ]) {
+      expect(scrollParamsSchema.safeParse(bad).success).toBe(false);
+    }
+    const ok = { pageId: 'a'.repeat(32), moved: 840, atBottom: false, visible: true, steps: 1, ms: 1_200 };
+    expect(scrollResultSchema.parse({ ...ok, extra: 'x' })).toEqual(ok);
+    expect(scrollResultSchema.safeParse({ ...ok, moved: -120 }).success).toBe(true);
+    for (const bad of [
+      { ...ok, pageId: 'x' }, { ...ok, moved: 1.5 }, { ...ok, atBottom: 'sim' }, { ...ok, visible: undefined }, { ...ok, steps: 4 },
+      { ...ok, steps: -1 }, { ...ok, ms: -1 },
+    ]) {
+      expect(scrollResultSchema.safeParse(bad).success).toBe(false);
+    }
   });
   it('reload_extension', () => {
     expect(reloadExtensionResultSchema.safeParse({ reloading: true }).success).toBe(true);
