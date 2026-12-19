@@ -80,3 +80,12 @@ Subcoordenador da sessão (execução autônoma). Contratos em `packages/shared`
 1. Troca de conta: troque você mesmo para a outra conta no Chrome (ou entre nela uma vez marcando "Salvar informações de login", para o menu passar a listar as duas). Depois, com o daemon no ar: `ig_status` deve mostrar a outra conta, e `resume_job` do job `1f6ede51-c6e4-40eb-b7be-3d32c74fcb9e` deve pausá-lo com `ACCOUNT_CHANGED` (e o `get_job` dar a dica de voltar à conta). Volte para a conta inicial e o mesmo `resume_job` o leva até o fim.
 2. A aba do Instagram ficou no seu próprio perfil; pode fechar. Nada mudou nas contas: nenhuma mensagem, seguida, curtida ou comentário.
 3. A extensão no Chrome já está na versão desta sessão (`deploy:win` feito); o banco local está na versão 2.
+
+### 2026-12-18 — Claude (coordenador da execução 2)
+
+#### Revisão do coordenador
+- T1 a T4 marcadas e conferidas no que mudou: leitura do embutido (`extension/src/embedded-page.ts` e `shared/src/ig/embedded.ts`, uma vez por carga, tetos por bloco, página e corpo, só origem e caminho na URL, nada em log), conta ativa (cookie `ds_user_id` mais link Perfil, conferida com `data.viewer`), migração 2 com `accounts` e `read_by`, pausa `ACCOUNT_CHANGED` e `ACCOUNT_UNKNOWN` na fila.
+- Rodei de novo na raiz: `pnpm -r build` ok; `pnpm -r typecheck` ok nos 4 pacotes; `pnpm -r test` 708 verdes (shared 162, extension 315, daemon 198, mcp 33); no daemon, `-t conta` 19 verdes e `-t embutido` 2 verdes.
+- Sem logs com conta ou handle no daemon e na extensão; nenhum handle do usuário nos pacotes e docs; nenhum daemon ficou no ar.
+- T5 fica aberta: a leitura pela URL e o `ig_status` com a conta passaram ao vivo, mas a troca de conta não foi possível sem senha (a segunda conta não está salva neste Chrome). O usuário autorizou trocar pelo Playwright; as três entradas levaram ao formulário de login ou à tela de informações da conta. Depende do usuário: entrar uma vez na outra conta com "Salvar informações de login" e depois rodar `resume_job` no job pausado indicado acima.
+- Aceita por mim para esta execução com a T5 pendente; continua em `review`. Commit local.
