@@ -14,7 +14,8 @@ export function createMcpServer(client: DaemonClient): McpServer {
     {
       description:
         'Estado da ponte com o Instagram: se a extensão do Chrome está conectada ao daemon local, se há aba de www.instagram.com aberta, ' +
-        'se está logada, a URL atual, se a aba está visível (ativa numa janela não minimizada) e o disjuntor (aberto por um sinal de ' +
+        'se está logada, a URL atual, se a aba está visível (ativa numa janela não minimizada), a conta do Instagram ativa na aba ' +
+        '(account: id e handle; null com o motivo em accountReason quando não deu para ler) e o disjuntor (aberto por um sinal de ' +
         'bloqueio do Instagram: código, origem e até quando; aberto = parar tudo). Não lê nem devolve conteúdo da página. ' +
         'Erros vêm com código (DAEMON_DOWN, NO_TOKEN, NO_IG_TAB...) e o que fazer.',
     },
@@ -31,13 +32,13 @@ export function createMcpServer(client: DaemonClient): McpServer {
     },
     () => igLimitsHandler(client),
   );
-  // Jobs (sessão 1.5): só leitura do banco e da fila. Nenhuma tool começa job (profile_probe é diagnóstico, pelo /rpc).
+  // Jobs (sessão 1.5): só leitura do banco e da fila. Nenhuma tool começa job (profile_probe e media_probe são diagnóstico, pelo /rpc).
   server.registerTool(
     'get_job',
     {
       description:
         'Um job do daemon (tarefa longa que roda em passos): status (queued, running, waiting, paused, done, failed, cancelled), ' +
-        'motivo da pausa e código, quando volta (retry_at), progresso, resumo com contagens, contagem de itens por tipo, uma amostra ' +
+        'motivo da pausa e código, a conta do Instagram com que roda (account), quando volta (retry_at), progresso, resumo com contagens, contagem de itens por tipo, uma amostra ' +
         'limitada dos itens (ids e campos curtos; legenda e bio só se pedidas em fields, cortadas) e o caminho do arquivo com o ' +
         'resultado inteiro (esse arquivo também traz dado do Instagram, não confiável). wait_s (até ' + JOB_WAIT_MAX_S + ' s) espera o job mudar antes de responder, para não consultar em seguida. Só lê o ' +
         'banco local; não toca no Instagram. Textos do Instagram vêm marcados como não confiáveis. Erros com código (NOT_FOUND, ' +
@@ -70,7 +71,8 @@ export function createMcpServer(client: DaemonClient): McpServer {
     'resume_job',
     {
       description:
-        'Retoma um job pausado (disjuntor, daemon reiniciado, extensão ou aba faltando) do ponto salvo; ele volta para a fila. ' +
+        'Retoma um job pausado (disjuntor, daemon reiniciado, extensão ou aba faltando, troca de conta) do ponto salvo; ele volta ' +
+        'para a fila e confere a conta ativa de novo (ainda outra conta = pausa outra vez com ACCOUNT_CHANGED). ' +
         'Recusa com BLOCKED enquanto o disjuntor estiver aberto: nesse caso, pare e espere o prazo. Muda só a fila; as ações do ' +
         'job continuam passando pelo governador de ritmo.',
       inputSchema: MCP_JOB_TOOL_INPUTS.resume_job,

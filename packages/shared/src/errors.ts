@@ -26,6 +26,11 @@ export const ErrorCode = {
   CONTENT_SCRIPT_UNAVAILABLE: 'CONTENT_SCRIPT_UNAVAILABLE',
   /** A extensão respondeu fora do formato esperado. */
   INVALID_RESPONSE: 'INVALID_RESPONSE',
+  // Conta ativa (sessão 1.6)
+  /** A conta ativa na aba não é a conta com que o job começou (troca de conta no meio): o job pausa. */
+  ACCOUNT_CHANGED: 'ACCOUNT_CHANGED',
+  /** Logada, mas a conta ativa não pôde ser lida (sem id ou data.viewer divergente): o job pausa. */
+  ACCOUNT_UNKNOWN: 'ACCOUNT_UNKNOWN',
   // Ponte daemon ⇄ extensão
   TIMEOUT: 'TIMEOUT',
   EXTENSION_NOT_CONNECTED: 'EXTENSION_NOT_CONNECTED',

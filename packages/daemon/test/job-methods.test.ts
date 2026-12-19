@@ -3,7 +3,7 @@ import { ErrorCode, Method } from '@insta/shared';
 import type { Post, User } from '@insta/shared/ig';
 import { JobInterrupt } from '../src/index';
 import type { JobType } from '../src/index';
-import { rpcCall, startTestDaemon } from '../src/testing';
+import { TEST_ACCOUNT, connectFakeExtension, fakeTabStatus, rpcCall, startTestDaemon } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +51,13 @@ function seedType(state: { release?: () => void; pause?: boolean }): JobType<{ s
 }
 
 let td: TestDaemon | undefined;
+
+/** Daemon de teste com a extensão simulada respondendo ig_status (a fila confere a conta antes e depois de cada passo). */
+async function startWithTab(state: { release?: () => void; pause?: boolean }): Promise<TestDaemon> {
+  const t = await startTestDaemon({ jobTypes: [seedType(state)] });
+  await connectFakeExtension(t.port, { token: t.token, handlers: { ig_status: () => fakeTabStatus() } });
+  return t;
+}
 afterEach(async () => {
   await td?.close();
   td = undefined;
@@ -67,7 +74,7 @@ async function until(cond: () => boolean): Promise<void> {
 describe('job_* pelo /rpc', () => {
   it('job_start: cria o job; tipo desconhecido ou params inválidos do profile_probe = 400', async () => {
     const state: { release?: () => void } = {};
-    td = await startTestDaemon({ jobTypes: [seedType(state)] });
+    td = await startWithTab(state);
     const ok = await rpcCall(td.port, td.token, Method.job_start, { type: 'semente', params: { steps: 2 } });
     expect(ok.status).toBe(200);
     expect(ok.json.result.job).toMatchObject({ type: 'semente', status: expect.stringMatching(/queued|running/), rev: expect.any(Number) });
@@ -87,7 +94,7 @@ describe('job_* pelo /rpc', () => {
 
   it('job_get: status, progresso, resumo, contagens e amostra curta; legenda e bio só com fields; NOT_FOUND e id inválido', async () => {
     const state: { release?: () => void } = {};
-    td = await startTestDaemon({ jobTypes: [seedType(state)] });
+    td = await startWithTab(state);
     const id = (await rpcCall(td.port, td.token, Method.job_start, { type: 'semente', params: { steps: 1 } })).json.result.job.id;
     await until(() => td!.daemon.jobs.get(id)?.status === 'done');
     const r = await rpcCall(td.port, td.token, Method.job_get, { id });
@@ -119,7 +126,7 @@ describe('job_* pelo /rpc', () => {
 
   it('job_get com wait_s volta cedo quando o job muda', async () => {
     const state: { release?: () => void } = {};
-    td = await startTestDaemon({ jobTypes: [seedType(state)] });
+    td = await startWithTab(state);
     const id = (await rpcCall(td.port, td.token, Method.job_start, { type: 'semente', params: { steps: 2 } })).json.result.job.id;
     await until(() => state.release !== undefined);
     const before = td.daemon.jobs.get(id)!;
@@ -135,7 +142,7 @@ describe('job_* pelo /rpc', () => {
 
   it('job_get com wait_s volta no prazo sem mudança; rev antigo ou job terminado voltam na hora', async () => {
     const state: { release?: () => void; pause?: boolean } = { pause: true };
-    td = await startTestDaemon({ jobTypes: [seedType(state)] });
+    td = await startWithTab(state);
     const id = (await rpcCall(td.port, td.token, Method.job_start, { type: 'semente', params: { steps: 3 } })).json.result.job.id;
     await until(() => td!.daemon.jobs.get(id)?.status === 'paused');
     const rev = td.daemon.jobs.get(id)!.rev;
@@ -156,7 +163,7 @@ describe('job_* pelo /rpc', () => {
 
   it('job_list: mais novos primeiro, filtro por status, limit com more e fields', async () => {
     const state: { release?: () => void; pause?: boolean } = { pause: true };
-    td = await startTestDaemon({ jobTypes: [seedType(state)] });
+    td = await startWithTab(state);
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) {
       ids.push((await rpcCall(td.port, td.token, Method.job_start, { type: 'semente', params: { steps: 1 } })).json.result.job.id);
@@ -168,9 +175,8 @@ describe('job_* pelo /rpc', () => {
     expect(all.json.result.jobs.map((j: { id: string }) => j.id)).toEqual([...ids].reverse());
     expect(all.json.result.jobs[0]).toEqual({
       id: ids[2], type: 'semente', status: 'done', rev: expect.any(Number), pauseReason: null, errorCode: null, retryAt: null,
-      progress: { done: 1, total: 1, unit: 'passos' },
-    });
-    const two = await rpcCall(td.port, td.token, Method.job_list, { limit: 2, fields: ['counts', 'times'] });
+      account: { id: TEST_ACCOUNT.id, handle: TEST_ACCOUNT.handle }, progress: { done: 1, total: 1, unit: 'passos' },
+    });    const two = await rpcCall(td.port, td.token, Method.job_list, { limit: 2, fields: ['counts', 'times'] });
     expect(two.json.result.more).toBe(true);
     expect(two.json.result.jobs).toHaveLength(2);
     expect(two.json.result.jobs[0]).toMatchObject({ counts: { users: 1, posts: 2 }, createdAt: expect.any(Number) });
@@ -184,7 +190,7 @@ describe('job_* pelo /rpc', () => {
 
   it('job_cancel e job_resume: NOT_FOUND, BAD_REQUEST fora do status e BLOCKED com o disjuntor aberto (com retryAt)', async () => {
     const state: { release?: () => void; pause?: boolean } = { pause: true };
-    td = await startTestDaemon({ jobTypes: [seedType(state)] });
+    td = await startWithTab(state);
     for (const m of [Method.job_cancel, Method.job_resume]) {
       expect((await rpcCall(td.port, td.token, m, { id: MISSING })).json.error.code).toBe(ErrorCode.NOT_FOUND);
       expect((await rpcCall(td.port, td.token, m, { id: 'x' })).status).toBe(400);

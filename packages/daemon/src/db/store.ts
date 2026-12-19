@@ -3,6 +3,7 @@
 // chega null nunca apaga um valor já conhecido (COALESCE): respostas diferentes trazem subconjuntos diferentes. Limite
 // disso: um valor que o Instagram REMOVEU (bio apagada, legenda tirada, link externo removido) chega como null e o valor
 // antigo fica no banco até chegar outro não nulo. Strings vazias contam como valor e substituem.
+import { IG_HANDLE_PATTERN, IG_USER_ID_PATTERN } from '@insta/shared';
 import type { Media, Post, User } from '@insta/shared/ig';
 import type { AuditRecord } from '../audit';
 import type { Clock } from '../governor/clock';
@@ -39,6 +40,8 @@ export interface UserRow {
   profile_pic_url: string | null;
   first_seen_at: number;
   updated_at: number;
+  /** Conta do Instagram (accounts.id) que leu a linha por último; null = desconhecida (antes da 1.6 ou extensão antiga). */
+  read_by: string | null;
 }
 
 export interface PostRow {
@@ -55,6 +58,7 @@ export interface PostRow {
   view_count: number | null;
   first_seen_at: number;
   updated_at: number;
+  read_by: string | null;
 }
 
 export interface MediaRow {
@@ -76,6 +80,17 @@ export interface EdgeRow {
   first_seen_at: number;
   last_seen_at: number;
   source_job_id: string | null;
+  read_by: string | null;
+}
+
+/** Uma conta do Instagram logada no Chrome do usuário (sessão 1.6). Dado local: só no banco e na resposta das tools. */
+export interface AccountRow {
+  /** ds_user_id. */
+  id: string;
+  /** Handle lido na barra lateral; null = nunca lido. */
+  username: string | null;
+  first_seen_at: number;
+  last_seen_at: number;
 }
 
 export interface JobItemRow {
@@ -101,6 +116,7 @@ interface JobDbRow {
   started_at: number | null;
   updated_at: number;
   finished_at: number | null;
+  account_id: string | null;
 }
 
 /** Campos de um job que a fila muda. undefined = não mexe; null = limpa. */
@@ -115,6 +131,8 @@ export interface JobPatch {
   resultPath?: string | null;
   startedAt?: number | null;
   finishedAt?: number | null;
+  /** Conta do Instagram do job (accounts.id), gravada no primeiro passo. */
+  accountId?: string | null;
 }
 
 const JOB_COLUMNS: Record<keyof JobPatch, string> = {
@@ -128,6 +146,7 @@ const JOB_COLUMNS: Record<keyof JobPatch, string> = {
   resultPath: 'result_path',
   startedAt: 'started_at',
   finishedAt: 'finished_at',
+  accountId: 'account_id',
 };
 const JSON_FIELDS = new Set<keyof JobPatch>(['cursor', 'progress', 'summary']);
 
@@ -158,6 +177,7 @@ function toJob(r: JobDbRow): JobRecord {
     startedAt: r.started_at,
     updatedAt: r.updated_at,
     finishedAt: r.finished_at,
+    accountId: r.account_id,
   };
 }
 
@@ -208,15 +228,18 @@ export class Store {
 
   // Instagram ----------------------------------------------------------------------------------------------------------
 
-  /** Grava ou atualiza um usuário pelo id. Sem id válido = não grava (null). Devolve o id. */
-  upsertUser(u: User): string | null {
+  /**
+   * Grava ou atualiza um usuário pelo id. Sem id válido = não grava (null). Devolve o id. readBy = a conta do Instagram
+   * que leu (accounts.id, já gravada); null não apaga a conta que leu antes.
+   */
+  upsertUser(u: User, readBy: string | null = null): string | null {
     const id = u.id;
     if (id === null || !USER_ID_PATTERN.test(id)) return null;
     const now = this.#clock.now();
     this.#run(
       `INSERT INTO users (id, username, full_name, biography, follower_count, following_count, media_count, is_private, is_verified,
-         is_business, category, external_url, profile_pic_url, first_seen_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         is_business, category, external_url, profile_pic_url, first_seen_at, updated_at, read_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          username = COALESCE(excluded.username, users.username),
          full_name = COALESCE(excluded.full_name, users.full_name),
@@ -230,29 +253,32 @@ export class Store {
          category = COALESCE(excluded.category, users.category),
          external_url = COALESCE(excluded.external_url, users.external_url),
          profile_pic_url = COALESCE(excluded.profile_pic_url, users.profile_pic_url),
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         read_by = COALESCE(excluded.read_by, users.read_by)`,
       id, str(u.username), str(u.fullName), str(u.biography), int(u.followerCount), int(u.followingCount), int(u.mediaCount),
       bool(u.isPrivate), bool(u.isVerified), bool(u.isBusiness), str(u.category), str(u.externalUrl), str(u.profilePicUrl), now, now,
+      readBy,
     );
     return id;
   }
 
   /**
    * Grava ou atualiza um post e suas mídias. O dono é gravado antes (desconhecido = vira um usuário só com o que veio).
-   * Sem id válido = não grava (null). Shortcode que estava em outro id passa para este (o antigo fica sem).
+   * Sem id válido = não grava (null). Shortcode que estava em outro id passa para este (o antigo fica sem). readBy vale
+   * para o post e o dono (como em upsertUser).
    */
-  upsertPost(p: Post): string | null {
+  upsertPost(p: Post, readBy: string | null = null): string | null {
     const id = p.id;
     if (id === null || !POST_ID_PATTERN.test(id)) return null;
     return this.#db.transaction(() => {
       const now = this.#clock.now();
-      const ownerId = p.owner ? this.upsertUser(p.owner) : null;
+      const ownerId = p.owner ? this.upsertUser(p.owner, readBy) : null;
       const shortcode = p.shortcode !== null && SHORTCODE_PATTERN.test(p.shortcode) ? p.shortcode : null;
       if (shortcode !== null) this.#run('UPDATE posts SET shortcode = NULL WHERE shortcode = ? AND id <> ?', shortcode, id);
       this.#run(
         `INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count,
-           view_count, first_seen_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           view_count, first_seen_at, updated_at, read_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            shortcode = COALESCE(excluded.shortcode, posts.shortcode),
            owner_id = COALESCE(excluded.owner_id, posts.owner_id),
@@ -264,9 +290,10 @@ export class Store {
            comment_count = COALESCE(excluded.comment_count, posts.comment_count),
            play_count = COALESCE(excluded.play_count, posts.play_count),
            view_count = COALESCE(excluded.view_count, posts.view_count),
-           updated_at = excluded.updated_at`,
+           updated_at = excluded.updated_at,
+           read_by = COALESCE(excluded.read_by, posts.read_by)`,
         id, shortcode, ownerId, str(p.media.kind), str(p.productType), str(p.caption), int(p.takenAt), int(p.likeCount),
-        int(p.commentCount), int(p.playCount), int(p.viewCount), now, now,
+        int(p.commentCount), int(p.playCount), int(p.viewCount), now, now, readBy,
       );
       const rows = mediaRowsOf(p);
       for (const m of rows) {
@@ -291,18 +318,44 @@ export class Store {
     });
   }
 
-  /** Aresta (curtiu/comentou: usuário → post; segue: usuário → usuário). Repetida só atualiza last_seen_at. */
-  addEdge(kind: EdgeKind, srcId: string, dstId: string, sourceJobId: string | null = null): boolean {
+  /**
+   * Aresta (curtiu/comentou: usuário → post; segue: usuário → usuário). Repetida só atualiza last_seen_at (e read_by, se
+   * a conta que leu agora é conhecida).
+   */
+  addEdge(kind: EdgeKind, srcId: string, dstId: string, sourceJobId: string | null = null, readBy: string | null = null): boolean {
     if (!['liked', 'commented', 'follows'].includes(kind) || !USER_ID_PATTERN.test(srcId)) return false;
     if (!(kind === 'follows' ? USER_ID_PATTERN : POST_ID_PATTERN).test(dstId)) return false;
     const now = this.#clock.now();
     this.#run(
-      `INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id, read_by) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (kind, src_id, dst_id) DO UPDATE SET last_seen_at = excluded.last_seen_at,
-         source_job_id = COALESCE(edges.source_job_id, excluded.source_job_id)`,
-      kind, srcId, dstId, now, now, sourceJobId,
+         source_job_id = COALESCE(edges.source_job_id, excluded.source_job_id),
+         read_by = COALESCE(excluded.read_by, edges.read_by)`,
+      kind, srcId, dstId, now, now, sourceJobId, readBy,
     );
     return true;
+  }
+
+  // Contas do Instagram (sessão 1.6) --------------------------------------------------------------------------------------
+
+  /**
+   * Grava ou atualiza a conta ativa vista agora (last_seen_at). Handle null não apaga o handle já conhecido. Id ou handle
+   * fora do formato = não grava (null). Devolve o id.
+   */
+  upsertAccount(id: string, handle: string | null): string | null {
+    if (!IG_USER_ID_PATTERN.test(id)) return null;
+    if (handle !== null && !IG_HANDLE_PATTERN.test(handle)) return null;
+    const now = this.#clock.now();
+    this.#run(
+      `INSERT INTO accounts (id, username, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET username = COALESCE(excluded.username, accounts.username), last_seen_at = excluded.last_seen_at`,
+      id, handle, now, now,
+    );
+    return id;
+  }
+
+  getAccount(id: string): AccountRow | null {
+    return this.#get<AccountRow>('SELECT * FROM accounts WHERE id = ?', id) ?? null;
   }
 
   getUser(id: string): UserRow | null {

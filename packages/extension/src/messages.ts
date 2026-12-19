@@ -1,7 +1,11 @@
 // Mensagens internas da extensão (service worker, content script e página de opções).
 // Sem zod: este arquivo entra no content script.
-import { NET_BATCH_MAX_BYTES, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN } from '@insta/shared/constants';
-import type { NetFilter } from '@insta/shared';
+import {
+  ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_BATCH_MAX_BYTES, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS,
+  PAGE_ID_PATTERN,
+} from '@insta/shared/constants';
+import type { AccountReason } from '@insta/shared/constants';
+import type { ActiveAccount, NetFilter } from '@insta/shared';
 import { isBlockCode, isBlockSource } from '@insta/shared/block';
 import type { BlockCode, BlockSource } from '@insta/shared/block';
 import { parseNetFilter } from './net-validate';
@@ -25,12 +29,33 @@ export const BLOCK_SIGNAL = 'insta:blockSignal';
 /** Alarme que acorda o service worker para reconectar (setTimeout não acorda um worker parado). */
 export const RECONNECT_ALARM = 'insta-reconnect';
 
-/** Resposta do content script a CONTENT_STATUS: dois fatos e, se houver, um sinal de bloqueio; nenhum conteúdo da página. */
+/**
+ * Resposta do content script a CONTENT_STATUS: dois fatos, se houver um sinal de bloqueio e, desde a sessão 1.6, a conta
+ * ativa; nenhum conteúdo da página. O id e o handle da conta são dado local: nunca em log.
+ */
 export interface ContentStatus {
   loggedIn: boolean;
   visibility: 'visible' | 'hidden';
   /** Sinal de bloqueio visto agora na página (URL em /challenge/ ou aviso na tela). */
   block?: { code: BlockCode; source: BlockSource };
+  /** Conta ativa lida agora; null = não legível (motivo em accountReason). Ausente = content script anterior à 1.6. */
+  account?: ActiveAccount | null;
+  /** Por que account é null, ou por que account.handle é null. */
+  accountReason?: AccountReason;
+}
+
+/** Conta { id, handle, viewerChecked } válida (só esses campos), ou null. */
+export function parseAccountFields(raw: unknown): ActiveAccount | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { id, handle, viewerChecked } = raw as { id?: unknown; handle?: unknown; viewerChecked?: unknown };
+  if (typeof id !== 'string' || !IG_USER_ID_PATTERN.test(id)) return null;
+  if (handle !== null && (typeof handle !== 'string' || !IG_HANDLE_PATTERN.test(handle))) return null;
+  if (typeof viewerChecked !== 'boolean') return null;
+  return { id, handle, viewerChecked };
+}
+
+function isAccountReason(v: unknown): v is AccountReason {
+  return typeof v === 'string' && (ACCOUNT_REASONS as readonly string[]).includes(v);
 }
 
 /** Sinal de bloqueio { code, source } válido, ou null. */
@@ -40,14 +65,31 @@ export function parseBlockFields(raw: unknown): { code: BlockCode; source: Block
   return isBlockCode(code) && isBlockSource(source) ? { code, source } : null;
 }
 
-/** Valida a resposta do content script; null se vier fora do formato. Campos extras são descartados (e um block inválido). */
+/**
+ * Valida a resposta do content script; null se vier fora do formato. Campos extras são descartados (e um block inválido).
+ * Conta: ausente fica ausente (content script anterior à 1.6); presente e fora do formato vira null (conta não legível, o
+ * lado seguro: o job pausa em vez de seguir sem conferir); accountReason fora da lista é descartado.
+ */
 export function parseContentStatus(raw: unknown): ContentStatus | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { loggedIn, visibility, block } = raw as { loggedIn?: unknown; visibility?: unknown; block?: unknown };
+  const { loggedIn, visibility, block, account, accountReason } = raw as {
+    loggedIn?: unknown;
+    visibility?: unknown;
+    block?: unknown;
+    account?: unknown;
+    accountReason?: unknown;
+  };
   if (typeof loggedIn !== 'boolean') return null;
   if (visibility !== 'visible' && visibility !== 'hidden') return null;
   const b = parseBlockFields(block);
-  return { loggedIn, visibility, ...(b ? { block: b } : {}) };
+  const hasAccount = Object.hasOwn(raw, 'account') && account !== undefined;
+  return {
+    loggedIn,
+    visibility,
+    ...(b ? { block: b } : {}),
+    ...(hasAccount ? { account: parseAccountFields(account) } : {}),
+    ...(hasAccount && isAccountReason(accountReason) ? { accountReason } : {}),
+  };
 }
 
 export interface BlockSignalRequest {

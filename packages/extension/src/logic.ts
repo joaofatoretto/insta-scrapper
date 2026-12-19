@@ -67,6 +67,9 @@ export async function igStatus(api: BrowserApi, opts: IgStatusOptions = {}): Pro
     url: protocolUrl(sel.tab.tab.url),
     visible: frontmost(sel.tab) && sel.status.visibility === 'visible',
     ...(block ? { block } : {}),
+    // Conta ativa (sessão 1.6): só repassada (nunca para log). Ausente = content script anterior à 1.6.
+    ...(sel.status.account !== undefined ? { account: sel.status.account } : {}),
+    ...(sel.status.accountReason !== undefined ? { accountReason: sel.status.accountReason } : {}),
   });
   if (!parsed.success) return { ok: false, error: { code: ErrorCode.INVALID_RESPONSE, message: 'Estado da aba fora do formato.' } };
   return { ok: true, result: parsed.data };

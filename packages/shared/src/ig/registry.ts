@@ -7,7 +7,10 @@ import {
   parseChildComments, parseClipsFeed, parseComments, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
   parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
 } from './parsers';
+import { IG_DATA_KEYS } from './embedded';
 import { type ParseResult, isObj } from './read';
+
+export { IG_DATA_KEYS };
 
 /** O que cada tipo de resposta vira. */
 export interface IgResults {
@@ -62,16 +65,6 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   PolarisPostLikedByListDialogQuery: 'likers',
 };
 
-/** Chave de data.* que identifica a resposta quando falta o friendly name (e no JSON embutido no HTML). */
-export const IG_DATA_KEYS: Readonly<Record<string, IgKind>> = {
-  xdt_api__v1__feed__user_timeline_graphql_connection: 'timeline',
-  xdt_api__v1__media__shortcode__web_info: 'mediaInfo',
-  xdt_api__v1__clips__home__connection_v2: 'clipsFeed',
-  xdt_fbsearch__top_serp_graphql: 'keywordSearch',
-  xdt_api__v1__fbsearch__topsearch_connection: 'topSearch',
-  xig_user_by_igid_v2: 'hoverCard',
-};
-
 /** Caminhos REST (já redigidos por endpointOf, sem a query) e o tipo de cada um. */
 const REST: readonly (readonly [RegExp, IgKind])[] = [
   [/^\/api\/v1\/media\/:(id|seg)\/comments\/$/, 'comments'],
@@ -113,8 +106,13 @@ export function parseAs<K extends IgKind>(kind: K, json: unknown): { kind: K; re
 /**
  * Resposta capturada → resultado do parser certo. null = resposta que nenhum parser conhece (ruído).
  * GraphQL sem friendly name conhecido: tenta a chave de data. Corpo que não é JSON: value null e aviso. Nunca lança.
+ * Entrada embedded (JSON embutido no HTML, sessão 1.6): o corpo é { data } e vai a parseEmbedded (mesma forma da resposta
+ * GraphQL equivalente; o URL é o da página, não o de uma API).
  */
-export function parseNetEntry(entry: Pick<NetEntry, 'url' | 'body'> & { friendlyName?: string | undefined }): IgParsed | null {
+export function parseNetEntry(
+  entry: Pick<NetEntry, 'url' | 'body'> & { friendlyName?: string | undefined; kind?: NetEntry['kind'] | undefined },
+): IgParsed | null {
+  if (entry.kind === 'embedded') return parseEmbeddedEntry(entry.body);
   let kind = igKindOf(entry);
   const isGraphql = GRAPHQL_PATHS.has(pathOf(entry.url));
   if (kind === null && !isGraphql) return null;
@@ -131,6 +129,17 @@ export function parseNetEntry(entry: Pick<NetEntry, 'url' | 'body'> & { friendly
   }
   if (kind === null) kind = kindOfData(isObj(json) ? json['data'] : undefined);
   return kind === null ? null : (parseAs(kind, json) as IgParsed);
+}
+
+/** Corpo de uma entrada embedded ({ data }) → parseEmbedded. Corpo ilegível ou sem chave conhecida = null. Nunca lança. */
+function parseEmbeddedEntry(body: string): IgParsed | null {
+  try {
+    const parsed = parseCapturedBody(body);
+    if (parsed.format !== 'json' || !isObj(parsed.value)) return null;
+    return parseEmbedded(parsed.value['data']);
+  } catch {
+    return null;
+  }
 }
 
 /**

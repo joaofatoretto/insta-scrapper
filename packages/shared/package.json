@@ -11,6 +11,8 @@
     "./constants": "./src/constants.ts",
     "./navigation": "./src/navigation.ts",
     "./ig": "./src/ig/index.ts",
+    "./ig/embedded": "./src/ig/embedded.ts",
+    "./ig/viewer": "./src/ig/viewer.ts",
     "./actions": "./src/actions.ts",
     "./pause": "./src/pause.ts",
     "./block": "./src/block.ts"

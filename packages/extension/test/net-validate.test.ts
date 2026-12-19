@@ -47,6 +47,8 @@ describe('validateCapturedResponse (validador estrito do content script)', () =>
     ['corpo não texto', { ...GOOD, body: { a: 1 } }],
     ['corpo grande', { ...GOOD, body: 'x'.repeat(2 * 1024 * 1024 + 1) }],
     ['sem corpo', { ...GOOD, body: undefined }],
+    // O main world nunca pode criar uma entrada embedded (só o content script lê o HTML).
+    ['kind embedded vindo do main world', { ...GOOD, kind: 'embedded' }],
   ];
   it.each(bad)('recusa: %s', (_name, raw) => {
     expect(validateCapturedResponse(raw, ORIGIN)).toBeNull();
@@ -58,6 +60,11 @@ describe('validateCapturedResponse (validador estrito do content script)', () =>
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue;
       // Chave desconhecida: o schema do daemon só a descarta; o validador do content script recusa.
       if (name === 'chave desconhecida') continue;
+      // embedded é válido no protocolo (o content script o cria); só o canal do main world o recusa.
+      if (name === 'kind embedded vindo do main world') {
+        expect(netEntrySchema.safeParse({ seq: 1, ...raw }).success).toBe(true);
+        continue;
+      }
       expect(netEntrySchema.safeParse({ seq: 1, ...raw }).success, name).toBe(false);
     }
   });
@@ -70,6 +77,8 @@ describe('parseNetFilter', () => {
     { pathRegex: '^/graphql/query$' },
     { docId: '123' },
     { friendlyName: 'Q', method: 'post', kind: 'fetch' },
+    { kind: 'embedded' },
+    { kind: 'embedded', path: '/p/' },
   ];
   const bad: unknown[] = [
     null,
@@ -83,6 +92,8 @@ describe('parseNetFilter', () => {
     { friendlyName: 1 },
     { method: 'GET1' },
     { kind: 'ws' },
+    { kind: 'EMBEDDED' },
+    { kind: 1 },
     { outro: 1 },
   ];
   it('aceita e rejeita os mesmos filtros que o netFilterSchema; method em maiúsculas', () => {
@@ -102,6 +113,8 @@ describe('parseNetFilter', () => {
     expect(compileFilter({ path: '/graphql/' })(e)).toBe(true);
     expect(compileFilter({ path: '/graphql/query', docId: '1234567890', friendlyName: 'InventadaQuery', method: 'POST', kind: 'xhr' })(e)).toBe(true);
     expect(compileFilter({ path: '/graphql/query', kind: 'fetch' })(e)).toBe(false);
+    expect(compileFilter({ kind: 'embedded' })(e)).toBe(false);
+    expect(compileFilter({ kind: 'embedded', path: '/p/' })({ ...e, kind: 'embedded', url: ORIGIN + '/p/EXEMPLO05/' })).toBe(true);
     expect(compileFilter({ docId: '1' })(e)).toBe(false);
     // A regex testa só o pathname (a query string não conta).
     expect(compileFilter({ pathRegex: '^/graphql/query$' })(e)).toBe(true);

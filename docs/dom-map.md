@@ -13,11 +13,13 @@ Os controles da interface que a extensão precisa achar para ler e agir, com o s
 - **Status.** `observado` (visto como descrito), `parcial` (visto, mas faltou um detalhe, dito na linha) ou `hipotese` (nunca visto).
 - **Só achar.** `selectors.ts` não clica nem digita. A ação fica para as sessões de ação, e toda ação passa pelo governador de ritmo e pelo disjuntor.
 
-Funções de apoio (puras): `findAll`, `findOne`, `clickTarget`, `normalizeText`, `labelMatches`, `svgLabelSelector`, `labelSelector`, `hrefSelector`, `iconSize`, e as que resolvem ambiguidades de uma tela (`findPostLike`, `findProfileFollowButton`, `followState`, `findThreadItems`, `hasUnreadMarker`, `findRequestButton`, `findRequestItems`, `visibleText`, `looksLikeRequestThread`, `findCommentSubmit`, `findThreadSend`, `findProfileCounter`, `recipientCheckboxSelector`, `findBlockNotice`, `isChallengePath`).
+Funções de apoio (puras): `findAll`, `findOne`, `clickTarget`, `normalizeText`, `labelMatches`, `svgLabelSelector`, `labelSelector`, `hrefSelector`, `iconSize`, e as que resolvem ambiguidades de uma tela (`findPostLike`, `findProfileFollowButton`, `followState`, `findThreadItems`, `hasUnreadMarker`, `findRequestButton`, `findRequestItems`, `visibleText`, `looksLikeRequestThread`, `findCommentSubmit`, `findThreadSend`, `findProfileCounter`, `recipientCheckboxSelector`, `findBlockNotice`, `isChallengePath`, `findProfileHandle`, `handleFromProfileHref`, `handleFromPictureAlt`).
 
 ## Navegação lateral (todas as páginas)
 
 Links `a[role="link"]` com um `svg` rotulado: "Página inicial" (`/`), "Reels" (`/reels/`), "Mensagens" (`/direct/inbox/`), "Pesquisa" (`/explore/`); e, com `href="#"`, "Notificações", "Painel profissional" e "Postar". Seletores: `navHome`, `navReels`, `navMessages` (igual a `loggedInNav`), `navSearch`. Observado.
+
+O link **"Perfil"** (`navProfile`, sessão 1.6) é o da conta logada: `<a role="link" href="/<handle>/">` com a foto `<img alt="Foto do perfil de <handle>">` e `<span>Perfil</span>`. Observado em 2026-12-18 (pt-BR, barra recolhida): com a barra recolhida o texto não aparece (`innerText` vazio), mas o nó de texto continua no DOM e `visibleText` o lê. Fica fora de `nav`/`[role="navigation"]`. Só leitura: nunca clicar. Ver "Conta ativa" abaixo.
 
 Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comentário. Nenhum seletor aqui o acha de propósito.
 
@@ -154,6 +156,24 @@ Não dá para provocar com segurança; **nada abaixo foi visto na tela**. Detec�
 - Falso positivo é preferível a falso negativo: o texto do aviso não é um seletor estável, então a verificação de URL e de rede fica à frente.
 - **Risco conhecido de falso positivo (a confirmar quando observado):** um aviso genérico curto como "Algo deu errado. Tente novamente mais tarde." num `[role="alert"]` (erro de rede comum, não bloqueio) também abre o disjuntor. Fica assim de propósito (falha para o lado seguro); quando um aviso desses for visto ao vivo, anotar o texto e o contêiner e decidir se ele deve sair da lista.
 - Quando o primeiro aviso real aparecer, anotar aqui o texto exato, o `role` do contêiner, o tamanho do texto e a URL, e trocar o status para observado.
+
+## Conta ativa (sessão 1.6)
+
+O content script lê a conta logada **a cada** `ig_status` (nada em cache: trocar de página ou de conta nunca deixa uma conta velha), sem clicar em nada:
+
+| Dado | De onde | Status |
+|---|---|---|
+| id | valor do cookie `ds_user_id` (não é HttpOnly; validado por `IG_USER_ID_PATTERN`) | observado |
+| handle | `findProfileHandle`: link com texto visível "Perfil" (`LABELS.navProfile`; "Profile" é hipótese), `href` de um segmento só (`/<handle>/`, com a forma de `IG_HANDLE_PATTERN` e fora de `RESERVED_ROUTES`: `explore`, `reels`, `direct`, `accounts`, `p`, `stories`...) | observado |
+| conferência da foto | se o link tem uma `img` cujo `alt` nomeia um handle (`LABELS.profilePictureAlt`: "Foto do perfil de {handle}" observado; "{handle}'s profile picture" e "Foto de perfil de {handle}" hipóteses), tem que ser o mesmo handle do `href` (sem diferença de caixa); senão o link é ignorado. `alt` que não segue nenhum modelo não recusa o link | observado (pt-BR) |
+| conferência do viewer | o último `data.viewer.user.id` (ou `pk`) visto numa resposta capturada ou num dado embutido **desta página**, guardado com o id do cookie daquele momento (ver endpoints.md, "Captura do embutido") | observado na rede (`PolarisProfilePageContentQuery`) |
+
+- **Resultado** (`account` e `accountReason` no `ig_status`): `{ id, handle, viewerChecked }`; sem sessão = `null` + `not_logged_in`; logado sem o cookie (ou com valor fora do padrão) = `null` + `no_id`; viewer anotado com o **mesmo** cookie de agora e id diferente = `null` + `viewer_mismatch` (página em transição); com id mas sem o link = `{ id, handle: null }` + `no_profile_link`. Viewer anotado com **outro** cookie (a conta mudou depois) é ignorado. `viewerChecked` = o viewer desta página confirmou o id.
+- **Ignorados de propósito:** o avatar do cabeçalho do perfil visitado (não é link; observado), links de perfil sem o texto "Perfil" (autor de post, linhas de listas), links de rotas reservadas ou de mais de um segmento. Dois links "Perfil" coerentes que discordam entre si = sem handle.
+- **Hipóteses:** interface em inglês ("Profile", "{handle}'s profile picture"), barra lateral expandida (o texto fica visível; a regra é a mesma), layout estreito ou mobile (barra inferior, talvez sem o texto "Perfil": daria `no_profile_link`). Só pt-BR com a barra recolhida foi visto.
+- **Troca de conta (observado ao vivo em 2026-12-18, nada digitado):** o item "Trocar de conta" do menu do fim da barra lateral (ícone "Configurações") e o seletor de conta do inbox ("Ícone de seta para baixo") abriram só um formulário de login (usuário, senha, "Salvar informações de login", "Entrar") quando a outra conta não estava salva para troca rápida neste Chrome; o handle no topo do próprio perfil abre "Sobre seu perfil", não troca de conta. A automação nunca digita usuário nem senha: sem conta listada, a troca é do usuário.
+- **Conferido ao vivo em 2026-12-18:** com a barra recolhida, `findProfileHandle` achou o handle da conta ativa; `viewerChecked` passou a `true` depois de abrir um perfil (`PolarisProfilePageContentQuery` com `data.viewer`).
+- **Privacidade:** id e handle são dado local: vão só na resposta do `ig_status` (e no banco do daemon), nunca em log (nem no `console.info` do service worker) nem no repositório.
 
 ## Cuidados gerais
 

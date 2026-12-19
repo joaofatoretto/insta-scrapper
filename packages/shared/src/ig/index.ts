@@ -10,3 +10,6 @@ export {
 } from './parsers';
 export type { IgKind, IgParsed, IgResults } from './registry';
 export { IG_DATA_KEYS, IG_FRIENDLY_NAMES, igKindOf, parseAs, parseEmbedded, parseNetEntry } from './registry';
+export type { EmbeddedData, ExtractOptions } from './embedded';
+export { extractEmbeddedData, hasKnownDataKey, mightHoldEmbeddedData } from './embedded';
+export { viewerIdOfBody, viewerIdOfData } from './viewer';

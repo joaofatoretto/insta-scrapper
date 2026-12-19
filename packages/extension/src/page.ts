@@ -1,11 +1,14 @@
 // Lógica do content script, sem APIs do Chrome (testável com DOM inventado).
 import { detectBlockInPath } from '@insta/shared/block';
 import type { BlockCode, BlockSource } from '@insta/shared/block';
+import { IG_USER_ID_PATTERN } from '@insta/shared/constants';
+import type { AccountReason } from '@insta/shared/constants';
+import type { ActiveAccount } from '@insta/shared';
 import type { ContentStatus } from './messages';
-import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, findScreenNotice } from './selectors';
+import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, findProfileHandle, findScreenNotice } from './selectors';
 import type { RootLike } from './selectors';
 
-/** O pedaço do document que o content script usa. */
+/** O pedaço do document que o content script usa. Sem querySelectorAll, o link Perfil não é procurado (handle null). */
 export interface PageLike {
   querySelector(selector: string): unknown;
   readonly cookie: string;
@@ -54,13 +57,97 @@ export function detectPageBlock(
   return code ? { code, source: 'screen' } : null;
 }
 
-/** Resposta a CONTENT_STATUS (com o sinal de bloqueio da página, se houver: só código e origem). */
-export function answerStatus(doc: PageLike & Partial<RootLike>, pathname?: string): ContentStatus {
+/**
+ * Valor de um cookie, ou null se ausente ou vazio. Só para o ds_user_id (id numérico da conta ativa, dado local): o valor
+ * vai na resposta do ig_status e nunca para log.
+ */
+export function cookieValue(cookieHeader: string, name: string): string | null {
+  for (const part of cookieHeader.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    const value = part.slice(eq + 1).trim();
+    if (value.length > 0) return value;
+  }
+  return null;
+}
+
+/** Id da conta ativa pelo cookie ds_user_id (validado por IG_USER_ID_PATTERN), ou null. */
+export function cookieAccountId(cookieHeader: string): string | null {
+  const v = cookieValue(cookieHeader, LOGGED_IN_COOKIE);
+  return v !== null && IG_USER_ID_PATTERN.test(v) ? v : null;
+}
+
+/** O último data.viewer visto nesta página e o id do cookie no momento em que ele foi visto. */
+export interface ViewerSeen {
+  viewerId: string;
+  cookieId: string | null;
+}
+
+/**
+ * Lembra o último data.viewer.user visto numa resposta capturada ou num dado embutido desta página (uma instância por
+ * content script: nada passa de uma carga de página para outra), junto com o id do cookie naquele momento. O id nunca vai
+ * para log.
+ */
+export class ViewerTracker {
+  #last: ViewerSeen | null = null;
+
+  /** Anota um viewer (id já validado pelo extrator) com o id do cookie de agora. null não muda nada. */
+  note(viewerId: string | null, cookieId: string | null): void {
+    if (viewerId === null || !IG_USER_ID_PATTERN.test(viewerId)) return;
+    this.#last = { viewerId, cookieId };
+  }
+
+  get last(): ViewerSeen | null {
+    return this.#last;
+  }
+}
+
+/** Conta ativa e, quando ela (ou o handle) não pôde ser lida, o motivo. */
+export interface AccountReading {
+  account: ActiveAccount | null;
+  accountReason?: AccountReason;
+}
+
+/**
+ * Lê a conta ativa agora, sem cache (uma troca de página nunca deixa uma conta velha): id pelo cookie ds_user_id, handle
+ * pelo link Perfil da barra lateral (findProfileHandle), conferidos com o último data.viewer desta página. Um viewer
+ * anotado com o mesmo cookie de agora e outro id = viewer_mismatch (página em transição); um viewer anotado com outro
+ * cookie (a conta mudou depois dele) é ignorado.
+ */
+export function readActiveAccount(doc: PageLike & Partial<RootLike>, loggedIn: boolean, viewer: ViewerSeen | null = null): AccountReading {
+  if (!loggedIn) return { account: null, accountReason: 'not_logged_in' };
+  const id = cookieAccountId(doc.cookie);
+  if (id === null) return { account: null, accountReason: 'no_id' };
+  const sameCookie = viewer !== null && viewer.cookieId === id;
+  if (sameCookie && viewer.viewerId !== id) return { account: null, accountReason: 'viewer_mismatch' };
+  const viewerChecked = sameCookie && viewer.viewerId === id;
+  let handle: string | null = null;
+  if (typeof doc.querySelectorAll === 'function') {
+    try {
+      handle = findProfileHandle(doc as RootLike);
+    } catch {
+      handle = null;
+    }
+  }
+  if (handle === null) return { account: { id, handle: null, viewerChecked }, accountReason: 'no_profile_link' };
+  return { account: { id, handle, viewerChecked } };
+}
+
+/**
+ * Resposta a CONTENT_STATUS (com o sinal de bloqueio da página, se houver: só código e origem, e a conta ativa lida agora).
+ * viewer: o último data.viewer desta página (ViewerTracker.last).
+ */
+export function answerStatus(doc: PageLike & Partial<RootLike>, pathname?: string, viewer: ViewerSeen | null = null): ContentStatus {
   const block = detectPageBlock(doc, pathname);
+  const loggedIn = detectLoggedIn(doc);
+  const { account, accountReason } = readActiveAccount(doc, loggedIn, viewer);
   return {
-    loggedIn: detectLoggedIn(doc),
+    loggedIn,
     visibility: doc.visibilityState === 'visible' ? 'visible' : 'hidden',
     ...(block ? { block } : {}),
+    account,
+    ...(accountReason !== undefined ? { accountReason } : {}),
   };
 }
 

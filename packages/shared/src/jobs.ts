@@ -53,9 +53,14 @@ export const jobViewSchema = z.object({
   id: z.string(),
   type: z.string(),
   status: z.enum(JOB_STATUSES),
-  /** paused: 'breaker', 'restart' ou o código que precisa do usuário. */
+  /** paused: 'breaker', 'restart' ou o código que precisa do usuário (inclusive ACCOUNT_CHANGED e ACCOUNT_UNKNOWN). */
   pauseReason: z.string().nullable().optional(),
   errorCode: z.string().nullable().optional(),
+  /**
+   * Conta do Instagram com que o job roda (sessão 1.6; vem com 'status'): id (ds_user_id) e handle. null = o job ainda
+   * não passou por um passo, ou a extensão é anterior à 1.6 e não informa a conta. Dado local: só no banco e na resposta.
+   */
+  account: z.object({ id: z.string(), handle: z.string().nullable() }).nullable().optional(),
   /** waiting: quando volta (epoch ms). */
   retryAt: time.nullable().optional(),
   progress: jobProgressSchema.nullable().optional(),

@@ -5,12 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { EXTENSION_ID, LOCAL_HARD_CAPS } from '@insta/shared';
-import { connectFakeExtension, rpcCall, startTestDaemon } from '@insta/daemon/testing';
+import { connectFakeExtension, fakeTabStatus, rpcCall, startTestDaemon } from '@insta/daemon/testing';
 import type { TestDaemon } from '@insta/daemon/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const DIST = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'index.js');
-const TAB = { tabOpen: true, loggedIn: true, url: 'https://www.instagram.com/', visible: true };
+// Aba logada com a conta inventada dos testes (id e handle): ig_status a mostra, sem dicas.
+const TAB = fakeTabStatus();
 
 let td: TestDaemon | undefined;
 let client: Client | undefined;

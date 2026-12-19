@@ -16,7 +16,8 @@ export const FINAL_STATUSES: readonly JobStatus[] = FINAL_JOB_STATUSES;
 
 /**
  * Por que um job está pausado: 'breaker' (o disjuntor abriu), 'restart' (o daemon reiniciou com ele rodando) ou o código
- * de erro que precisa do usuário (EXTENSION_NOT_CONNECTED, NO_IG_TAB, NOT_LOGGED_IN...). Pausado nunca retoma sozinho.
+ * de erro que precisa do usuário (EXTENSION_NOT_CONNECTED, NO_IG_TAB, NOT_LOGGED_IN, ACCOUNT_CHANGED, ACCOUNT_UNKNOWN...).
+ * Pausado nunca retoma sozinho.
  */
 export type PauseReason = 'breaker' | 'restart' | string;
 
@@ -50,6 +51,11 @@ export interface JobRecord {
   startedAt: number | null;
   updatedAt: number;
   finishedAt: number | null;
+  /**
+   * Conta do Instagram do job (accounts.id = ds_user_id), gravada na primeira checagem de conta. null = ainda sem passo, ou
+   * extensão anterior à 1.6 (não informa a conta: o job segue sem conta). Dado local: nunca em log nem na auditoria.
+   */
+  accountId: string | null;
 }
 
 /** Item que um passo produz: vai ao banco (users/posts/edges) e ao job_items, na mesma transação do cursor. */

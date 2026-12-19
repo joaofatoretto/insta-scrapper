@@ -1,8 +1,10 @@
 // Validação sem zod (roda no content script, que não leva o zod): entradas vindas do main world e filtros de espera.
 // Mesmas regras dos schemas de @insta/shared (netEntrySchema, netFilterSchema); o teste net-validate.test.ts confere os dois.
 import {
-  CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS, NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN,
+  CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, NET_DOC_ID_PATTERN, NET_ENTRY_KINDS, NET_FILTER_MAX_CHARS, NET_FRIENDLY_NAME_PATTERN,
+  NET_METHOD_PATTERN,
 } from '@insta/shared/constants';
+import type { NetEntryKind } from '@insta/shared/constants';
 import type { NetEntry, NetFilter } from '@insta/shared';
 
 /** Uma resposta como o hook manda (sem seq; o buffer numera). */
@@ -27,6 +29,7 @@ export function validateCapturedResponse(raw: unknown, origin: string): Captured
   if (!isPlainObject(raw)) return null;
   for (const k of Object.keys(raw)) if (!ENTRY_KEYS.has(k)) return null;
   const { kind, method, url, status, docId, friendlyName, startedAt, endedAt, body } = raw;
+  // Só a rede vem do main world: 'embedded' é lido pelo próprio content script e nunca é aceito daqui.
   if (kind !== 'fetch' && kind !== 'xhr') return null;
   if (typeof method !== 'string' || !NET_METHOD_PATTERN.test(method)) return null;
   if (typeof url !== 'string' || url.length > CAPTURE_MAX_URL_CHARS || !url.startsWith(origin + '/')) return null;
@@ -84,8 +87,8 @@ export function parseNetFilter(raw: unknown): NetFilter | null {
     out.method = raw.method.toUpperCase();
   }
   if (raw.kind !== undefined) {
-    if (raw.kind !== 'fetch' && raw.kind !== 'xhr') return null;
-    out.kind = raw.kind;
+    if (typeof raw.kind !== 'string' || !(NET_ENTRY_KINDS as readonly string[]).includes(raw.kind)) return null;
+    out.kind = raw.kind as NetEntryKind;
   }
   return out;
 }

@@ -4,14 +4,17 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ErrorCode, rpcErr, rpcOk } from '@insta/shared';
 import type { RpcResponse } from '@insta/shared';
+import { parseUserTimeline } from '@insta/shared/ig';
 import type { User } from '@insta/shared/ig';
 import { z } from 'zod';
 import {
-  AuditLog, Breaker, JobInterrupt, JobQueue, JobRegistry, MIN_WAIT_MS, Store, createDaemon, openDatabase, profileBaseUrl, resolveGovernorConfig,
+  AuditLog, Breaker, JobInterrupt, JobQueue, JobRegistry, MIN_WAIT_MS, Store, createDaemon, jobView, mediaTarget, openDatabase, profileBaseUrl,
+  resolveGovernorConfig,
 } from '../src/index';
 import type { Db, JobRecord, JobStatus, JobType, StepContext } from '../src/index';
 import {
-  FakeClock, FakeExtensionError, TEST_EXTENSION_ID, connectFakeExtension, rpcCall, startTestDaemon, testGovernorConfig,
+  FakeClock, FakeExtensionError, TEST_ACCOUNT, TEST_ACCOUNT_B, TEST_EXTENSION_ID, connectFakeExtension, fakeIgStatusResult, fakeTabStatus, rpcCall,
+  startTestDaemon, testGovernorConfig,
 } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
 
@@ -92,7 +95,16 @@ interface Setup {
   dispatched: string[];
 }
 
-function setup(types: JobType<any>[], dispatch?: (method: string, params: unknown) => Promise<RpcResponse> | RpcResponse, dir = tempDir()): Setup {
+/**
+ * Fila com dispatch simulado. ig_status (a checagem de conta antes e depois de cada passo) vai a opts.status (padrão: logada
+ * na conta A) e não entra em dispatched; os outros métodos vão a dispatch.
+ */
+function setup(
+  types: JobType<any>[],
+  dispatch?: (method: string, params: unknown) => Promise<RpcResponse> | RpcResponse,
+  dir = tempDir(),
+  opts: { status?: () => RpcResponse } = {},
+): Setup {
   const clock = new FakeClock();
   const db = openDatabase(dir);
   const store = new Store(db, clock);
@@ -105,6 +117,7 @@ function setup(types: JobType<any>[], dispatch?: (method: string, params: unknow
   const q = new JobQueue({
     store, registry, breaker, clock, audit, resultsDir: join(dir, 'jobs'), log: (m) => logs.push(m), settleTimeoutMs: 50,
     dispatch: async (m, p) => {
+      if (m === 'ig_status') return opts.status ? opts.status() : rpcOk(fakeIgStatusResult());
       dispatched.push(m);
       return dispatch ? dispatch(m, p) : rpcOk({});
     },
@@ -211,7 +224,7 @@ describe('fila de jobs', () => {
   it('fila: retomar — resume volta a queued e continua do cursor salvo, sem repetir o passo feito', async () => {
     const calls: number[] = [];
     let fail = true;
-    const s = setup([counterType(calls, async (i, ctx) => { if (i === 1 && fail) await ctx.call('ig_status'); })], () => rpcErr(ErrorCode.NOT_LOGGED_IN, 'login'));
+    const s = setup([counterType(calls, async (i, ctx) => { if (i === 1 && fail) await ctx.call('net_responses'); })], () => rpcErr(ErrorCode.NOT_LOGGED_IN, 'login'));
     s.q.startRunner();
     const job = started(s.q.start('contador', { steps: 3 }));
     await until(statusIs(s.q, job.id, 'paused'));
@@ -439,6 +452,7 @@ describe('fila de jobs', () => {
     const type = counterType([], (i, ctx) => (i === 0 ? g.wait(ctx.signal) : undefined));
     const d1 = await startTestDaemon({ dataDir, configDir, jobTypes: [type] });
     cleanups.push(() => d1.close());
+    await connectFakeExtension(d1.port, { token: d1.token, handlers: { ig_status: () => fakeTabStatus() } });
     const job = started(d1.daemon.jobs.start('contador', { steps: 1 }));
     await until(statusIs(d1.daemon.jobs, job.id, 'running'));
     const d2 = createDaemon({ port: d1.port, configDir, dataDir, extensionId: TEST_EXTENSION_ID, governorConfig: testGovernorConfig(), jobTypes: [type] });
@@ -470,7 +484,7 @@ describe('fila de jobs', () => {
     };
     const td = await startTestDaemon({ clock, governorConfig, jobTypes: [navType] });
     cleanups.push(() => td.close());
-    const ext = await connectFakeExtension(td.port, { token: td.token, handlers: { navigate: () => ({ method: 'click', ms: 1, totalMs: 1, pageId: PAGE }) } });
+    const ext = await connectFakeExtension(td.port, { token: td.token, handlers: { ig_status: () => fakeTabStatus(), navigate: () => ({ method: 'click', ms: 1, totalMs: 1, pageId: PAGE }) } });
     // Primeira navegação (pelo /rpc) marca a última ação: a próxima espera 15 s de pausa humana.
     expect((await rpcCall(td.port, td.token, 'navigate', { url: 'https://www.instagram.com/' })).json.ok).toBe(true);
     const job = started(td.daemon.jobs.start('navega', { steps: 1 }));
@@ -561,12 +575,14 @@ describe('fila de jobs', () => {
     const g = gate();
     const type = counterType(calls, (i, ctx) => (i === 1 && block ? g.wait(ctx.signal) : undefined));
     const d1 = await startTestDaemon({ dataDir, configDir, jobTypes: [type] });
+    await connectFakeExtension(d1.port, { token: d1.token, handlers: { ig_status: () => fakeTabStatus() } });
     const job = started(d1.daemon.jobs.start('contador', { steps: 3 }));
     await until(() => calls.length === 2);
     await d1.close();
     block = false;
     const d2 = await startTestDaemon({ dataDir, configDir, jobTypes: [type] });
     cleanups.push(() => d2.close());
+    await connectFakeExtension(d2.port, { token: d2.token, handlers: { ig_status: () => fakeTabStatus() } });
     expect(d2.daemon.jobs.get(job.id)).toMatchObject({ status: 'paused', pauseReason: 'restart', cursor: { i: 1 } });
     expect(d2.daemon.jobs.resume(job.id).ok).toBe(true);
     await until(statusIs(d2.daemon.jobs, job.id, 'done'));
@@ -614,6 +630,7 @@ describe('fila: profile_probe', () => {
     const ext = await connectFakeExtension(td.port, {
       token: td.token,
       handlers: {
+        ig_status: () => fakeTabStatus(),
         net_responses: () => ({ pageId: PAGE, entries: [], nextSeq: seq, truncated: false, missed: 0, stats: STATS }),
         navigate: () => ({ method: 'click', ms: 300, totalMs: 900, pageId: PAGE }),
         net_wait: (p) => {
@@ -669,6 +686,7 @@ describe('fila: profile_probe', () => {
     await connectFakeExtension(td.port, {
       token: td.token,
       handlers: {
+        ig_status: () => fakeTabStatus(),
         net_responses: () => ({ pageId: PAGE, entries: [], nextSeq: seq, truncated: false, missed: 0, stats: STATS }),
         navigate: () => ({ method: 'click', ms: 300, totalMs: 900, pageId: PAGE }),
         net_wait: (p) => {
@@ -705,6 +723,7 @@ describe('fila: profile_probe', () => {
     await connectFakeExtension(td.port, {
       token: td.token,
       handlers: {
+        ig_status: () => fakeTabStatus(),
         net_responses: () => ({ pageId: PAGE, entries: [], nextSeq: seq, truncated: false, missed: 0, stats: STATS }),
         navigate: () => ({ method: 'click', ms: 300, totalMs: 900, pageId: PAGE }),
         net_wait: (p) => {
@@ -733,6 +752,7 @@ describe('fila: profile_probe', () => {
     await connectFakeExtension(td.port, {
       token: td.token,
       handlers: {
+        ig_status: () => fakeTabStatus(),
         net_responses: () => ({ pageId: PAGE, entries: [], nextSeq: seq, truncated: false, missed: 0, stats: STATS }),
         navigate: () => ({ method: 'click', ms: 300, totalMs: 900, pageId: PAGE }),
         net_wait: (p) => {
@@ -754,6 +774,7 @@ describe('fila: profile_probe', () => {
     await connectFakeExtension(td.port, {
       token: td.token,
       handlers: {
+        ig_status: () => fakeTabStatus(),
         net_responses: (p) => {
           const after = (p as { afterSeq?: number }).afterSeq ?? 0;
           return { pageId: PAGE, entries: buffer.filter((e) => e.seq > after), nextSeq: 4, truncated: false, missed: 0, stats: STATS };
@@ -774,7 +795,7 @@ describe('fila: profile_probe', () => {
     expect(td.daemon.jobs.get(job.id)!.pauseReason).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
     await connectFakeExtension(td.port, {
       token: td.token,
-      handlers: { net_responses: () => { throw new FakeExtensionError('NO_IG_TAB', 'sem aba'); } },
+      handlers: { ig_status: () => fakeTabStatus(), net_responses: () => { throw new FakeExtensionError('NO_IG_TAB', 'sem aba'); } },
     });
     expect(td.daemon.jobs.resume(job.id).ok).toBe(true);
     await until(() => td!.daemon.jobs.get(job.id)!.pauseReason === ErrorCode.NO_IG_TAB);
@@ -788,6 +809,7 @@ describe('fila: profile_probe', () => {
     const ext = await connectFakeExtension(td.port, {
       token: td.token,
       handlers: {
+        ig_status: () => fakeTabStatus(),
         net_responses: () => ({ pageId: PAGE, entries: [], nextSeq: seq, truncated: false, missed: 0, stats: STATS }),
         navigate: () => ({ method: 'click', ms: 300, totalMs: 900, pageId: PAGE }),
         net_wait: () => ({ pageId: PAGE, entry: { ...entry('PolarisProfilePageContentQuery', ++seq), status: 429, body: '{"message":"Please wait a few minutes before you try again.","status":"fail"}' } }),
@@ -800,5 +822,323 @@ describe('fila: profile_probe', () => {
     expect(td.daemon.jobs.resume(job.id)).toMatchObject({ ok: false, code: ErrorCode.BLOCKED });
     await realSleep(30);
     expect(ext.requests.filter((r) => r.method === 'navigate')).toHaveLength(1);
+  });
+});
+
+// Conta ativa (sessão 1.6) ---------------------------------------------------------------------------------------------
+
+describe('fila: conta ativa', () => {
+  /** Nada da conta (id ou handle) no log do daemon, na tabela audit, no JSONL da auditoria nem nos resumos. */
+  function expectNoAccountLeak(st: Setup): void {
+    const jsonl = readdirSync(join(st.dir, 'audit')).map((f) => readFileSync(join(st.dir, 'audit', f), 'utf8')).join('\n');
+    const auditRows = JSON.stringify(st.db.sql.prepare('SELECT * FROM audit').all());
+    const summaries = JSON.stringify(st.db.sql.prepare('SELECT summary FROM jobs').all());
+    for (const secret of [TEST_ACCOUNT.id, TEST_ACCOUNT.handle!, TEST_ACCOUNT_B.id, TEST_ACCOUNT_B.handle!]) {
+      expect(st.logs.join('\n')).not.toContain(secret);
+      expect(auditRows).not.toContain(secret);
+      expect(jsonl).not.toContain(secret);
+      expect(summaries).not.toContain(secret);
+    }
+  }
+
+  it('conta: job pausa com ACCOUNT_CHANGED quando a conta muda entre passos', async () => {
+    let account = TEST_ACCOUNT;
+    const calls: number[] = [];
+    const s = setup([counterType(calls)], undefined, undefined, { status: () => rpcOk(fakeIgStatusResult(account)) });
+    // O usuário troca de conta no Chrome logo depois de o passo 0 ser gravado.
+    s.q.onChange((j) => {
+      if ((j.cursor as { i?: number } | null)?.i === 1) account = TEST_ACCOUNT_B;
+    });
+    s.q.startRunner();
+    const job = started(s.q.start('contador', { steps: 3 }));
+    await until(statusIs(s.q, job.id, 'paused'), 'pausa pela troca de conta');
+    expect(s.q.get(job.id)).toMatchObject({
+      pauseReason: ErrorCode.ACCOUNT_CHANGED, errorCode: ErrorCode.ACCOUNT_CHANGED, accountId: TEST_ACCOUNT.id, cursor: { i: 1 },
+    });
+    expect(calls).toEqual([0]);
+    expect(s.q.itemCounts(job.id).users).toBe(1);
+    // As duas contas ficam no banco local (a de agora também foi vista).
+    expect(s.store.getAccount(TEST_ACCOUNT.id)).toMatchObject({ username: TEST_ACCOUNT.handle });
+    expect(s.store.getAccount(TEST_ACCOUNT_B.id)).toMatchObject({ username: TEST_ACCOUNT_B.handle });
+    expect(events(s, job.id)).toEqual(['job_created', 'job_started', 'job_paused:ACCOUNT_CHANGED']);
+    // A pausa na auditoria leva só o código.
+    const paused = s.store.auditOfJob(job.id).find((r) => r.event === 'job_paused')!;
+    expect(Object.keys(paused).sort()).toEqual(['code', 'event', 'job', 'ts']);
+    expectNoAccountLeak(s);
+  });
+
+  it('conta: troca de conta durante o passo descarta o passo e pausa', async () => {
+    let account = TEST_ACCOUNT;
+    const calls: number[] = [];
+    const s = setup([counterType(calls, (i) => {
+      if (i === 1) account = TEST_ACCOUNT_B;
+    })], undefined, undefined, { status: () => rpcOk(fakeIgStatusResult(account)) });
+    s.q.startRunner();
+    const job = started(s.q.start('contador', { steps: 3 }));
+    await until(statusIs(s.q, job.id, 'paused'));
+    expect(calls).toEqual([0, 1]);
+    // O passo 1 terminou já com a outra conta: nada dele foi gravado (cursor, progresso, itens, arquivo).
+    expect(s.q.get(job.id)).toMatchObject({ pauseReason: ErrorCode.ACCOUNT_CHANGED, cursor: { i: 1 }, progress: { done: 1 } });
+    expect(s.store.getUser('1001')).toBeNull();
+    expect(s.q.itemCounts(job.id).users).toBe(1);
+    expect(readFileSync(s.q.get(job.id)!.resultPath!, 'utf8').trim().split('\n')).toHaveLength(1);
+    expectNoAccountLeak(s);
+  });
+
+  it('conta: job grava a conta e os dados registram read_by', async () => {
+    let account = TEST_ACCOUNT;
+    const post = parseUserTimeline(JSON.parse(fixtureText('user-timeline'))).value!.items[0]!;
+    const reads: JobType<{ steps: number }> = {
+      type: 'le',
+      paramsSchema: { safeParse: (v: unknown) => ({ success: true as const, data: v as { steps: number } }) } as never,
+      async step() {
+        return {
+          cursor: { i: 1 }, progress: { done: 1, total: 1, unit: 'x' }, done: {},
+          items: [{ kind: 'user', user: user('1000') }, { kind: 'post', post }, { kind: 'edge', edge: { kind: 'liked', srcId: '1000', dstId: post.id! } }],
+        };
+      },
+    };
+    const s = setup([reads], undefined, undefined, { status: () => rpcOk(fakeIgStatusResult(account)) });
+    s.q.startRunner();
+    const a = started(s.q.start('le', {}));
+    expect(a.accountId).toBeNull();
+    await until(statusIs(s.q, a.id, 'done'));
+    expect(s.store.getJob(a.id)!.accountId).toBe(TEST_ACCOUNT.id);
+    expect(s.store.getAccount(TEST_ACCOUNT.id)).toMatchObject({ id: TEST_ACCOUNT.id, username: TEST_ACCOUNT.handle });
+    expect(s.store.getUser('1000')!.read_by).toBe(TEST_ACCOUNT.id);
+    expect(s.store.getUser(post.owner!.id!)!.read_by).toBe(TEST_ACCOUNT.id);
+    expect(s.store.getPost(post.id!)!.read_by).toBe(TEST_ACCOUNT.id);
+    expect(s.store.edges('liked', post.id!)[0]!.read_by).toBe(TEST_ACCOUNT.id);
+    // A conta do job sai na resposta (id e handle), com o status.
+    expect(jobView(s.q.get(a.id)!, ['status'], s.store).account).toEqual({ id: TEST_ACCOUNT.id, handle: TEST_ACCOUNT.handle });
+    expect(jobView(s.q.get(a.id)!, ['progress'], s.store)).not.toHaveProperty('account');
+    // Outro job, com a outra conta: read_by passa a ser a conta que leu por último; o job anterior continua com a dele.
+    account = TEST_ACCOUNT_B;
+    const b = started(s.q.start('le', {}));
+    await until(statusIs(s.q, b.id, 'done'));
+    expect(s.store.getJob(b.id)!.accountId).toBe(TEST_ACCOUNT_B.id);
+    expect(s.store.getJob(a.id)!.accountId).toBe(TEST_ACCOUNT.id);
+    expect(s.store.getUser('1000')!.read_by).toBe(TEST_ACCOUNT_B.id);
+    expect(s.store.getPost(post.id!)!.read_by).toBe(TEST_ACCOUNT_B.id);
+    expect(s.store.edges('liked', post.id!)[0]!.read_by).toBe(TEST_ACCOUNT_B.id);
+    expectNoAccountLeak(s);
+  });
+
+  it('conta: resume com a outra conta ainda ativa pausa de novo', async () => {
+    let account = TEST_ACCOUNT;
+    const calls: number[] = [];
+    const s = setup([counterType(calls)], undefined, undefined, { status: () => rpcOk(fakeIgStatusResult(account)) });
+    let switched = false;
+    s.q.onChange((j) => {
+      if (!switched && (j.cursor as { i?: number } | null)?.i === 1) {
+        switched = true;
+        account = TEST_ACCOUNT_B;
+      }
+    });
+    s.q.startRunner();
+    const job = started(s.q.start('contador', { steps: 2 }));
+    await until(statusIs(s.q, job.id, 'paused'));
+    // Retomar confere a conta de novo: ainda a outra = pausa de novo, sem rodar o passo.
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(() => s.q.get(job.id)!.status === 'paused' && events(s, job.id).length === 6, 'segunda pausa');
+    expect(s.q.get(job.id)).toMatchObject({ pauseReason: ErrorCode.ACCOUNT_CHANGED, cursor: { i: 1 } });
+    expect(calls).toEqual([0]);
+    // De volta à conta do job: retoma e termina.
+    account = TEST_ACCOUNT;
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(statusIs(s.q, job.id, 'done'));
+    expect(calls).toEqual([0, 1]);
+    expect(s.store.getJob(job.id)!.accountId).toBe(TEST_ACCOUNT.id);
+    expect(events(s, job.id)).toEqual([
+      'job_created', 'job_started', 'job_paused:ACCOUNT_CHANGED', 'job_resumed', 'job_started', 'job_paused:ACCOUNT_CHANGED', 'job_resumed',
+      'job_started', 'job_done',
+    ]);
+  });
+
+  it('conta: conta ilegível pausa com ACCOUNT_UNKNOWN', async () => {
+    let status = fakeIgStatusResult(null);
+    const calls: number[] = [];
+    const s = setup([counterType(calls)], undefined, undefined, { status: () => rpcOk(status) });
+    s.q.startRunner();
+    const job = started(s.q.start('contador', { steps: 1 }));
+    await until(statusIs(s.q, job.id, 'paused'));
+    expect(s.q.get(job.id)).toMatchObject({ pauseReason: ErrorCode.ACCOUNT_UNKNOWN, errorCode: ErrorCode.ACCOUNT_UNKNOWN, accountId: null, cursor: null });
+    expect(calls).toEqual([]);
+    // Deslogada: NOT_LOGGED_IN; erro do ig_status (sem aba): como o erro de um passo.
+    status = { ...fakeIgStatusResult(null), loggedIn: false, accountReason: 'not_logged_in' };
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(() => s.q.get(job.id)!.pauseReason === ErrorCode.NOT_LOGGED_IN);
+    const other = setup([counterType([])], undefined, undefined, { status: () => rpcErr(ErrorCode.NO_IG_TAB, 'sem aba') });
+    other.q.startRunner();
+    const j2 = started(other.q.start('contador', { steps: 1 }));
+    await until(statusIs(other.q, j2.id, 'paused'));
+    expect(other.q.get(j2.id)!.pauseReason).toBe(ErrorCode.NO_IG_TAB);
+    // Conta legível de novo: segue.
+    status = fakeIgStatusResult(TEST_ACCOUNT);
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(statusIs(s.q, job.id, 'done'));
+    expect(s.store.getJob(job.id)!.accountId).toBe(TEST_ACCOUNT.id);
+  });
+
+  it('conta: falha do ig_status na checagem (TIMEOUT, fora do formato) pausa o job, retomável, em vez de falhar', async () => {
+    let status: () => RpcResponse = () => rpcErr(ErrorCode.TIMEOUT, 'a extensão não respondeu');
+    const calls: number[] = [];
+    const s = setup([counterType(calls)], undefined, undefined, { status: () => status() });
+    s.q.startRunner();
+    const job = started(s.q.start('contador', { steps: 1 }));
+    await until(statusIs(s.q, job.id, 'paused'));
+    expect(s.q.get(job.id)).toMatchObject({ pauseReason: ErrorCode.TIMEOUT, errorCode: ErrorCode.TIMEOUT, cursor: null });
+    expect(calls).toEqual([]);
+    status = () => rpcOk({ nada: true });
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(() => s.q.get(job.id)!.pauseReason === ErrorCode.INVALID_RESPONSE);
+    expect(s.q.get(job.id)!.status).toBe('paused');
+    status = () => rpcOk(fakeIgStatusResult(TEST_ACCOUNT));
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(statusIs(s.q, job.id, 'done'));
+  });
+
+  it('conta: extensão sem o campo account segue sem conta', async () => {
+    const calls: number[] = [];
+    const s = setup([counterType(calls)], undefined, undefined, { status: () => rpcOk(fakeIgStatusResult('absent')) });
+    s.q.startRunner();
+    const job = started(s.q.start('contador', { steps: 2 }));
+    await until(statusIs(s.q, job.id, 'done'));
+    expect(calls).toEqual([0, 1]);
+    expect(s.store.getJob(job.id)!.accountId).toBeNull();
+    expect(s.store.getUser('1000')!.read_by).toBeNull();
+    expect(jobView(s.q.get(job.id)!, ['status'], s.store).account).toBeNull();
+    expect(s.db.sql.prepare('SELECT COUNT(*) AS n FROM accounts').get()).toEqual({ n: 0 });
+  });
+});
+
+// media_probe (sessão 1.6) ------------------------------------------------------------------------------------------------
+
+describe('fila: media_probe', () => {
+  let td: TestDaemon | undefined;
+  afterEach(async () => {
+    await td?.close();
+    td = undefined;
+  });
+
+  it('mediaTarget: post e reel do instagram.com; reel normalizado para /reels/<sc>/', () => {
+    expect(mediaTarget('https://www.instagram.com/p/EXEMPLO05/')).toEqual({ kind: 'post', shortcode: 'EXEMPLO05', url: 'https://www.instagram.com/p/EXEMPLO05/' });
+    expect(mediaTarget('https://www.instagram.com/conta_exemplo/p/EXEMPLO05/?img_index=1')).toMatchObject({ kind: 'post', url: 'https://www.instagram.com/p/EXEMPLO05/' });
+    expect(mediaTarget('https://www.instagram.com/reel/EXEMPLOCF1/')).toEqual({ kind: 'reel', shortcode: 'EXEMPLOCF1', url: 'https://www.instagram.com/reels/EXEMPLOCF1/' });
+    expect(mediaTarget('https://www.instagram.com/reels/EXEMPLOCF1')).toMatchObject({ url: 'https://www.instagram.com/reels/EXEMPLOCF1/' });
+    for (const bad of [
+      'https://www.instagram.com/conta_exemplo/', 'https://www.instagram.com/reels/', 'https://www.instagram.com/p/', 'https://evil.example/p/EXEMPLO05/',
+      'https://www.instagram.com/p/EXEMPLO05/comments/', 'https://www.instagram.com/explore/', 'https://www.instagram.com/accounts/logout/',
+    ]) expect(mediaTarget(bad)).toBeNull();
+  });
+
+  it('embutido: media_probe lê post e reel pelo JSON embutido', async () => {
+    td = await startTestDaemon();
+    const embedded = (name: string, seq: number, url: string) => ({
+      seq, kind: 'embedded', method: 'GET', url, status: 200, startedAt: Date.now(), endedAt: Date.now(),
+      body: JSON.stringify({ data: JSON.parse(fixtureText(name)) }),
+    });
+    const hex = (c: string) => c.repeat(32);
+    type Page = { pageId: string; entries: Record<string, unknown>[] };
+    // Páginas inventadas: a carga do zero (location) cria uma página nova com o JSON embutido no buffer; o clique (SPA)
+    // fica na mesma página e acrescenta a resposta de rede da consulta do post.
+    let current: Page = { pageId: hex('0'), entries: [] };
+    const loads: Record<string, Page> = {
+      'https://www.instagram.com/p/EXEMPLO05/': { pageId: hex('1'), entries: [embedded('embedded-post', 1, 'https://www.instagram.com/p/EXEMPLO05/')] },
+      'https://www.instagram.com/reels/EXEMPLOCF1/': { pageId: hex('2'), entries: [embedded('embedded-reels', 1, 'https://www.instagram.com/reels/EXEMPLOCF1/')] },
+      'https://www.instagram.com/reels/EXEMPLO99/': { pageId: hex('3'), entries: [] },
+    };
+    const ext = await connectFakeExtension(td.port, {
+      token: td.token,
+      handlers: {
+        ig_status: () => fakeTabStatus(),
+        navigate: (p) => {
+          const url = (p as { url: string }).url;
+          const load = loads[url];
+          if (load) {
+            current = load;
+            return { method: 'location', ms: 900, totalMs: 1_500, pageId: current.pageId };
+          }
+          const seq = current.entries.length + 1;
+          current.entries.push({
+            seq, kind: 'fetch', method: 'POST', url: 'https://www.instagram.com/graphql/query', status: 200,
+            friendlyName: 'PolarisPostActionLoadPostQueryShortcodeQuery', startedAt: Date.now(), endedAt: Date.now(), body: fixtureText('media-info'),
+          });
+          return { method: 'click', ms: 300, totalMs: 900, pageId: current.pageId };
+        },
+        net_responses: (p) => {
+          const after = (p as { afterSeq?: number }).afterSeq ?? 0;
+          const entries = current.entries.filter((e) => (e.seq as number) > after);
+          return { pageId: current.pageId, entries, nextSeq: current.entries.length, truncated: false, missed: 0, stats: STATS };
+        },
+        net_wait: () => { throw new FakeExtensionError('TIMEOUT', 'nada novo'); },
+      },
+    });
+    const urls = [
+      'https://www.instagram.com/p/EXEMPLO05/',
+      'https://www.instagram.com/reel/EXEMPLOCF1/',
+      'https://www.instagram.com/conta_exemplo/p/EXEMPLO04/',
+      'https://www.instagram.com/reels/EXEMPLO99/',
+    ];
+    expect(td.daemon.jobs.start('media_probe', { urls: [] })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    expect(td.daemon.jobs.start('media_probe', { urls: ['https://www.instagram.com/conta_exemplo/'] })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    expect(td.daemon.jobs.start('media_probe', { urls: Array(11).fill(urls[0]) })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+    const job = started(td.daemon.jobs.start('media_probe', { urls }));
+    await until(statusIs(td.daemon.jobs, job.id, 'done'), 'media_probe done');
+    const done = td.daemon.jobs.get(job.id)!;
+    expect(done.summary).toEqual({
+      urls: 4, read: 3, embedded: 2, network: 1, missing: 1, warnings: 0, items: { users: 2, posts: 3, edges: 0 }, media: 3,
+    });
+    expect(done.progress).toEqual({ done: 4, total: 4, unit: 'urls' });
+    // Navegou pela URL normalizada (reel em /reels/<sc>/, post sem o handle), uma licença de page_view por URL.
+    const navs = ext.requests.filter((r) => r.method === 'navigate').map((r) => (r.params as { url: string }).url);
+    expect(navs).toEqual([
+      'https://www.instagram.com/p/EXEMPLO05/', 'https://www.instagram.com/reels/EXEMPLOCF1/', 'https://www.instagram.com/p/EXEMPLO04/',
+      'https://www.instagram.com/reels/EXEMPLO99/',
+    ]);
+    expect(td.daemon.governor.limits().classes.page_view.hour.used).toBe(4);
+    // O post que não veio esperou no buffer da página dele (net_wait com o cursor e o pageId).
+    const waits = ext.requests.filter((r) => r.method === 'net_wait').map((r) => r.params as { pageId: string; afterSeq: number });
+    expect(waits.length).toBeGreaterThan(0);
+    expect(waits.every((w) => w.pageId === hex('3') && w.afterSeq === 0)).toBe(true);
+    const store = td.daemon.store;
+    expect(store.getPost('3000000000000000005_1000000001')).toMatchObject({ shortcode: 'EXEMPLO05', read_by: TEST_ACCOUNT.id });
+    expect(store.getPost('3000000000000000201_1000000002')).toMatchObject({ shortcode: 'EXEMPLOCF1', read_by: TEST_ACCOUNT.id });
+    expect(store.getPost('3000000000000000004_1000000001')).toMatchObject({ shortcode: 'EXEMPLO04' });
+    expect(store.getUser('1000000002')).toMatchObject({ username: 'conta_exemplo_2', read_by: TEST_ACCOUNT.id });
+    expect(done.accountId).toBe(TEST_ACCOUNT.id);
+    // Logs, auditoria e resumo sem shortcode, handle, URL ou a conta.
+    const logs = td.logs.join('\n');
+    const auditRows = JSON.stringify(td.daemon.db.sql.prepare('SELECT * FROM audit').all());
+    for (const secret of ['EXEMPLO', 'conta_exemplo', 'instagram.com', TEST_ACCOUNT.id, TEST_ACCOUNT.handle!]) {
+      expect(logs).not.toContain(secret);
+      expect(auditRows).not.toContain(secret);
+      expect(JSON.stringify(done.summary)).not.toContain(secret);
+    }
+    const granted = td.daemon.db.sql.prepare("SELECT target FROM audit WHERE event = 'action_granted'").all();
+    expect(granted).toEqual([{ target: 'post' }, { target: 'reel' }, { target: 'post' }, { target: 'reel' }]);
+  });
+
+  it('embutido: media_probe pausa com ACCOUNT_CHANGED se a conta muda na navegação, sem gravar o passo', async () => {
+    td = await startTestDaemon();
+    let account = TEST_ACCOUNT;
+    const pageId = 'c'.repeat(32);
+    await connectFakeExtension(td.port, {
+      token: td.token,
+      handlers: {
+        ig_status: () => fakeTabStatus(account),
+        navigate: () => {
+          account = TEST_ACCOUNT_B;
+          return { method: 'location', ms: 900, totalMs: 1_500, pageId };
+        },
+        net_responses: () => ({ pageId, entries: [], nextSeq: 0, truncated: false, missed: 0, stats: STATS }),
+        net_wait: () => { throw new FakeExtensionError('TIMEOUT', 'nada novo'); },
+      },
+    });
+    const job = started(td.daemon.jobs.start('media_probe', { urls: ['https://www.instagram.com/p/EXEMPLO05/', 'https://www.instagram.com/p/EXEMPLO04/'] }));
+    await until(statusIs(td.daemon.jobs, job.id, 'paused'), 'pausa');
+    expect(td.daemon.jobs.get(job.id)).toMatchObject({ pauseReason: ErrorCode.ACCOUNT_CHANGED, cursor: null, accountId: TEST_ACCOUNT.id });
+    expect(td.daemon.governor.limits().classes.page_view.hour.used).toBe(1);
+    for (const secret of [TEST_ACCOUNT.id, TEST_ACCOUNT_B.id, TEST_ACCOUNT.handle!, TEST_ACCOUNT_B.handle!]) expect(td.logs.join('\n')).not.toContain(secret);
   });
 });

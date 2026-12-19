@@ -6,7 +6,7 @@ import { COMPACT, ErrorCode, UNTRUSTED_NOTICE } from '@insta/shared';
 import type { Post, User } from '@insta/shared/ig';
 import { JobInterrupt } from '@insta/daemon';
 import type { JobType } from '@insta/daemon';
-import { startTestDaemon } from '@insta/daemon/testing';
+import { TEST_ACCOUNT, TEST_ACCOUNT_B, connectFakeExtension, fakeTabStatus, startTestDaemon } from '@insta/daemon/testing';
 import type { TestDaemon } from '@insta/daemon/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonClient } from '../src/client';
@@ -61,6 +61,8 @@ afterEach(async () => {
 
 async function setup(): Promise<{ td: TestDaemon; mcp: Client }> {
   td = await startTestDaemon({ jobTypes: [seedType] });
+  // A fila confere a conta ativa (ig_status) antes e depois de cada passo.
+  await connectFakeExtension(td.port, { token: td.token, handlers: { ig_status: () => fakeTabStatus() } });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const server = createMcpServer(new DaemonClient({ port: td.port, configDir: td.configDir }));
   await server.connect(serverSide);
@@ -255,5 +257,42 @@ describe('tools de job no MCP', () => {
     const r = await call(mcp, 'get_job', { id: '00000000-0000-4000-8000-000000000000' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/^NOT_FOUND: .*list_jobs/);
+  });
+});
+
+describe('tools de job: conta ativa (sessão 1.6)', () => {
+  it('get_job mostra a conta do job e, pausado por troca de conta, a dica de voltar à conta e retomar ou cancelar', async () => {
+    td = await startTestDaemon({ jobTypes: [seedType] });
+    let account = TEST_ACCOUNT;
+    await connectFakeExtension(td.port, { token: td.token, handlers: { ig_status: () => fakeTabStatus(account) } });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const server = createMcpServer(new DaemonClient({ port: td.port, configDir: td.configDir }));
+    await server.connect(serverSide);
+    const mcp = new Client({ name: 'jobs-conta', version: '0.0.0' });
+    await mcp.connect(clientSide);
+    cleanups.push(async () => {
+      await mcp.close();
+      await server.close();
+    });
+    const off = td.daemon.jobs.onChange((j) => {
+      if ((j.cursor as { i?: number } | null)?.i === 1) account = TEST_ACCOUNT_B;
+    });
+    cleanups.push(async () => off());
+    // pause: true dá um segundo passo: o primeiro grava; antes do segundo a conta já é outra (a pausa vem da conta, não do NO_IG_TAB).
+    const id = await runJob(td, { users: 1, posts: 0, pause: true }, 'paused');
+    const got = await call(mcp, 'get_job', { id });
+    expect(got.isError).toBe(false);
+    const job = JSON.parse(got.text).job;
+    expect(job).toMatchObject({ status: 'paused', pauseReason: 'ACCOUNT_CHANGED', account: { id: TEST_ACCOUNT.id, handle: TEST_ACCOUNT.handle } });
+    expect(job.hint).toContain('@' + TEST_ACCOUNT.handle);
+    expect(job.hint).toContain('trocar de conta');
+    expect(job.hint).toContain('resume_job');
+    expect(job.hint).toContain('cancel_job');
+    const listed = JSON.parse((await call(mcp, 'list_jobs', {})).text).jobs[0];
+    expect(listed).toMatchObject({ id, account: { handle: TEST_ACCOUNT.handle }, hint: job.hint });
+    // Retomar com a outra conta ainda ativa: pausa de novo.
+    expect((await call(mcp, 'resume_job', { id })).isError).toBe(false);
+    for (let i = 0; i < 500 && JSON.parse((await call(mcp, 'get_job', { id })).text).job.status !== 'paused'; i++) await sleep(5);
+    expect(JSON.parse((await call(mcp, 'get_job', { id })).text).job.pauseReason).toBe('ACCOUNT_CHANGED');
   });
 });

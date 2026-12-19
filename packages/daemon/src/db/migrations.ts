@@ -128,7 +128,32 @@ const initial: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial];
+/**
+ * Conta ativa (sessão 1.6): a tabela accounts (as contas do Instagram logadas no Chrome do usuário que já rodaram um job;
+ * id = ds_user_id, username = o handle lido na barra lateral), a conta de cada job (jobs.account_id) e a proveniência dos
+ * dados (read_by em users, posts e edges: a conta que leu a linha por último). Handle e id da conta são dado local: só
+ * aqui e na resposta das tools, nunca em log nem na auditoria. Linhas de antes desta migração ficam com null.
+ */
+const accounts: Migration = {
+  version: 2,
+  name: 'conta ativa',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE accounts (
+        id TEXT PRIMARY KEY,
+        username TEXT,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL
+      ) STRICT;
+      ALTER TABLE jobs ADD COLUMN account_id TEXT REFERENCES accounts (id);
+      ALTER TABLE users ADD COLUMN read_by TEXT REFERENCES accounts (id);
+      ALTER TABLE posts ADD COLUMN read_by TEXT REFERENCES accounts (id);
+      ALTER TABLE edges ADD COLUMN read_by TEXT REFERENCES accounts (id);
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

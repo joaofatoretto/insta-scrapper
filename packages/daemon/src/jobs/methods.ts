@@ -1,5 +1,5 @@
 // Métodos job_* do /rpc (sessão 1.5, T3): resolvidos pelo daemon, só sobre o banco e a fila (não tocam no Instagram).
-// job_start não tem tool MCP: o único tipo embutido (profile_probe) é diagnóstico. As respostas trazem ids e campos curtos;
+// job_start não tem tool MCP: os tipos embutidos (profile_probe, media_probe) são diagnóstico. As respostas trazem ids e campos curtos;
 // caption e biography só quando pedidos em fields (o MCP corta e marca como não confiável).
 import {
   COMPACT, ErrorCode, FINAL_JOB_STATUSES, JOB_GET_DEFAULT_FIELDS, JOB_LIST_DEFAULT_FIELDS, Method, jobGetParamsSchema, jobIdParamsSchema,
@@ -14,7 +14,13 @@ import type { JobRecord } from './types';
 
 type Field = 'status' | 'progress' | 'summary' | 'counts' | 'sample' | 'result_path' | 'params' | 'times' | 'caption' | 'biography';
 
-/** O job no fio, só com os campos pedidos (id, type, status e rev sempre). */
+/** Conta do Instagram do job (id e handle do banco local), ou null. Vai só na resposta (dado local, nunca em log). */
+function accountOf(job: JobRecord, store: Store): { id: string; handle: string | null } | null {
+  if (job.accountId === null) return null;
+  return { id: job.accountId, handle: store.getAccount(job.accountId)?.username ?? null };
+}
+
+/** O job no fio, só com os campos pedidos (id, type, status e rev sempre; com 'status', também a conta). */
 export function jobView(job: JobRecord, fields: readonly Field[], store: Store): JobView {
   const has = (f: Field) => fields.includes(f);
   return {
@@ -22,7 +28,7 @@ export function jobView(job: JobRecord, fields: readonly Field[], store: Store):
     type: job.type,
     status: job.status,
     rev: job.rev,
-    ...(has('status') ? { pauseReason: job.pauseReason, errorCode: job.errorCode, retryAt: job.retryAt } : {}),
+    ...(has('status') ? { pauseReason: job.pauseReason, errorCode: job.errorCode, retryAt: job.retryAt, account: accountOf(job, store) } : {}),
     ...(has('progress') ? { progress: job.progress } : {}),
     ...(has('summary') ? { summary: job.summary } : {}),
     ...(has('counts') ? { counts: store.jobItemCounts(job.id) } : {}),

@@ -21,7 +21,36 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.NOT_FOUND]: 'Confira o id com list_jobs.',
   [ErrorCode.BLOCKED]:
     'O disjuntor está aberto por um sinal de bloqueio do Instagram: pare e não faça nenhuma ação na conta até o prazo. Não tente contornar.',
+  [ErrorCode.ACCOUNT_CHANGED]:
+    'A conta ativa na aba do Instagram não é a conta com que o job começou. Volte à conta do job pelo menu do perfil (opção de ' +
+    'trocar de conta, sem digitar senha) e retome com resume_job, ou cancele com cancel_job.',
+  [ErrorCode.ACCOUNT_UNKNOWN]:
+    'A aba está logada, mas a conta ativa não pôde ser lida: recarregue a aba do Instagram (F5) e confira ig_status (campo account).',
 };
+
+/** Dica quando a extensão não informa a conta ativa (anterior à sessão 1.6). */
+export const ACCOUNT_FIELD_MISSING_HINT =
+  'A extensão é anterior à sessão 1.6 e não informa a conta ativa: atualize-a (no WSL, pnpm --filter @insta/extension deploy:win) e, se ' +
+  'ela não se recarregar sozinha, recarregue-a em chrome://extensions. Até lá os jobs seguem sem registrar a conta.';
+/** Por que a conta (account null) ou o handle dela (account.handle null) não foi lido. */
+export const ACCOUNT_REASON_HINTS: Record<string, string> = {
+  no_id: 'Logada, mas sem o id da conta ativa (cookie ds_user_id): recarregue a aba (F5). Os jobs pausam com ACCOUNT_UNKNOWN até a conta ser lida.',
+  no_profile_link:
+    'O id da conta ativa foi lido, mas o handle não (link Perfil da barra lateral não achado): abra a página inicial ou recarregue a aba. ' +
+    'Os jobs funcionam só com o id.',
+  viewer_mismatch:
+    'A página está em transição de conta (o cookie e a página dizem contas diferentes): termine a troca e recarregue a aba (F5). Os ' +
+    'jobs pausam com ACCOUNT_UNKNOWN até lá.',
+};
+const ACCOUNT_UNREADABLE_HINT = 'A conta ativa não pôde ser lida: recarregue a aba do Instagram (F5).';
+
+/** Dica sobre a conta ativa (só com a aba aberta e logada), ou null. */
+export function accountHint(s: Pick<IgStatusResult, 'account' | 'accountReason'>): string | null {
+  if (s.account === undefined) return ACCOUNT_FIELD_MISSING_HINT;
+  if (s.account === null) return (s.accountReason && ACCOUNT_REASON_HINTS[s.accountReason]) || ACCOUNT_UNREADABLE_HINT;
+  if (s.account.handle === null) return (s.accountReason && ACCOUNT_REASON_HINTS[s.accountReason]) || ACCOUNT_REASON_HINTS.no_profile_link!;
+  return null;
+}
 
 /** Dica para quando a extensão não está conectada (ig_status responde, mas sem aba). */
 export const NOT_CONNECTED_HINT =
@@ -45,7 +74,10 @@ function failure(code: string, message: string): CallToolResult {
   return text(code + ': ' + message + (hint ? ' ' + hint : ''), true);
 }
 
-/** ig_status: extensão conectada, aba do Instagram aberta, logada ou não, URL atual e se a aba está visível. */
+/**
+ * ig_status: extensão conectada, aba do Instagram aberta, logada ou não, URL atual, se a aba está visível e a conta ativa
+ * (account: id e handle; dado local, só na resposta). Sem conta legível (ou sem o campo, extensão antiga): dica em hints.
+ */
 export async function igStatusHandler(client: DaemonClient): Promise<CallToolResult> {
   try {
     const r = await client.rpc(Method.ig_status);
@@ -58,6 +90,10 @@ export async function igStatusHandler(client: DaemonClient): Promise<CallToolRes
     if (!s.extensionConnected) hints.push(NOT_CONNECTED_HINT);
     else {
       if (!s.loggedIn) hints.push(NOT_LOGGED_IN_HINT);
+      else {
+        const a = accountHint(s);
+        if (a) hints.push(a);
+      }
       if (!s.visible) hints.push(NOT_VISIBLE_HINT);
     }
     return text(hints.length > 0 ? { ...s, hints } : s);

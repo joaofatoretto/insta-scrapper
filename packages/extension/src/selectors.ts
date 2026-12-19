@@ -10,6 +10,7 @@
 //  - aqui só se ACHA o elemento: clicar, digitar e esperar são das sessões de ação, e passam pelo governador.
 
 import { detectBlockInPath } from '@insta/shared/block';
+import { IG_HANDLE_PATTERN } from '@insta/shared/constants';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Tipos mínimos do DOM (como PageLike em page.ts): este arquivo é importado por pacotes sem a lib DOM (o typecheck do mcp
@@ -71,6 +72,12 @@ export const LABELS = {
   navReels: L(['Reels']),
   navMessages: L(['Mensagens'], ['Messages']),
   navSearch: L(['Pesquisa'], ['Search']),
+  navProfile: L(['Perfil'], ['Profile']),
+  /**
+   * alt da foto do perfil (modelos: {handle} é o handle). Só serve para conferir que a foto dentro do link Perfil é da
+   * mesma conta do href; alt que não casa com nenhum modelo não diz nada (não recusa o link).
+   */
+  profilePictureAlt: L(['Foto do perfil de {handle}'], ["{handle}'s profile picture", '{handle}’s profile picture', 'Foto de perfil de {handle}']),
   // inbox
   threadList: L(['Lista de tópicos'], ['Thread list', 'Chats']),
   newMessage: L(['Nova mensagem'], ['New message']),
@@ -253,6 +260,14 @@ const CONTROLS = {
   navReels: { css: hrefSelector('^=', '/reels/'), via: 'none', labels: LABELS.navReels, role: 'link', status: 'observado', what: 'Link "Reels" (/reels/).' },
   navMessages: { css: hrefSelector('^=', '/direct/inbox'), via: 'none', labels: LABELS.navMessages, role: 'link', status: 'observado', what: 'Link "Mensagens" (/direct/inbox/); é o mesmo de loggedInNav.' },
   navSearch: { css: hrefSelector('=', '/explore/'), via: 'none', labels: LABELS.navSearch, role: 'link', status: 'observado', what: 'Link "Pesquisa" da navegação (/explore/, a grade do explorar; a caixa de busca é searchInput).' },
+  navProfile: {
+    css: hrefSelector('^=', '/'),
+    via: 'text',
+    labels: LABELS.navProfile,
+    role: 'link',
+    status: 'observado',
+    what: 'Link "Perfil" da barra lateral (a[role=link] href="/<handle>/" com a foto "Foto do perfil de <handle>" e o texto "Perfil", que fica no DOM com a barra recolhida). Dá o handle da conta ativa: use findProfileHandle (confere o href e o alt da foto). Só leitura, nunca clicar.',
+  },
 
   // ---- Inbox (/direct/inbox/) ----
   inboxThreadList: {
@@ -399,8 +414,8 @@ export const SELECTORS = {
 } as const;
 
 /**
- * Cookie sem HttpOnly que o Instagram define só com sessão aberta.
- * Só a existência é conferida; o valor nunca é lido para fora nem devolvido.
+ * Cookie sem HttpOnly que o Instagram define só com sessão aberta. detectLoggedIn só confere a existência; desde a sessão
+ * 1.6 o valor (id numérico da conta ativa) vai no account.id do ig_status (page.ts, cookieAccountId) e nunca para log.
  */
 export const LOGGED_IN_COOKIE = 'ds_user_id';
 
@@ -618,3 +633,71 @@ export function isChallengePath(pathname: string): boolean {
 export function isThreadPath(pathname: string): boolean {
   return pathname.startsWith(PATHS.threadPrefix) && pathname.length > PATHS.threadPrefix.length;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conta ativa (sessão 1.6)
+
+/**
+ * Primeiros segmentos de caminho que são rotas do Instagram, não handles (um link /explore/ ou /reels/ nunca é o do perfil).
+ * Em minúsculas.
+ */
+export const RESERVED_ROUTES: ReadonlySet<string> = new Set([
+  'about', 'accounts', 'api', 'ar', 'challenge', 'developer', 'direct', 'directory', 'emails', 'explore', 'graphql', 'igtv',
+  'legal', 'locations', 'lite', 'nametag', 'notifications', 'oauth', 'p', 'privacy', 'reel', 'reels', 'session', 'stories',
+  'topics', 'tv', 'web', 'your_activity', 'create', 'settings', 'threads', 'download', 'press', 'help',
+]);
+
+/** href "/<handle>/" (um segmento só, sem query) → o handle, se ele tem a forma de handle e não é rota reservada; senão null. */
+export function handleFromProfileHref(href: string | null): string | null {
+  if (href === null) return null;
+  const m = /^\/([^/?#]+)\/?$/.exec(href);
+  const h = m?.[1];
+  if (h === undefined || !IG_HANDLE_PATTERN.test(h) || RESERVED_ROUTES.has(h.toLowerCase())) return null;
+  return h;
+}
+
+const ALT_TEMPLATES: readonly RegExp[] = LABELS.profilePictureAlt.all.map((t) => {
+  const [before = '', after = ''] = t.split('{handle}');
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('^' + esc(before) + '(.+?)' + esc(after) + '$', 'i');
+});
+
+/**
+ * alt de uma foto de perfil → o handle que ele nomeia (modelos de LABELS.profilePictureAlt), ou null se o alt não segue
+ * nenhum modelo.
+ */
+export function handleFromPictureAlt(alt: string | null): string | null {
+  if (alt === null) return null;
+  const text = alt.replace(/\s+/g, ' ').trim();
+  for (const re of ALT_TEMPLATES) {
+    const h = re.exec(text)?.[1]?.trim();
+    if (h !== undefined && h !== '') return h;
+  }
+  return null;
+}
+
+/**
+ * Handle da conta ativa pelo link "Perfil" da barra lateral (navProfile): texto visível "Perfil" (ou a hipótese em inglês),
+ * href "/<handle>/" de um segmento que não é rota reservada e, se o link tem uma foto cujo alt nomeia um handle, o mesmo
+ * handle (senão o link é ignorado). Vários links que discordam = null. Só lê; nunca clica. O handle é dado local: nunca
+ * em log.
+ */
+export function findProfileHandle(root: RootLike): string | null {
+  let found: string | null = null;
+  for (const el of findAll(root, 'navProfile')) {
+    const handle = handleFromProfileHref(el.getAttribute('href'));
+    if (handle === null) continue;
+    let agrees = true;
+    for (const img of Array.from(el.querySelectorAll('img[alt]'))) {
+      const named = handleFromPictureAlt(img.getAttribute('alt'));
+      if (named !== null && named.toLowerCase() !== handle.toLowerCase()) agrees = false;
+    }
+    if (!agrees) continue;
+    if (found !== null && found.toLowerCase() !== handle.toLowerCase()) return null;
+    found ??= handle;
+  }
+  return found;
+}
+
+/** Blocos de JSON embutido no HTML da carga (sessão 1.6): o content script lê o textContent, sem mudar nada. */
+export const EMBEDDED_JSON_SCRIPTS = 'script[type="application/json"]';

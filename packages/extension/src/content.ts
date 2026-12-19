@@ -2,14 +2,18 @@
 // aperto de mão com o hook do main world). Responde se há sessão aberta e se a página está visível (lendo o DOM na hora da
 // pergunta), guarda as respostas que o hook captura num buffer desta aba e as entrega ao service worker sob demanda, e
 // navega como pessoa quando o service worker pede (link visível ou location). Nenhuma outra ação na página.
+// Sessão 1.6: uma vez por carga, põe no buffer o JSON embutido no HTML (kind 'embedded') e lê a conta ativa a cada
+// CONTENT_STATUS (cookie ds_user_id, link Perfil e o último data.viewer desta página). Id e handle nunca vão para log.
 import { INSTAGRAM_ORIGIN } from '@insta/shared/constants';
+import { viewerIdOfBody, viewerIdOfData } from '@insta/shared/ig/viewer';
 import { CaptureBuffer, randomHex128 } from './capture-buffer';
 import { answerNet } from './content-net';
+import { navigationEntryUrl, startEmbeddedRead } from './embedded-page';
 import { createBlockWatch, startPageWatch } from './block-watch';
 import { CONTENT_STATUS, HELLO, NAV_GO } from './messages';
 import { createNavigator, domNavigatePage, parseNavigateRequest } from './navigate-page';
 import { startContentChannel } from './net-channel';
-import { answerStatus, shouldRegister } from './page';
+import { ViewerTracker, answerStatus, cookieAccountId, shouldRegister } from './page';
 
 // O service worker reinjeta este script quando a aba não responde a tempo; se a primeira cópia só estava lenta,
 // a segunda não registra de novo. Uma cópia órfã (extensão recarregada) não conta: a nova registra (e o init dela
@@ -18,16 +22,38 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
   const buffer = new CaptureBuffer({ pageId: randomHex128(crypto) });
   // Sinais de bloqueio (sessão 1.4): respostas capturadas, URL e avisos na tela vão ao service worker (só código e origem).
   const watch = createBlockWatch((msg) => chrome.runtime.sendMessage(msg));
+  // Último data.viewer desta página, com o id do cookie no momento (conferência da conta ativa).
+  const viewers = new ViewerTracker();
+  const noteViewer = (viewerId: string | null): void => {
+    if (viewerId !== null) viewers.note(viewerId, cookieAccountId(document.cookie));
+  };
   startContentChannel(window, {
     nonce: randomHex128(crypto),
     origin: INSTAGRAM_ORIGIN,
     onResponse: (r) => {
       buffer.push(r);
       watch.checkResponse(r);
+      noteViewer(viewerIdOfBody(r.body));
     },
     onSkipped: (n) => buffer.noteSkipped(n),
     onInvalid: () => buffer.noteInvalid(),
     onTooLarge: () => buffer.noteRejected(),
+  });
+
+  // JSON embutido no HTML: uma vez por carga, no DOMContentLoaded (ou na hora, se reinjetado depois da carga).
+  startEmbeddedRead({
+    doc: document,
+    href: () => location.href,
+    navigationUrl: () => navigationEntryUrl(performance),
+    now: () => Date.now(),
+    onItem: (item) => {
+      buffer.push(item.response);
+      noteViewer(viewerIdOfData(item.data));
+    },
+    onSkipped: (n) => buffer.noteSkipped(n),
+    onRejected: (n) => {
+      for (let i = 0; i < n; i++) buffer.noteRejected();
+    },
   });
 
   // Uma navegação por vez nesta aba (a segunda responde BUSY sem agir).
@@ -37,7 +63,7 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
     if (sender.id !== chrome.runtime.id) return false;
     const type = typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined;
     if (type === CONTENT_STATUS) {
-      const status = answerStatus(document, location.pathname);
+      const status = answerStatus(document, location.pathname, viewers.last);
       if (status.block) watch.report(status.block.code, status.block.source);
       sendResponse(status);
       return false;

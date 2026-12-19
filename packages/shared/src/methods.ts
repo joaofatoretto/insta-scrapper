@@ -3,6 +3,7 @@ import {
   NAVIGATE_MAX_TIMEOUT_MS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
+  ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS,
 } from './constants';
 import { ACTION_CLASSES } from './actions';
 import type { ActionClass } from './actions';
@@ -85,6 +86,19 @@ export const breakerSnapshotSchema = z.object({
 });
 export type BreakerSnapshot = z.infer<typeof breakerSnapshotSchema>;
 
+/**
+ * Conta ativa na aba (sessão 1.6): id pelo cookie ds_user_id, handle pelo link Perfil da barra lateral (null se o link não
+ * foi achado), conferidos com o data.viewer das respostas desta página quando houver. Dado local: só no banco e na
+ * resposta da tool, nunca em log nem na auditoria.
+ */
+export const activeAccountSchema = z.object({
+  id: z.string().regex(IG_USER_ID_PATTERN),
+  handle: z.string().regex(IG_HANDLE_PATTERN).nullable(),
+  /** Uma resposta desta página trouxe data.viewer com o mesmo id. */
+  viewerChecked: z.boolean(),
+});
+export type ActiveAccount = z.infer<typeof activeAccountSchema>;
+
 /** O que a extensão responde a ig_status. Campos desconhecidos são descartados. */
 export const igTabStatusSchema = z.object({
   tabOpen: z.boolean(),
@@ -95,6 +109,13 @@ export const igTabStatusSchema = z.object({
   visible: z.boolean(),
   /** Sinal de bloqueio na tela ou na URL da aba, visto agora pelo content script (o daemon abre o disjuntor). */
   block: blockSignalSchema.optional(),
+  /**
+   * Conta ativa (sessão 1.6). null = não legível (o motivo em accountReason). Ausente = extensão anterior à 1.6 (não sabe
+   * ler a conta).
+   */
+  account: activeAccountSchema.nullable().optional(),
+  /** Por que account é null, ou por que account.handle é null. */
+  accountReason: z.enum(ACCOUNT_REASONS).optional(),
 });
 export type IgTabStatus = z.infer<typeof igTabStatusSchema>;
 
@@ -112,7 +133,8 @@ export type ReloadExtensionResult = z.infer<typeof reloadExtensionResultSchema>;
 // Captura de rede: net_responses e net_wait ------------------------------------------------------------------------
 // O corpo é conteúdo do Instagram (dado não confiável). Nunca vai para log; só o código que pediu o lê.
 
-export const netKindSchema = z.enum(['fetch', 'xhr']);
+/** fetch e xhr: rede (hook do main world); embedded: JSON embutido no HTML da carga do zero (content script, sessão 1.6). */
+export const netKindSchema = z.enum(NET_ENTRY_KINDS);
 const pageIdSchema = z.string().regex(PAGE_ID_PATTERN);
 const seqSchema = z.number().int().nonnegative();
 

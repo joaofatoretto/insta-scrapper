@@ -93,6 +93,43 @@ export const NET_DOC_ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/;
 export const NET_FRIENDLY_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** Id de uma página (instância do content script): 128 bits aleatórios em hex. */
 export const PAGE_ID_PATTERN = /^[0-9a-f]{32}$/;
+/**
+ * Tipos de entrada do buffer da captura: fetch e xhr vêm do hook de rede (main world); embedded (sessão 1.6) é o JSON
+ * embutido no HTML numa carga do zero, lido pelo content script (nunca aceito do main world).
+ */
+export const NET_ENTRY_KINDS = ['fetch', 'xhr', 'embedded'] as const;
+export type NetEntryKind = (typeof NET_ENTRY_KINDS)[number];
+
+// JSON embutido no HTML (sessão 1.6) ---------------------------------------------------------------------------------
+// Observado ao vivo (18/12, página de perfil): 42 blocos application/json, ~1 MB somados, o maior com ~431 KB. Só os blocos
+// que passam no filtro barato (__bbox e uma chave de dados conhecida) são parseados; os tetos abaixo valem para eles.
+/** Bloco <script type="application/json"> maior que isto (caracteres) nem é parseado: o mesmo teto do corpo de uma resposta. */
+export const EMBEDDED_MAX_BLOCK_CHARS = CAPTURE_MAX_BODY_CHARS;
+/** Caracteres somados dos blocos parseados numa carga de página (4 blocos do tamanho máximo). */
+export const EMBEDDED_MAX_PAGE_CHARS = 4 * CAPTURE_MAX_BODY_CHARS;
+/** Entradas embedded postas no buffer numa carga de página (o post e o feed de reels trazem uma cada). */
+export const EMBEDDED_MAX_PAGE_ENTRIES = 8;
+/**
+ * Corpo maior que isto (caracteres) não é examinado em busca de data.viewer (conferência da conta ativa). A resposta que o
+ * traz (PolarisProfilePageContentQuery) é pequena; o teto evita um JSON.parse grande a cada resposta capturada.
+ */
+export const VIEWER_SCAN_MAX_CHARS = 512 * 1024;
+
+// Conta ativa (sessão 1.6) ------------------------------------------------------------------------------------------
+/**
+ * Id numérico de uma conta do Instagram (cookie ds_user_id, data.viewer.user.id). Junto com o handle é dado local: só
+ * no banco e na resposta da tool, nunca em log, auditoria ou no repositório.
+ */
+export const IG_USER_ID_PATTERN = /^[0-9]{1,24}$/;
+/** Handle do Instagram: 1 a 30 letras, dígitos, ponto ou sublinhado. */
+export const IG_HANDLE_PATTERN = /^[A-Za-z0-9._]{1,30}$/;
+/**
+ * Por que a conta ativa (ou só o handle dela) não foi lida: not_logged_in (sem sessão na aba), no_id (sem o cookie
+ * ds_user_id), no_profile_link (sem o link Perfil da barra lateral: a conta vem só com o id, handle null),
+ * viewer_mismatch (o data.viewer de uma resposta desta página diz outra conta que o cookie: página em transição).
+ */
+export const ACCOUNT_REASONS = ['not_logged_in', 'no_id', 'no_profile_link', 'viewer_mismatch'] as const;
+export type AccountReason = (typeof ACCOUNT_REASONS)[number];
 
 // Navegação (sessão 1.2, T5) -----------------------------------------------------------------------------------------
 /** navigate: prazo padrão e teto (escolha da aba, pausas, clique ou location, chegada e pausa depois). */

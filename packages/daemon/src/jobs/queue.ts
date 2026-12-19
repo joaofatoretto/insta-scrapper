@@ -9,6 +9,10 @@
 //   'queued' e 'waiting' vão a paused ('breaker', com o código). Nada começa sozinho depois de um bloqueio: quando o
 //   disjuntor fecha, cada job volta só por resume(id). Com ele aberto, start e resume recusam com BLOCKED.
 // - Extensão, aba ou login faltando: paused com o código (precisa do usuário).
+// - Conta ativa (sessão 1.6): antes de cada passo e de novo depois dele (antes do commit), o runner pergunta ig_status.
+//   O job grava a conta da primeira checagem (jobs.account_id) e os dados levam read_by; conta diferente = paused
+//   ACCOUNT_CHANGED (depois do passo, o resultado dele é descartado); logada com a conta ilegível = paused ACCOUNT_UNKNOWN;
+//   extensão anterior à 1.6 (sem o campo account) = segue sem conta (account_id e read_by null). Retomar confere de novo.
 // - Daemon reiniciado: todo 'running' vira paused ('restart'), com o cursor salvo. Isso só acontece em startRunner (o
 //   daemon chama depois de o listen dar certo): um segundo daemon que falha com a porta ocupada nunca mexe nos jobs do
 //   primeiro.
@@ -19,7 +23,7 @@
 import { appendFileSync, chmodSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { ErrorCode, isErrorCode } from '@insta/shared';
+import { ErrorCode, Method, igStatusResultSchema, isErrorCode } from '@insta/shared';
 import type { ErrorCodeValue, RpcResponse } from '@insta/shared';
 import type { AuditInput, AuditLog } from '../audit';
 import type { Store } from '../db/store';
@@ -67,7 +71,7 @@ export const WAIT_CODES: readonly string[] = [
 /** Precisam do usuário: o job pausa com o código como motivo. */
 export const PAUSE_CODES: readonly string[] = [
   ErrorCode.EXTENSION_NOT_CONNECTED, ErrorCode.EXTENSION_DISCONNECTED, ErrorCode.NO_IG_TAB, ErrorCode.NOT_LOGGED_IN,
-  ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, ErrorCode.LOCAL_CAP, ErrorCode.BUSY,
+  ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, ErrorCode.LOCAL_CAP, ErrorCode.BUSY, ErrorCode.ACCOUNT_CHANGED, ErrorCode.ACCOUNT_UNKNOWN,
 ];
 
 /** Código interno de um passo abortado (nunca gravado: o motivo do aborto é que decide o estado). */
@@ -85,6 +89,28 @@ interface Running {
   id: string;
   ac: AbortController;
   reason: AbortReason | null;
+}
+
+type Raced<T> = { kind: 'value'; v: T } | { kind: 'error'; err: unknown } | { kind: 'aborted' };
+
+/** Corre p contra o aborto do job (cancelar, disjuntor, parar): abortado volta na hora, sem esperar p. */
+function raceAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<Raced<T>> {
+  return Promise.race([
+    p.then(
+      (v): Raced<T> => ({ kind: 'value', v }),
+      (err: unknown): Raced<T> => ({ kind: 'error', err }),
+    ),
+    new Promise<Raced<T>>((resolve) => {
+      if (signal.aborted) return resolve({ kind: 'aborted' });
+      const onAbort = () => resolve({ kind: 'aborted' });
+      signal.addEventListener('abort', onAbort, { once: true });
+      // Sem acumular ouvintes no signal do job (três corridas por passo): sai quando p termina.
+      void p.then(
+        () => signal.removeEventListener('abort', onAbort),
+        () => signal.removeEventListener('abort', onAbort),
+      );
+    }),
+  ]);
 }
 
 const realDelay = (ms: number) =>
@@ -324,6 +350,9 @@ export class JobQueue {
     this.#log('job ' + job.id + ' (' + job.type + ') rodando');
     this.#emit(cur);
     let pending: Promise<unknown> | null = null;
+    const track = (p: Promise<unknown>) => {
+      pending = p;
+    };
     try {
       for (;;) {
         if (run.reason) break;
@@ -333,27 +362,28 @@ export class JobQueue {
           this.#pauseAllForBreaker(b.code);
           break;
         }
+        // Conta ativa antes do passo (grava a do job na primeira vez).
+        const before = await this.#checkAccount(cur, run, track);
+        if (!before) break;
+        pending = null;
+        cur = before.job;
+        const step = cur;
         const stepPromise = Promise.resolve().then(() =>
-          type.step(this.#context(job.id, run.ac.signal), { id: job.id, params: params.data, cursor: cur!.cursor }),
+          type.step(this.#context(job.id, run.ac.signal), { id: job.id, params: params.data, cursor: step.cursor }),
         );
         pending = stepPromise;
-        const outcome = await Promise.race([
-          stepPromise.then(
-            (r) => ({ kind: 'result' as const, r }),
-            (err: unknown) => ({ kind: 'error' as const, err }),
-          ),
-          new Promise<{ kind: 'aborted' }>((resolve) => {
-            if (run.ac.signal.aborted) resolve({ kind: 'aborted' });
-            run.ac.signal.addEventListener('abort', () => resolve({ kind: 'aborted' }), { once: true });
-          }),
-        ]);
+        const outcome = await raceAbort(stepPromise, run.ac.signal);
         if (run.reason || outcome.kind === 'aborted') break;
         pending = null;
         if (outcome.kind === 'error') {
           this.#interrupt(job.id, outcome.err);
           break;
         }
-        const next = this.#commit(job.id, outcome.r);
+        // De novo depois do passo: trocou de conta no meio (ou parou por outro motivo) = o resultado é descartado.
+        const after = await this.#checkAccount(cur, run, track);
+        if (!after) break;
+        pending = null;
+        const next = this.#commit(job.id, outcome.v, after.accountId);
         if (!next || next.status !== 'running') break;
         cur = next;
       }
@@ -401,8 +431,75 @@ export class JobQueue {
     };
   }
 
-  /** Grava o resultado de um passo numa transação (só se o job ainda está running). Devolve o job atualizado. */
-  #commit(id: string, r: StepResult): JobRecord | null {
+  /**
+   * Conta ativa na aba (sessão 1.6): ig_status pelo dispatch, com o signal e o id do job. Devolve o job (com a conta já
+   * gravada) e a conta que lê agora, ou null quando o job parou (pausa, falha ou aborto). Depois do passo, null = o
+   * resultado dele é descartado (nada gravado; retomar refaz o passo do mesmo cursor, e confere a conta de novo).
+   * - erro do ig_status: tratado como o erro de um passo (#interrupt: pausa, espera ou falha pelo código);
+   * - extensão desconectada, sem aba ou sem login: paused com EXTENSION_NOT_CONNECTED, NO_IG_TAB ou NOT_LOGGED_IN;
+   * - sem o campo account (extensão anterior à 1.6): segue sem conta (account_id e read_by ficam null; um job que já tinha
+   *   conta não é conferido enquanto a extensão não informar);
+   * - account null (logada, conta ilegível): paused ACCOUNT_UNKNOWN;
+   * - job sem conta: grava a atual; conta diferente da do job: paused ACCOUNT_CHANGED.
+   * Id e handle vão só ao banco (accounts, jobs.account_id, read_by): nunca ao log nem à auditoria (job_paused leva o código).
+   */
+  async #checkAccount(
+    job: JobRecord,
+    run: Running,
+    track: (p: Promise<unknown>) => void,
+  ): Promise<{ job: JobRecord; accountId: string | null } | null> {
+    const call = Promise.resolve().then(() => this.#dispatch(Method.ig_status, {}, { signal: run.ac.signal, jobId: job.id }));
+    track(call);
+    const out = await raceAbort(call, run.ac.signal);
+    if (run.reason || out.kind === 'aborted') return null;
+    const pause = (code: string): null => {
+      this.#pauseRunning(job.id, code, code);
+      return null;
+    };
+    // A checagem é contabilidade, não o passo: uma falha dela (TIMEOUT, resposta fora do formato, erro interno) pausa o job
+    // com o código, retomável do cursor salvo, em vez de falhar o job. Só BLOCKED e as recusas com prazo seguem o caminho
+    // de um passo (disjuntor; waiting).
+    if (out.kind === 'error') {
+      if (out.err instanceof JobInterrupt && (out.err.code === ErrorCode.BLOCKED || WAIT_CODES.includes(out.err.code))) {
+        this.#interrupt(job.id, out.err);
+        return null;
+      }
+      return pause(out.err instanceof JobInterrupt && isErrorCode(out.err.code) ? out.err.code : ErrorCode.INTERNAL);
+    }
+    const res = out.v;
+    if (!res.ok) {
+      const code = res.error.code;
+      if (code === ErrorCode.BLOCKED || (WAIT_CODES.includes(code) && res.error.retryAt !== undefined)) {
+        this.#interrupt(job.id, new JobInterrupt(code, res.error.retryAt ?? null));
+        return null;
+      }
+      return pause(isErrorCode(code) ? code : ErrorCode.INTERNAL);
+    }
+    const parsed = igStatusResultSchema.safeParse(res.result);
+    if (!parsed.success) return pause(ErrorCode.INVALID_RESPONSE);
+    const s = parsed.data;
+    if (!s.extensionConnected) return pause(ErrorCode.EXTENSION_NOT_CONNECTED);
+    if (!s.tabOpen) return pause(ErrorCode.NO_IG_TAB);
+    if (!s.loggedIn) return pause(ErrorCode.NOT_LOGGED_IN);
+    if (s.account === undefined) return { job, accountId: null };
+    if (s.account === null) return pause(ErrorCode.ACCOUNT_UNKNOWN);
+    const id = this.#store.upsertAccount(s.account.id, s.account.handle);
+    if (id === null) return pause(ErrorCode.ACCOUNT_UNKNOWN);
+    if (job.accountId === null) {
+      const updated = this.#store.updateJob(job.id, { accountId: id }, ['running']);
+      if (!updated) return null;
+      this.#emit(updated);
+      return { job: updated, accountId: id };
+    }
+    if (job.accountId !== id) return pause(ErrorCode.ACCOUNT_CHANGED);
+    return { job, accountId: id };
+  }
+
+  /**
+   * Grava o resultado de um passo numa transação (só se o job ainda está running). readBy = a conta que leu (null =
+   * desconhecida). Devolve o job atualizado.
+   */
+  #commit(id: string, r: StepResult, readBy: string | null): JobRecord | null {
     if (!validStep(r)) {
       this.#log('job ' + id + ': passo devolveu um resultado fora do formato');
       this.#finishFailed(id, ErrorCode.INTERNAL, ['running']);
@@ -415,7 +512,7 @@ export class JobQueue {
       if (!j || j.status !== 'running') return null;
       const refs: { kind: 'user' | 'post' | 'edge'; refId: string }[] = [];
       for (const item of r.items ?? []) {
-        const saved = this.#saveItem(item, id);
+        const saved = this.#saveItem(item, id, readBy);
         if (saved) {
           refs.push(saved.ref);
           lines.push(JSON.stringify(saved.line));
@@ -456,9 +553,9 @@ export class JobQueue {
     }
   }
 
-  #saveItem(item: JobItem, jobId: string): { ref: { kind: 'user' | 'post' | 'edge'; refId: string }; line: Record<string, unknown> } | null {
+  #saveItem(item: JobItem, jobId: string, readBy: string | null): { ref: { kind: 'user' | 'post' | 'edge'; refId: string }; line: Record<string, unknown> } | null {
     if (item.kind === 'user') {
-      const id = this.#store.upsertUser(item.user);
+      const id = this.#store.upsertUser(item.user, readBy);
       if (id === null) return null;
       const u = item.user;
       return {
@@ -470,7 +567,7 @@ export class JobQueue {
       };
     }
     if (item.kind === 'post') {
-      const id = this.#store.upsertPost(item.post);
+      const id = this.#store.upsertPost(item.post, readBy);
       if (id === null) return null;
       const p = item.post;
       return {
@@ -483,7 +580,7 @@ export class JobQueue {
       };
     }
     const e = item.edge;
-    if (!this.#store.addEdge(e.kind, e.srcId, e.dstId, jobId)) return null;
+    if (!this.#store.addEdge(e.kind, e.srcId, e.dstId, jobId, readBy)) return null;
     return { ref: { kind: 'edge', refId: e.kind + ':' + e.srcId + ':' + e.dstId }, line: { kind: 'edge', edge: e.kind, srcId: e.srcId, dstId: e.dstId } };
   }
 

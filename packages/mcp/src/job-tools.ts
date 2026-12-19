@@ -38,6 +38,12 @@ export function jobHint(job: JobView): string | undefined {
         '(veja ig_status); não tente contornar. Depois, retome com resume_job.';
     }
     if (job.pauseReason === 'restart') return 'O daemon reiniciou com o job rodando: retome com resume_job (continua de onde parou).';
+    if (job.pauseReason === ErrorCode.ACCOUNT_CHANGED) {
+      const who = job.account ? (job.account.handle !== null ? '@' + job.account.handle : 'id ' + job.account.id) : null;
+      return 'A conta ativa na aba mudou desde que o job começou' + (who ? ' (o job é da conta ' + who + ')' : '') + '. Volte à conta do job ' +
+        'pelo menu do perfil (opção de trocar de conta, sem digitar senha) e retome com resume_job (continua de onde parou; o passo ' +
+        'interrompido não foi gravado), ou cancele com cancel_job.';
+    }
     const code = job.pauseReason ?? job.errorCode ?? '';
     return (HINTS[code] ? HINTS[code] + ' ' : '') + 'Depois, retome com resume_job (continua de onde parou).';
   }

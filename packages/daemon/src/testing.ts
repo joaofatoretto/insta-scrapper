@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LOCAL_HARD_CAPS, PROTOCOL_VERSION, WS_PATH } from '@insta/shared';
-import type { DaemonMessage, RequestMessage } from '@insta/shared';
+import type { ActiveAccount, DaemonMessage, IgStatusResult, IgTabStatus, RequestMessage } from '@insta/shared';
 import WebSocket from 'ws';
 import { createDaemon } from './daemon';
 import type { Daemon, DaemonOptions } from './daemon';
@@ -121,6 +121,27 @@ export function testGovernorConfig(): GovernorConfig {
     activeHours: { window: null, timeZone: 'UTC' },
     breaker: { baseHours: 24, stepHours: 12, maxHours: 48, repeatWindowDays: 30 },
   };
+}
+
+/** Contas do Instagram inventadas dos testes (sessão 1.6): a conta A e uma outra para a troca de conta. */
+export const TEST_ACCOUNT: ActiveAccount = { id: '9000000001', handle: 'conta_teste_a', viewerChecked: true };
+export const TEST_ACCOUNT_B: ActiveAccount = { id: '9000000002', handle: 'conta_teste_b', viewerChecked: true };
+
+/**
+ * Resposta da extensão simulada a ig_status: aba aberta, logada e visível, com a conta. account null = conta ilegível
+ * (accountReason no_id); 'absent' = extensão anterior à 1.6 (sem o campo). A fila pergunta isto antes e depois de cada passo.
+ */
+export function fakeTabStatus(account: ActiveAccount | null | 'absent' = TEST_ACCOUNT): IgTabStatus {
+  return {
+    tabOpen: true, loggedIn: true, url: 'https://www.instagram.com/', visible: true,
+    ...(account !== 'absent' ? { account } : {}),
+    ...(account === null ? { accountReason: 'no_id' as const } : {}),
+  };
+}
+
+/** Resultado de ig_status no /rpc (para o dispatch simulado da fila): fakeTabStatus com a extensão conectada e o disjuntor fechado. */
+export function fakeIgStatusResult(account: ActiveAccount | null | 'absent' = TEST_ACCOUNT): IgStatusResult {
+  return { extensionConnected: true, ...fakeTabStatus(account), breaker: { open: false } };
 }
 
 /** Id de extensão só de teste (formato válido, diferente do real). */

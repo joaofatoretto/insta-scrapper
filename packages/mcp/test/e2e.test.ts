@@ -9,7 +9,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { DEFAULT_PORT, EXTENSION_ID, ErrorCode } from '@insta/shared';
 import { resolveGovernorConfig } from '@insta/daemon';
-import { rpcCall, startTestDaemon, testGovernorConfig } from '@insta/daemon/testing';
+import {
+  TEST_ACCOUNT, connectFakeExtension, fakeTabStatus, rpcCall, startTestDaemon, testGovernorConfig,
+} from '@insta/daemon/testing';
 import type { TestDaemon } from '@insta/daemon/testing';
 import { Connection } from '@insta/extension/connection';
 import type { SocketLike } from '@insta/extension/connection';
@@ -24,6 +26,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { DaemonClient } from '../src/client';
 import { createMcpServer } from '../src/server';
+import { ACCOUNT_FIELD_MISSING_HINT, ACCOUNT_REASON_HINTS } from '../src/tools';
 
 const ORIGIN = 'chrome-extension://' + EXTENSION_ID;
 const IG_URL = 'https://www.instagram.com/explore/';
@@ -166,7 +169,11 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     openTab(r.chrome);
     const out = await r.call();
     expect(out.isError).toBeUndefined();
-    expect(JSON.parse(out.text)).toEqual({ extensionConnected: true, tabOpen: true, loggedIn: true, url: IG_URL, visible: true, breaker: { open: false } });
+    // A página inventada tem o cookie ds_user_id e não tem o link Perfil: a conta vem só com o id, e a dica diz por quê.
+    expect(JSON.parse(out.text)).toEqual({
+      extensionConnected: true, tabOpen: true, loggedIn: true, url: IG_URL, visible: true, breaker: { open: false },
+      account: { id: '1234', handle: null, viewerChecked: false }, accountReason: 'no_profile_link', hints: [ACCOUNT_REASON_HINTS.no_profile_link],
+    });
     // O daemon nunca loga a URL, o token ou o resultado.
     const logs = r.td.logs.join('\n');
     expect(logs).toContain('rpc ig_status -> ok');
@@ -376,5 +383,40 @@ describe('captura de rede de ponta a ponta (daemon -> WebSocket -> extensão -> 
     }
     expect((await rpcCall(r.td.port, r.td.token, 'net_responses', { limit: 0 })).json.error.code).toBe(ErrorCode.BAD_REQUEST);
     expect(r.buffer.pendingWaits).toBe(0);
+  });
+});
+
+describe('ig_status: conta ativa (sessão 1.6)', () => {
+  it('ig_status mostra a conta ativa (handle e id) e, sem conta legível, uma dica pelo motivo', async () => {
+    const td = await startTestDaemon({ extensionId: EXTENSION_ID });
+    cleanups.push(() => td.close());
+    let tab: Record<string, unknown> = fakeTabStatus();
+    await connectFakeExtension(td.port, { token: td.token, origin: ORIGIN, handlers: { ig_status: () => tab } });
+    const mcp = await connectMcp(new DaemonClient({ port: td.port, configDir: td.configDir }));
+    const body = async () => JSON.parse((await callIgStatus(mcp)).text);
+    // Conta legível: id e handle, sem dica.
+    const ok = await body();
+    expect(ok.account).toEqual({ id: TEST_ACCOUNT.id, handle: TEST_ACCOUNT.handle, viewerChecked: true });
+    expect(ok).not.toHaveProperty('hints');
+    // Conta ilegível (logada, sem ds_user_id): account null e a dica do motivo.
+    tab = fakeTabStatus(null);
+    const unknown = await body();
+    expect(unknown).toMatchObject({ account: null, accountReason: 'no_id', hints: [ACCOUNT_REASON_HINTS.no_id] });
+    tab = { ...fakeTabStatus(null), accountReason: 'viewer_mismatch' };
+    expect((await body()).hints).toEqual([ACCOUNT_REASON_HINTS.viewer_mismatch]);
+    // Só o id (sem o link Perfil).
+    tab = { ...fakeTabStatus({ ...TEST_ACCOUNT, handle: null }), accountReason: 'no_profile_link' };
+    expect(await body()).toMatchObject({ account: { id: TEST_ACCOUNT.id, handle: null }, hints: [ACCOUNT_REASON_HINTS.no_profile_link] });
+    // Extensão anterior à 1.6 (sem o campo): dica de atualizar com o deploy:win.
+    tab = fakeTabStatus('absent');
+    const old = await body();
+    expect(old).not.toHaveProperty('account');
+    expect(old.hints).toEqual([ACCOUNT_FIELD_MISSING_HINT]);
+    expect(old.hints[0]).toContain('deploy:win');
+    // Deslogada: só a dica de login (nada da conta).
+    tab = { ...fakeTabStatus(null), loggedIn: false, accountReason: 'not_logged_in' };
+    expect((await body()).hints.join(' ')).not.toContain('conta ativa');
+    // O daemon nunca loga a conta.
+    for (const secret of [TEST_ACCOUNT.id, TEST_ACCOUNT.handle!]) expect(td.logs.join('\n')).not.toContain(secret);
   });
 });

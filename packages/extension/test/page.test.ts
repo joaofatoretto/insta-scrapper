@@ -49,11 +49,17 @@ describe('detectLoggedIn', () => {
 });
 
 describe('answerStatus', () => {
-  it('devolve só loggedIn e visibility, sem conteúdo da página nem o valor do cookie', () => {
+  it('devolve loggedIn, visibility e a conta ativa (id do cookie), sem conteúdo da página nem o nome do cookie', () => {
     const s = answerStatus(page(HOME_PAGE, [LOGGED_IN_COOKIE + '=987654321']));
-    expect(s).toEqual({ loggedIn: true, visibility: 'visible' });
+    // Sem querySelectorAll (o PageLike mínimo) o link Perfil não é procurado: handle null.
+    expect(s).toEqual({
+      loggedIn: true,
+      visibility: 'visible',
+      account: { id: '987654321', handle: null, viewerChecked: false },
+      accountReason: 'no_profile_link',
+    });
     const json = JSON.stringify(s);
-    for (const leak of ['987654321', 'Post inventado', 'Mensagens', 'ds_user_id']) expect(json).not.toContain(leak);
+    for (const leak of ['Post inventado', 'Mensagens', 'ds_user_id']) expect(json).not.toContain(leak);
   });
   it('página em segundo plano: hidden (prerender e afins também)', () => {
     expect(answerStatus(page(HOME_PAGE, [], 'hidden')).visibility).toBe('hidden');

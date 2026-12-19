@@ -94,7 +94,7 @@ describe('content script: tela e URL', () => {
     const doc = dom('<div role="dialog">Tente novamente mais tarde</div>');
     const st = answerStatus(Object.assign(doc, {}), '/explore/');
     expect(st.block).toEqual({ code: 'SCREEN_TRY_AGAIN_LATER', source: 'screen' });
-    expect(parseContentStatus({ ...st })).toEqual({ loggedIn: false, visibility: st.visibility, block: st.block });
+    expect(parseContentStatus({ ...st })).toEqual({ loggedIn: false, visibility: st.visibility, block: st.block, account: null, accountReason: 'not_logged_in' });
     expect(parseContentStatus({ loggedIn: true, visibility: 'visible', block: { code: 'X', source: 'screen' } })).toEqual({ loggedIn: true, visibility: 'visible' });
     expect(answerStatus(dom('<main></main>'), '/explore/').block).toBeUndefined();
   });

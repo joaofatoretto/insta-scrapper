@@ -102,6 +102,54 @@ describe('banco: migrações', () => {
     expect(open(dir, [one]).version).toBe(1);
   });
 
+  it('migração 2: um banco v1 com dados sobe para a v2 sem perder nada (accounts, jobs.account_id, read_by)', () => {
+    const dir = tempDir();
+    const clock = new FakeClock();
+    // Banco da sessão 1.5 (só a migração 1), com um usuário, um post com mídia, uma aresta e um job.
+    const v1 = open(dir, MIGRATIONS.slice(0, 1));
+    expect(v1.version).toBe(1);
+    // SQL cru: o Store de agora já escreve as colunas da v2.
+    const post = { id: '3000000000000000050_1000000050', shortcode: 'EXEMPLOV1' };
+    v1.sql.exec(`
+      INSERT INTO users (id, username, follower_count, first_seen_at, updated_at) VALUES ('1000000050', 'conta_inventada_v1', 7, 1, 1);
+      INSERT INTO posts (id, shortcode, owner_id, media_type, first_seen_at, updated_at)
+        VALUES ('3000000000000000050_1000000050', 'EXEMPLOV1', '1000000050', 'image', 1, 1);
+      INSERT INTO media (post_id, position, media_type, width, height) VALUES ('3000000000000000050_1000000050', 0, 'image', 1, 1);
+      INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at) VALUES ('liked', '1000000050', '3000000000000000050_1000000050', 1, 1);
+      INSERT INTO jobs (id, type, status, params, rev, created_at, updated_at)
+        VALUES ('00000000-0000-4000-8000-000000000001', 'profile_probe', 'done', '{}', 3, 1, 2);
+    `);
+    v1.close();
+    const v2 = open(dir);
+    expect(v2.version).toBe(2);
+    expect(SCHEMA_VERSION).toBe(2);
+    const s = new Store(v2, clock);
+    // Os dados de antes ficam, com read_by e account_id null.
+    expect(s.getUser('1000000050')).toMatchObject({ username: 'conta_inventada_v1', follower_count: 7, read_by: null });
+    expect(s.getPost(post.id!)).toMatchObject({ shortcode: post.shortcode, read_by: null });
+    expect(s.getMedia(post.id!).length).toBeGreaterThan(0);
+    expect(s.edges('liked', post.id!)).toEqual([expect.objectContaining({ src_id: '1000000050', read_by: null })]);
+    expect(s.getJob('00000000-0000-4000-8000-000000000001')).toMatchObject({ status: 'done', rev: 3, accountId: null });
+    const cols = (t: string) => (v2.sql.prepare('PRAGMA table_info(' + t + ')').all() as { name: string }[]).map((c) => c.name);
+    expect(cols('accounts')).toEqual(['id', 'username', 'first_seen_at', 'last_seen_at']);
+    expect(cols('jobs')).toContain('account_id');
+    for (const t of ['users', 'posts', 'edges']) expect(cols(t)).toContain('read_by');
+    // Contas e proveniência novas funcionam sobre o banco migrado.
+    expect(s.upsertAccount('9000000001', 'conta_teste_a')).toBe('9000000001');
+    clock.setNow(clock.now() + 1_000);
+    expect(s.upsertAccount('9000000001', null)).toBe('9000000001');
+    expect(s.getAccount('9000000001')).toMatchObject({ username: 'conta_teste_a', last_seen_at: clock.now() });
+    expect(s.upsertAccount('não é id', null)).toBeNull();
+    expect(s.upsertAccount('9000000002', 'handle com espaço')).toBeNull();
+    s.upsertUser(user('1000000050'), '9000000001');
+    expect(s.getUser('1000000050')).toMatchObject({ username: 'conta_inventada_v1', read_by: '9000000001' });
+    // read_by sem a conta gravada antes: a chave estrangeira recusa.
+    expect(() => s.upsertUser(user('1000000051'), '9000000099')).toThrow();
+    // Reabrir não reaplica.
+    v2.close();
+    expect(open(dir).version).toBe(2);
+  });
+
   it('arquivo que não é um banco SQLite: DatabaseError, sem recomeçar o banco', () => {
     const dir = tempDir();
     writeFileSync(dbPath(dir), 'isto não é um banco '.repeat(100));

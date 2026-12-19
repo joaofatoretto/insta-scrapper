@@ -350,6 +350,19 @@ Em **carga do zero** (`goto`, F5 ou abrir o link em aba nova) alguns dados **nã
 - **Navegação pela SPA** (clicar num link) **sempre** usa a rede: perfil, grade, modal de post, comentários.
 - Consequência para captura: para ler um post ou reel por shortcode, ou se **navega pela SPA** (clicando num link da grade ou da busca) e captura `PolarisPostActionLoadPostQueryShortcodeQuery`, ou se **lê o HTML** da carga do zero. Chamada direta ao endpoint (orçamento `direct_call`) não foi testada nesta sessão.
 
+### Captura do embutido (sessão 1.6)
+Desde a 1.6 o content script lê esses blocos e põe no **buffer da captura** uma entrada por dado reconhecível, com `kind: 'embedded'`, na mesma forma das respostas de rede: `net_responses`, `net_wait` (filtro `{ kind: 'embedded' }`, combinável com `friendlyName` e `path`) e a sonda tratam igual.
+
+- **Forma da entrada:** `method: 'GET'`, `status: 200`, `url` = URL da **página** na carga (só origem e caminho, sem query nem fragmento), `friendlyName` = nome da consulta do preloader (`adp_<Consulta>RelayPreloader_...` → `PolarisPostRootQuery`, `PolarisClipsTabDesktopContainerQuery`...) quando casa com o padrão de friendly name, `startedAt = endedAt` = hora da leitura, `body` = `JSON.stringify({ data })`. O `parseNetEntry` manda `kind: 'embedded'` ao `parseEmbedded` (pela chave de `data`, não pelo friendly name, que não é o da consulta de rede).
+- **O que entra:** só objetos `__bbox.result.data` com uma chave de `IG_DATA_KEYS` (hoje, na prática: `xdt_api__v1__media__shortcode__web_info` do post e `xdt_api__v1__clips__home__connection_v2` do feed de reels). Extrator: `extractEmbeddedData` em `packages/shared/src/ig/embedded.ts` (sem zod; o content script importa só ele, por `@insta/shared/ig/embedded`). Percorre a árvore com teto de profundidade (48) e de nós (100 mil) e nunca desce dentro de `__bbox.result` (é carga de dados). Nunca lança.
+- **Filtro barato:** um bloco só é parseado se o texto tem `"__bbox"` e alguma chave de `IG_DATA_KEYS` entre aspas; os ~40 blocos de configuração de uma página nem chegam ao `JSON.parse`.
+- **Tetos** (`packages/shared/src/constants.ts`): bloco até `EMBEDDED_MAX_BLOCK_CHARS` (= `CAPTURE_MAX_BODY_CHARS`, 2 MiB; o maior bloco visto tinha ~431 KB); por carga, até `EMBEDDED_MAX_PAGE_CHARS` (8 MiB) parseados e `EMBEDDED_MAX_PAGE_ENTRIES` (8) entradas; corpo de cada entrada até `CAPTURE_MAX_BODY_CHARS`. Bloco acima do teto conta em `stats.skipped`; corpo grande demais, em `stats.rejected`.
+- **Quando:** uma vez por carga de página (por instância do content script), no `DOMContentLoaded` (o content script começa em `document_start`). Se o content script foi **reinjetado depois da carga** (reload da extensão), lê na hora e usa como URL a da **entrada de navegação** do documento (`performance.getEntriesByType('navigation')`), que é a carga que trouxe aqueles blocos, mesmo que a SPA já tenha mudado de rota; sem essa URL, não lê. Navegação pela SPA não gera entradas embedded (ela usa a rede).
+- **Segurança:** só leitura do `textContent` (sem rede, sem mudar a página, sem global novo, sem MutationObserver); o canal do main world continua recusando `kind: 'embedded'` (só o content script cria essas entradas). Conteúdo é dado não confiável e nunca vai para log.
+- **data.viewer:** o `data` de cada entrada embedded (e o corpo de cada resposta capturada com a chave `"viewer"`, até `VIEWER_SCAN_MAX_CHARS`, 512 KB) passa por `viewerIdOfData`/`viewerIdOfBody` (`packages/shared/src/ig/viewer.ts`): o `data.viewer.user.id` (ou `pk`) confere a conta ativa (ver `docs/dom-map.md`, "Conta ativa"). Observado em `PolarisProfilePageContentQuery`.
+- **Ainda não capturado:** a forma embutida dos comentários (`PolarisPostCommentsContainerQuery`) e da grade relacionada (`xdt_api__v1__profile_timeline`, forma não digerida) em `/p/<shortcode>/`: não têm chave em `IG_DATA_KEYS` nem parser, então o extrator os pula. Blocos que o Instagram tirasse do DOM antes do `DOMContentLoaded` não seriam vistos (não observado: na checagem ao vivo os blocos continuavam no DOM).
+- **Conferido ao vivo em 2026-12-18** (carga do zero pela URL, pelo job de diagnóstico `media_probe`): `/p/<shortcode>/` deixou 1 entrada embedded com `friendlyName` `PolarisPostRootQuery` (~14 KB, `mediaInfo`); `/reels/<shortcode>/` deixou 1 com `PolarisClipsTabDesktopContainerQuery` (~56 KB, `clipsFeed`, o reel pedido entre os itens). 6 posts e reels lidos pelo embutido, 0 avisos de formato, `stats.skipped` e `stats.rejected` em 0; `net_wait` com `{ kind: 'embedded' }` achou a entrada. O `PolarisClipsTabDesktopSeedMediaQuery` do reel não virou entrada (o data dele não tem chave de `IG_DATA_KEYS`).
+
 ## Limites observados
 
 | Dado | Limite | Como aparece |
@@ -399,7 +412,7 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseProfilePage` | `PolarisProfilePageContentQuery` | [Perfil](#perfil-user) |
 | `parseUserTimeline` | `PolarisProfilePostsQuery`, `PolarisProfilePostsTabContentQuery_connection` | [Posts](#posts-de-uma-conta) |
 | `parseUserClips` | `PolarisProfileReelsTabContentQuery`, `..._connection` | [Reels](#reels-de-uma-conta) |
-| `parseMediaInfo` | `PolarisPostActionLoadPostQueryShortcodeQuery` e o JSON embutido `xdt_api__v1__media__shortcode__web_info` | [Post por shortcode](#post-e-reel-por-shortcode) |
+| `parseMediaInfo` | `PolarisPostActionLoadPostQueryShortcodeQuery` e o JSON embutido `xdt_api__v1__media__shortcode__web_info` (entrada `kind: 'embedded'`, via `parseEmbedded`) | [Post por shortcode](#post-e-reel-por-shortcode) |
 | `parseComments` | `GET /api/v1/media/<media_id>/comments/` | [Comentários](#comentários) |
 | `parseChildComments` | `GET .../comments/<comment_id>/child_comments/` | [Respostas](#respostas-a-comentários) |
 | `parseLikers` | `PolarisPostLikedByListDialogQuery` | [Curtidas](#curtidas) |
@@ -407,7 +420,9 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseUserHoverCard` | `PolarisUserHoverCardContentV2Query` | [Cartão de perfil](#cartão-de-perfil-hover) |
 | `parseTopSearch` | `PolarisSearchBoxRefetchableQuery` | [Busca](#busca) |
 | `parseKeywordSearch` | `PolarisKeywordSearchExplorePageRelayQuery`, `..._PaginationQuery` | [Hashtag](#hashtag), [Busca](#busca) |
-| `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
+| `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` (entrada `kind: 'embedded'`) e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
+
+**Entradas embedded (sessão 1.6):** `parseNetEntry` com `kind: 'embedded'` lê o corpo `{ data }` e chama `parseEmbedded` (escolhe o parser pela chave de `data`, em `IG_DATA_KEYS`). Sem zod, para o content script: `ig/embedded.ts` (`IG_DATA_KEYS`, `extractEmbeddedData`; o `registry.ts` reexporta a mesma lista) e `ig/viewer.ts` (`viewerIdOfBody`, `viewerIdOfData`), cada um num subpath próprio de `@insta/shared`. Testes: `packages/shared/test/embedded.test.ts` (blocos inventados em volta das fixtures `embedded-post` e `embedded-reels`).
 
 **Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, sugeridos, e a forma embutida de comentários e grade relacionada em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
 
@@ -434,4 +449,4 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
 - **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).
 - **Chamada direta** (`direct_call`) a qualquer endpoint; esta sessão só capturou o que a página baixou.
-- **Forma embutida** dos comentários e da grade relacionada em `/p/<shortcode>/` (existem, não foram digeridas).
+- **Forma embutida** dos comentários e da grade relacionada em `/p/<shortcode>/` (existem, não foram digeridas; a captura do embutido as pula).

@@ -25,3 +25,28 @@ describe('bundle do hook (src/hook.ts, como no build.mjs)', () => {
     expect(lines.at(-1)).toBe('})();');
   });
 });
+
+describe('bundle do content script (src/content.ts, como no build.mjs)', () => {
+  it('embutido: sem zod e sem os parsers (só o extrator do JSON embutido e o do data.viewer), tudo numa IIFE', async () => {
+    const out = await build({
+      entryPoints: ['src/content.ts'],
+      bundle: true,
+      platform: 'browser',
+      format: 'iife',
+      target: 'chrome120',
+      write: false,
+      logLevel: 'silent',
+    });
+    const code = out.outputFiles[0]!.text;
+    expect(code).not.toMatch(/zod|ZodError|\$ZodType/);
+    // Os parsers e o registry (com o formato completo das respostas) ficam no daemon.
+    expect(code).not.toMatch(/parseMediaInfo|parseNetEntry|parseClipsFeed/);
+    expect(code).toMatch(/extractEmbeddedData/);
+    expect(code).toMatch(/viewerIdOfBody/);
+    expect(code).not.toMatch(/\bimport\s*\(/);
+    const lines = code.trim().split('\n');
+    expect(lines[0]).toBe('"use strict";');
+    expect(lines[1]).toBe('(() => {');
+    expect(lines.at(-1)).toBe('})();');
+  });
+});
