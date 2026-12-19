@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { NetEntry } from '../src/index';
 import {
-  MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseChildComments, parseClipsFeed, parseComments, parseEmbedded, parseFriendships,
+  MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseEmbedded, parseFriendships,
   parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard,
   parseUserTimeline,
 } from '../src/ig/index';
@@ -41,6 +41,8 @@ const CASES: [string, string, (j: unknown) => ParseResult<unknown>][] = [
   ['parseFriendships (following)', 'following', (j) => parseFriendships(j, 'following')],
   ['parseComments', 'comments', parseComments],
   ['parseChildComments', 'child-comments', parseChildComments],
+  // A fixture é o data embutido (como embedded-post): o parser recebe { data }.
+  ['parseCommentsMedia', 'comments-media', (j) => parseCommentsMedia({ data: j })],
 ];
 
 describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos', () => {

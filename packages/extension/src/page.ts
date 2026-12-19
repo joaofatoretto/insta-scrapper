@@ -136,13 +136,21 @@ export function readActiveAccount(doc: PageLike & Partial<RootLike>, loggedIn: b
 }
 
 /**
- * Aviso de página visto agora (sessão 2.1): 'unavailable' = o título "Esta página não está disponível" (perfil inexistente).
- * Só numa página de perfil (pageRouteOf do caminho = 'profile'): em outra rota, ou sem caminho, nada é procurado. Sem
- * querySelectorAll (o PageLike mínimo), nada. Só o tipo do aviso sai daqui, nunca texto da página.
+ * Rotas em que o aviso de página indisponível é procurado: perfil (sessão 2.1) e post ou reel aberto pela URL (sessão 2.3:
+ * /p/<sc>/, /reel/<sc>/, /reels/<sc>/, /<handle>/p/<sc>/, /<handle>/reel/<sc>/; pageRouteOf 'post' ou 'reel'). O feed
+ * /reels/ sem shortcode fica de fora.
+ */
+const NOTICE_ROUTES: readonly string[] = ['profile', 'post', 'reel'];
+
+/**
+ * Aviso de página visto agora: 'unavailable' = o título "Esta página não está disponível" (perfil inexistente, sessão 2.1; o
+ * mesmo aviso visto ao vivo num shortcode inventado aberto por /p/<sc>/, sessão 2.3). Só numa rota de NOTICE_ROUTES: em outra, ou
+ * sem caminho, nada é procurado. Sem querySelectorAll (o PageLike mínimo), nada. Só o tipo do aviso sai daqui, nunca texto
+ * da página.
  */
 export function detectPageNotice(doc: PageLike & Partial<RootLike>, pathname: string | undefined): PageNotice | null {
   if (pathname === undefined || typeof doc.querySelectorAll !== 'function') return null;
-  if (pageRouteOf(INSTAGRAM_ORIGIN + (pathname.startsWith('/') ? pathname : '/' + pathname)) !== 'profile') return null;
+  if (!NOTICE_ROUTES.includes(pageRouteOf(INSTAGRAM_ORIGIN + (pathname.startsWith('/') ? pathname : '/' + pathname)))) return null;
   try {
     return findPageUnavailable(doc as RootLike) ? 'unavailable' : null;
   } catch {

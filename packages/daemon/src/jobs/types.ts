@@ -1,7 +1,7 @@
 // Tipos da fila de jobs (sessão 1.5). Um job é uma tarefa longa (listas, varreduras) feita em passos curtos (step); depois
 // de cada passo o progresso, o cursor e os dados vão ao banco numa transação, e o job pode parar e retomar dali.
 import type { RpcResponse } from '@insta/shared';
-import type { Post, User } from '@insta/shared/ig';
+import type { Comment, Post, User } from '@insta/shared/ig';
 import type { z } from 'zod';
 import type { Store } from '../db/store';
 
@@ -79,6 +79,30 @@ export interface StepResult {
    * itens, com read_by = a conta do job. Passo descartado (troca de conta) = nada gravado.
    */
   lookups?: ProfileLookup[];
+  /**
+   * Consultas de post por shortcode deste passo (sessão 2.3): gravadas em post_lookups na mesma transação dos itens, com
+   * read_by = a conta do job. O post precisa vir também nos itens (é gravado antes).
+   */
+  postLookups?: PostLookup[];
+  /** Comentários lidos neste passo (sessão 2.3), de posts que vêm nos itens: gravados em comments na mesma transação. */
+  comments?: PostComment[];
+}
+
+/** Resultado da consulta de um shortcode num passo (sessão 2.3). */
+export interface PostLookup {
+  shortcode: string;
+  /** null = post não achado. */
+  postId: string | null;
+  /** null = lido; NOT_FOUND ou POST_UNAVAILABLE. */
+  code: string | null;
+  /** A primeira página de comentários veio. */
+  commentsRead: boolean;
+}
+
+/** Um comentário de um post do passo. */
+export interface PostComment {
+  postId: string;
+  comment: Comment;
 }
 
 /** Resultado da consulta de um handle num passo. userId precisa vir também nos itens (o usuário é gravado antes). */

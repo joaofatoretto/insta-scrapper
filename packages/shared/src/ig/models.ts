@@ -126,7 +126,10 @@ export interface Post {
   viewerHasLiked: boolean | null;
   /** comments_disabled ou, se null, commenting_disabled_for_viewer (sempre null na sondagem; o tipo boolean é suposto). */
   commentsDisabled: boolean | null;
-  /** video_duration em segundos (só a grade do perfil traz). */
+  /**
+   * video_duration em segundos (só a grade do perfil traz); sem ele, num vídeo, a duração do manifesto DASH
+   * (video_dash_manifest, mediaPresentationDuration: ver dash.ts).
+   */
   videoDuration: number | null;
   hasAudio: boolean | null;
   music: Music | null;
@@ -137,7 +140,7 @@ export interface Post {
   /** carousel_media_count (null fora de carrossel). */
   carouselCount: number | null;
   media: Media;
-  // Fora de propósito: accessibility_caption (texto gerado), video_dash_manifest, longform_clip_metadata,
+  // Fora de propósito: accessibility_caption (texto gerado), video_dash_manifest (só a duração é lida), longform_clip_metadata,
   // associated_clip_medias, media_cropping_info, sponsor_tags (sempre null na sondagem), organic_tracking_token e sinais internos.
 }
 
@@ -178,6 +181,14 @@ export interface Page<T> {
   items: T[];
   nextCursor: string | null;
   hasMore: boolean | null;
+}
+
+/**
+ * Primeira página de comentários na forma GraphQL (PolarisPostCommentsContainerQuery: data.comments_media, embutida no HTML
+ * de /p/<sc>/ numa carga do zero). mediaId = comments_media.id ('POLARIS_<pk>', visto ao vivo em 2026-12-19): de qual post são.
+ */
+export interface CommentsMedia extends Page<Comment> {
+  mediaId: string | null;
 }
 
 /** Respostas de /child_comments/: cursorParam diz em que parâmetro mandar nextCursor (max_id ou min_id). */

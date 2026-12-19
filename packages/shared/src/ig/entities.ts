@@ -3,6 +3,7 @@
 import { type Need, type Obj, Reader, join, kindOf, mapItems } from './read';
 import type { BioLink, ChildPaging, Comment, FriendshipStatus, Location, Media, MediaKind, Music, Post, User } from './models';
 import { hashtagsOf, mentionsOf } from './caption';
+import { dashDurationOf } from './dash';
 
 // Usuário ------------------------------------------------------------------------------------------------------------
 
@@ -243,6 +244,9 @@ export function readPost(r: Reader, v: unknown, path: string, spec: PostSpec): P
   const children = mapItems(carousel, join(path, 'carousel_media'), (c, p) => readChild(r, c, p));
   if (kind === 'carousel' && carousel === null) r.warn(join(path, 'carousel_media'), 'array', 'null');
   const ownerId = owner?.id ?? null;
+  // O post aberto por shortcode não traz video_duration: a duração sai do manifesto DASH do vídeo, quando há (dash.ts).
+  let videoDuration = r.num(o, 'video_duration', path, n('video_duration'));
+  if (videoDuration === null && kind === 'video') videoDuration = dashDurationOf(r.str(o, 'video_dash_manifest', path, 'opt'));
   const timelinePinned = readPinned(r, o, 'timeline_pinned_user_ids', path, n('timeline_pinned_user_ids'), ownerId);
   const clipsPinned = readPinned(r, o, 'clips_tab_pinned_user_ids', path, n('clips_tab_pinned_user_ids'), ownerId);
   return {
@@ -268,7 +272,7 @@ export function readPost(r: Reader, v: unknown, path: string, spec: PostSpec): P
     countsHidden: r.bool(o, 'like_and_view_counts_disabled', path, 'req'),
     viewerHasLiked: r.bool(o, 'has_liked', path, n('has_liked')),
     commentsDisabled: commentsDisabled ?? disabledForViewer,
-    videoDuration: r.num(o, 'video_duration', path, n('video_duration')),
+    videoDuration,
     hasAudio: r.bool(o, 'has_audio', path, n('has_audio')),
     music: readMusic(r, o, path, n('clips_metadata')),
     isPaidPartnership: r.bool(o, 'is_paid_partnership', path, n('is_paid_partnership')),
@@ -302,6 +306,30 @@ function readChildPaging(r: Reader, o: Obj, path: string): ChildPaging {
     hasMoreHead: r.bool(o, 'has_more_head_child_comments', path, 'req'),
     maxCursor: r.str(o, 'next_max_child_cursor', path, 'opt'),
     minCursor: r.str(o, 'next_min_child_cursor', path, 'opt'),
+  };
+}
+
+/** Usuário de um comentário na forma GraphQL (comments_media): sem full_name nem is_private. */
+const COMMENT_GQL_USER: UserSpec = { id: 'req', username: 'req', is_verified: 'req', profile_pic_url: 'req' };
+
+/**
+ * Comentário de primeiro nível na forma GraphQL (comments_media.comments_connection.edges[].node, embutido em /p/<sc>/):
+ * pk, text, created_at, comment_like_count, child_comment_count, parent_comment_id (null) e user. Não traz a paginação das
+ * respostas nem as prévias (childPaging null, replies vazio).
+ */
+export function readGraphqlComment(r: Reader, v: unknown, path: string): Comment | null {
+  const o = r.item(v, path);
+  if (o === null) return null;
+  return {
+    id: r.id(o, 'pk', path, 'req'),
+    text: r.str(o, 'text', path, 'req'),
+    createdAt: r.num(o, 'created_at', path, 'req'),
+    likeCount: r.num(o, 'comment_like_count', path, 'req'),
+    childCommentCount: r.num(o, 'child_comment_count', path, 'req'),
+    childPaging: null,
+    replies: [],
+    parentId: r.id(o, 'parent_comment_id', path, 'nullable'),
+    user: readUser(r, r.obj(o, 'user', path, 'req'), join(path, 'user'), COMMENT_GQL_USER),
   };
 }
 

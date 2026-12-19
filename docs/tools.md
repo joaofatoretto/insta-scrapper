@@ -24,13 +24,14 @@ Vale para toda tool que devolve listas ou texto do Instagram (`get_job`, `list_j
 | Código | Quando | O que fazer |
 |---|---|---|
 | `BAD_REQUEST` | parâmetro inválido (id, fields, limit, wait_s, status, handles) | a mensagem diz os valores válidos (em `handles`, as posições inválidas) |
-| `NOT_FOUND` | job inexistente; em `get_profile`, por handle (em `errors`): o Instagram mostrou o aviso de página indisponível (detectado ao vivo em 2026-12-19) | conferir o id com `list_jobs`; conferir o handle (pode ter mudado) |
+| `NOT_FOUND` | job inexistente; em `get_profile`, por handle, e em `get_post`, por shortcode (em `errors`): o Instagram mostrou o aviso de página indisponível (detectado ao vivo em 2026-12-19 num perfil e num shortcode inventado) | conferir o id com `list_jobs`; conferir o handle (pode ter mudado) |
 | `PRIVATE` | `get_profile`: perfil privado que a conta ativa não segue. **Não é erro**: o perfil vem com `isPrivate: true`, `code: "PRIVATE"` e sem `latestPosts` | nada; só os dados do perfil são visíveis |
 | `PROFILE_UNAVAILABLE` | `get_profile`, por handle (em `errors`): a página do perfil abriu sem a consulta do perfil e sem o aviso de página inexistente (restrição de idade, bloqueio pelo dono ou outro motivo; nenhum observado). Com extensão anterior à 2.1 (sem `pageNotice`), também um perfil inexistente | conferir na aba; atualizar a extensão |
+| `POST_UNAVAILABLE` | `get_post`, por shortcode (em `errors`): a página do post abriu sem a mídia daquele shortcode e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ou outro motivo; nenhum observado). Transitório: nunca vale como cache | tentar de novo depois (o próximo `get_post` lê outra vez); conferir na aba |
 | `TAB_HIDDEN` | `list_posts` precisa ler e a aba do Instagram não está visível (nenhum job começa); ou motivo de pausa de um job `posts`: a aba ficou em segundo plano (outra aba na frente, janela minimizada ou coberta por outras janelas: o Chrome no Windows trata a janela coberta como escondida) e a lista não carrega ao rolar | deixe a aba do Instagram visível (e `resume_job`, no job pausado) |
 | `WRONG_PAGE` | `scroll` no `/rpc`: a aba não está na lista pedida (`/<handle>/` para `profile_grid`, `/<handle>/reels/` para `profile_reels`); nada rolado nem contado. O job `posts` reabre a aba do estágio sozinho | abrir a lista certa antes de rolar |
-| `NOT_LOGGED_IN`, `NO_IG_TAB`, `EXTENSION_NOT_CONNECTED` | `get_profile` ou `list_posts` precisa ler e a aba não está pronta (nenhum job começa); ou motivo de pausa de um job | fazer login, abrir a aba ou conectar a extensão; o job pausado volta com `resume_job` |
-| `BLOCKED` | disjuntor aberto (`resume_job`, `get_profile` quando precisa ler, e `job_start` no `/rpc`) | parar até o prazo; nunca contornar |
+| `NOT_LOGGED_IN`, `NO_IG_TAB`, `EXTENSION_NOT_CONNECTED` | `get_profile`, `list_posts` ou `get_post` precisa ler e a aba não está pronta (nenhum job começa); ou motivo de pausa de um job | fazer login, abrir a aba ou conectar a extensão; o job pausado volta com `resume_job` |
+| `BLOCKED` | disjuntor aberto (`resume_job`, `get_profile`, `list_posts` e `get_post` quando precisam ler, e `job_start` no `/rpc`) | parar até o prazo; nunca contornar |
 | `ACCOUNT_CHANGED` | motivo de pausa: a conta ativa não é a do job | voltar à conta do job pelo menu do perfil (trocar de conta, sem senha) e `resume_job`, ou `cancel_job` |
 | `ACCOUNT_UNKNOWN` | motivo de pausa: logada, mas a conta não pôde ser lida | recarregar a aba (F5), conferir `ig_status` e `resume_job` |
 | `DAEMON_DOWN`, `NO_TOKEN` | daemon fora do ar, token ausente | `pnpm build` e `pnpm daemon` |
@@ -140,6 +141,39 @@ Cada post: `shortcode` e `type` (`reel` = vídeo, `carousel`, `image`, como o ma
  "untrusted":"Os campos caption, hashtags, mentions, music e owner vêm do Instagram …"}
 ```
 
+### `get_post`
+Posts e reels avulsos por URL ou shortcode (sessão 2.3): tipo, dono, coautores, legenda, hashtags, menções, local, duração, métricas, música, parceria paga, os filhos do carrossel em ordem e até 10 comentários de amostra. Equivale a `ig-urls` do video-script; também completa carrosséis (`childrenMissing` de `list_posts`) e atualiza métricas de posts já vistos (`refresh`).
+
+| Parâmetro | Tipo | Padrão |
+|---|---|---|
+| `urls` | um texto ou uma lista (1 a 30) de URLs de post ou reel (`/p/<sc>/`, `/reel/<sc>/`, `/reels/<sc>/`, `/<handle>/p/<sc>/`, `/<handle>/reel/<sc>/`; com ou sem `www` e esquema, com query) ou o shortcode puro | obrigatório; repetidos contam uma vez; outra rota, outro site ou shortcode fora de `[A-Za-z0-9_-]` = `BAD_REQUEST` com as posições (`postRefFromInput` em `packages/shared/src/navigation.ts`) |
+| `refresh` | boolean | `false`: o consultado há menos de 6 h vem do banco |
+| `comments` | 0 a 10 | 10: comentários de amostra por post (primeiro nível, os mais curtidos da primeira página) |
+| `wait_s` | 0 a 120 | 50: quanto a tool espera a leitura antes de devolver o id do job |
+
+Fluxo (como `get_profile`):
+1. `post_get` (só o banco). Fresco = consulta (`post_lookups`) há menos de 6 h com `code` `null` (lido) ou `NOT_FOUND`. `POST_UNAVAILABLE` nunca é fresco. Todos frescos (e sem `refresh`): responde na hora (`source: "cache"`).
+2. Um job `post` ativo cujos `shortcodes` cubram os que faltam é acompanhado (`job.reused: true`); pausado volta na hora com a dica.
+3. Senão confere `ig_status` (disjuntor, extensão, aba, login; **a aba não precisa estar visível**: nada rola) e `job_start` do tipo `post` com os que faltam (todos, com `refresh`).
+4. Espera o job até `wait_s` e responde do banco. Os lidos agora vêm com `source: "read"`; o que não terminou vai em `pending`, com `job` e a dica (`get_job`, depois `get_post` de novo).
+
+Resposta: `posts`, `errors` (`{ shortcode, code }`: `NOT_FOUND` ou `POST_UNAVAILABLE`), `pending`, `job`, `truncated` (`texts`; `posts: { shown, of }` e `omitted`, os shortcodes que ficaram de fora quando a lista foi encurtada para caber em **16000** caracteres, `POST_MAX_CHARS`: peça-os de novo, vêm do banco), `untrusted` (`POST_UNTRUSTED_NOTICE`: legenda, hashtags, menções, música, dono, coautores, local e comentários) e `hints` (os códigos; reel sem views).
+
+Cada post: `shortcode`, `url` (`/p/<sc>/`, que também abre reels), `type` (`reel`, `carousel`, `image`), `productType`, `takenAt` (ISO), `owner` (`username`, `fullName`, `isVerified`), `caption` (cortada em 500, `POST_CAPTION_CHARS`), `hashtags`, `mentions` (até 30), `duration` (s; no post aberto, do manifesto DASH), `views`, `likes`, `comments`, `shares`, `music`, `paidPartnership`, `pinned`, `coauthors` (só quando há), `location` (nome, só quando há), `media` (`count`, `childrenMissing` e, no carrossel, `children`: `position`, `type`, `width`, `height`), `commentSample` (`username`, `text` cortado em 150, `likes`, `replies`, `createdAt`, `byOwner: true` quando o autor é o dono), `readAt`, `source`. URLs de CDN nunca saem (download é o épico 3; ficam no banco).
+
+**Views de reel:** o post aberto não traz `play_count` nem `view_count` (visto ao vivo em 2026-12-19); elas só vêm da aba Reels do perfil. O banco guarda as de uma leitura anterior por `list_posts` (gravar o post de novo nunca apaga com `null`); sem elas, `views` é `null` e a dica sugere `list_posts` com `kind` `reels` do dono.
+
+```json
+{"posts":[{"shortcode":"EXEMPLO05","url":"https://www.instagram.com/p/EXEMPLO05/","type":"carousel","productType":"carousel_container",
+ "takenAt":"2026-12-06T05:46:40.000Z","owner":{"username":"conta_exemplo","fullName":"Conta Exemplo","isVerified":true},"caption":"Legenda inventada",
+ "hashtags":["exemplo"],"mentions":[],"duration":null,"views":null,"likes":10,"comments":1,"shares":null,"music":null,"paidPartnership":false,"pinned":false,
+ "media":{"count":2,"childrenMissing":false,"children":[{"position":1,"type":"image","width":1080,"height":1350},{"position":2,"type":"video","width":1080,"height":1350}]},
+ "commentSample":[{"username":"conta_exemplo_pessoa11","text":"Comentário inventado","likes":5,"replies":2,"createdAt":"2026-12-06T06:00:01.000Z"}],
+ "readAt":"2026-12-19T15:00:00.000Z","source":"read"}],
+ "errors":[{"shortcode":"INEXISTENTE1","code":"NOT_FOUND"}],
+ "untrusted":"Os campos caption, hashtags, mentions, music, owner, coauthors, location e comments …"}
+```
+
 ### `get_job`
 Um job: status, motivo de pausa e código, `retryAt`, progresso, resumo com contagens, contagem de itens por tipo, amostra e `resultPath`. Só lê o banco; não toca no Instagram.
 
@@ -206,6 +240,7 @@ Resolvidos pelo daemon (`packages/daemon/src/jobs/methods.ts`), com schemas em `
 | `job_cancel` | `{ id }` | `{ job }` |
 | `job_resume` | `{ id }` | `{ job }` |
 | `profile_get` | `{ handles, maxAgeMs? }` (1 a 50 handles válidos, sem @; padrão 24 h) | `{ profiles: [{ handle, state, code, readAt, user }] }`: `state` `fresh` (consulta dentro de `maxAgeMs`), `stale` ou `missing` (nunca consultado); `code` `null` (lido), `PRIVATE`, `NOT_FOUND` ou `PROFILE_UNAVAILABLE`; `user` com `id`, `username`, `fullName`, `biography` (inteira), contagens, `category`, `externalUrl`, `isBusiness`, `isVerified`, `isPrivate`, `profileReadAt` e `latestPosts`. Só o banco (`packages/daemon/src/read-methods.ts`) |
+| `post_get` | `{ shortcodes, comments? }` (1 a 30 shortcodes válidos; `comments` 0 a 10, padrão 0) | `{ posts: [{ shortcode, status, code, readAt, post }] }`: `status` `fresh` (consulta há menos de 6 h com `code` `null` ou `NOT_FOUND`), `stale` (mais velha, ou `POST_UNAVAILABLE`) ou `missing` (nunca consultado por `get_post`: o post pode vir mesmo assim, se outra leitura o gravou); `post` com os campos de `posts_list` (menos `ownerUsername`) mais `owner` (`id`, `username`, `fullName`, `isVerified`), `coauthors` (usernames), `location` (nome), `children` (sem URL), `commentSample` (`id`, `username`, `text` inteiro, `likes`, `createdAt` em s, `replies`, `byOwner`; primeiro nível, mais curtidos primeiro) e `commentsRead` (a primeira página de comentários veio na última consulta). Só o banco |
 | `posts_list` | `{ jobId, offset?, limit? }` (`limit` 1 a 100, padrão 20) | `{ job, total, olderThanSince, ageMs, posts }`: os posts do resultado de um job `posts` (`job_items` do tipo post, na ordem em que apareceram), lidos do banco agora: `id`, `shortcode`, `ownerUsername`, `type`, `productType`, `takenAt` (s), `caption` (inteira), `hashtags`, `mentions`, `videoDuration`, `views`, `playCount`, `viewCount`, `likes`, `comments`, `shares`, `music`, `isPinned`, `isPaidPartnership`, `mediaCount`, `childrenMissing`. `job` com `status`, `progress`, `summary`, `params` e horários; `ageMs` = há quanto o job terminou (relógio do daemon; `null` sem terminar). `isPinned` = fixado na lista principal do job (o cursor; o banco guarda o da última forma lida). Com `params.since`, ficam de fora (`olderThanSince`) os de data conhecida mais velha e os que o cursor marcou como mais velhos. Job de outro tipo = `BAD_REQUEST`; inexistente = `NOT_FOUND`. Só o banco |
 
 `job_get` com `wait_s` segura a resposta até 20 s, abaixo do prazo de 40 s do cliente do MCP.
@@ -248,6 +283,15 @@ Estágios, nesta ordem:
 - **Orçamento:** `maxScrolls` vale para o job inteiro; ao bater (conferido antes de rolar, depois de ler as páginas que já chegaram), o estágio acaba com `budget` e o job termina com o que tem (sem complemento). Recusa do `scroll` (ou da navegação do complemento) por orçamento que não volta logo também termina com `budget`, o `code` e o `retryAt` no resumo: `LOCAL_CAP` (teto da extensão) ou `BUDGET_EXHAUSTED` com `retryAt` mais de 1 h à frente (o teto do dia). `BUDGET_EXHAUSTED` com `retryAt` até 1 h (o teto por hora) segue o runner: `waiting`, e o job continua sozinho. As outras recusas (`RESTING`, `OUTSIDE_ACTIVE_HOURS`, `PACING`, `BLOCKED`) seguem o runner como em todo job.
 - **Itens:** o dono (1º passo) e só os posts do resultado (coletados e, no complemento, os coletados revistos), na ordem em que apareceram: `job_items` é exatamente o resultado.
 - **Resumo** (só números e códigos; nenhum handle, legenda ou id): `kind`, `limit`, `collected`, `reels`, `carousels`, `images`, `withViews`, `withoutViews`, `withCaption`, `childrenMissing` (carrosséis a completar por `get_post`), `skippedPinned`, `undated` (sem data e não marcados como mais velhos que `since`), `olderThanSince` (com `since`), `pages`, `scrolls`, `maxScrolls`, `warnings`, `stop` (`limit`, `end`, `since`, `budget`, `stalled`, `private`, `not_found`, `unavailable`), `complementStop` (quando houve complemento: `covered`, `end`, `since`, `budget`, `stalled`), `code` e `retryAt` (quando houver) e, do banco, `items` e `media`. As contagens de views, legenda, data e carrossel somam o que o job viu ao que o banco já sabia.
+
+### Tipo `post` (sessão 2.3)
+Começado pela tool `get_post` (ou pelo `/rpc`): `{ "type": "post", "params": { "shortcodes": ["EXEMPLO05"] } }`. `shortcodes`: 1 a 30 válidos (sem URL), sem repetição. Um shortcode por passo (progresso em `posts`):
+- Abre `https://www.instagram.com/p/<sc>/` (`navigate`, um `page_view`), **sempre `/p/`, também para reels**: o Instagram abre o reel ali sem redirecionar (visto ao vivo), e `/reel/` → `/reels/` dá `TIMEOUT` no `navigate`.
+- Procura no buffer da página, por até 20 s, a mídia daquele shortcode: a entrada `embedded` (`mediaInfo`, carga do zero) ou a resposta de rede (SPA). Depois os comentários: a entrada `commentsMedia` (embutida, `comments_media.id` = `POLARIS_<pk>` da mídia) ou o REST `/api/v1/media/<pk>/comments/`; espera até 6 s só quando o post tem comentários e eles ainda não vieram. Comentários de outro post no buffer são ignorados.
+- **Achado:** grava o dono, os coautores, o post (com os filhos do carrossel), os comentários de primeiro nível (`comments`) e a consulta (`post_lookups`: `shortcode`, `post_id`, `code` `null`, `read_at`, `job_id`, `read_by`, `comments_read`), na transação do passo.
+- **Não achado:** pergunta `ig_status`. Sem extensão, aba ou login = pausa com o código. Com `pageNotice: "unavailable"` = `NOT_FOUND`; sem = `POST_UNAVAILABLE`. O job segue para o próximo.
+- Sem chamada direta (desvio do T1, como na 2.1): o que foi lido há pouco vem do banco pela tool (6 h).
+- Resumo só com contagens: `shortcodes`, `read`, `notFound`, `unavailable`, `reels`, `carousels`, `images`, `comments`, `embedded`, `network`, `warnings` e, do banco, `items` e `media`. Nenhum shortcode, handle ou texto no resumo, no log ou na auditoria.
 
 ### Tipo `profile_probe` (diagnóstico)
 Sem tool no MCP: começa só pelo `/rpc`, para testar a fila ao vivo.

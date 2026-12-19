@@ -199,7 +199,48 @@ const postFields: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields];
+/**
+ * Post avulso (sessão 2.3): post_lookups, o resultado da última consulta de cada shortcode por get_post (code null = lido,
+ * com post_id; NOT_FOUND ou POST_UNAVAILABLE, sem post; comments_read 0/1 = a primeira página de comentários veio nessa
+ * consulta), e comments, os comentários lidos (primeiro nível por enquanto: parent_id null; a paginação e as respostas são da
+ * sessão 4.1). Em posts, location = JSON { id, name } e coauthor_ids = JSON array dos ids dos coautores (gravados em users).
+ * Textos de comentário são conteúdo do Instagram (dado não confiável): só aqui e na resposta das tools, nunca em log.
+ */
+const postLookups: Migration = {
+  version: 5,
+  name: 'post avulso',
+  up(sql) {
+    sql.exec(`
+      ALTER TABLE posts ADD COLUMN location TEXT;
+      ALTER TABLE posts ADD COLUMN coauthor_ids TEXT;
+      CREATE TABLE post_lookups (
+        shortcode TEXT PRIMARY KEY,
+        post_id TEXT REFERENCES posts (id),
+        code TEXT,
+        read_at INTEGER NOT NULL,
+        job_id TEXT,
+        read_by TEXT REFERENCES accounts (id),
+        comments_read INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE TABLE comments (
+        id TEXT PRIMARY KEY,
+        post_id TEXT NOT NULL REFERENCES posts (id) ON DELETE CASCADE,
+        user_id TEXT REFERENCES users (id),
+        parent_id TEXT,
+        text TEXT,
+        created_at INTEGER,
+        like_count INTEGER,
+        child_comment_count INTEGER,
+        first_seen_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        read_by TEXT REFERENCES accounts (id)
+      ) STRICT;
+      CREATE INDEX comments_post ON comments (post_id);
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

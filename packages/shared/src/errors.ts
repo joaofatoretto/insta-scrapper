@@ -44,6 +44,12 @@ export const ErrorCode = {
   TAB_HIDDEN: 'TAB_HIDDEN',
   /** scroll: a aba não está na lista pedida (/<handle>/ para profile_grid, /<handle>/reels/ para profile_reels): nada rolado. */
   WRONG_PAGE: 'WRONG_PAGE',
+  // Post avulso (sessão 2.3)
+  /**
+   * A página do post abriu sem a mídia daquele shortcode e sem o aviso de página indisponível (post só para seguidores,
+   * restrição de idade, a página demorou ou outro motivo: não observado). Transitório: get_post tenta de novo no próximo pedido.
+   */
+  POST_UNAVAILABLE: 'POST_UNAVAILABLE',
   // Ponte daemon ⇄ extensão
   TIMEOUT: 'TIMEOUT',
   EXTENSION_NOT_CONNECTED: 'EXTENSION_NOT_CONNECTED',

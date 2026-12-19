@@ -2,9 +2,9 @@
 // Nunca lançam por formato: o que falta ou vem com outro tipo vira null e um aviso; raiz irreconhecível = value null.
 import { type Obj, type ParseResult, Reader, join, kindOf, mapItems } from './read';
 import {
-  type PostSpec, type UserSpec, FRIENDSHIP_FULL, USER_BASE, readComment, readPost, readUser, readUserItem,
+  type PostSpec, type UserSpec, FRIENDSHIP_FULL, USER_BASE, readComment, readGraphqlComment, readPost, readUser, readUserItem,
 } from './entities';
-import type { ChildCommentPage, Comment, FriendshipPage, Page, Post, TopSearch, User } from './models';
+import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, Page, Post, TopSearch, User } from './models';
 
 /** Roda o parser e garante que nada escapa: uma exceção inesperada vira value null e um aviso. */
 function safe<T>(fn: (r: Reader) => T | null): ParseResult<T> {
@@ -218,6 +218,26 @@ export function parseComments(json: unknown): ParseResult<Page<Comment>> {
       nextCursor: restCursor(r, root, 'next_min_id', hasMore),
       hasMore,
     };
+  });
+}
+
+/**
+ * PolarisPostCommentsContainerQuery (embutido no HTML de /p/<sc>/ numa carga do zero, sessão 2.3) → data.comments_media:
+ * a primeira página de comentários (comments_connection, 15 observados; edges[].cursor null) e o id da mídia
+ * (comments_media.id: 'POLARIS_<pk>', visto ao vivo em 2026-12-19). Cursor: page_info.end_cursor (a forma da paginação não foi observada).
+ */
+export function parseCommentsMedia(json: unknown): ParseResult<CommentsMedia> {
+  return safe((r) => {
+    const { node, path } = gqlRoot(r, json, 'comments_media');
+    if (node === null) return null;
+    const mediaId = r.id(node, 'id', path, 'req');
+    const conn = r.obj(node, 'comments_connection', path, 'req');
+    if (conn === null) return null;
+    const cp = join(path, 'comments_connection');
+    const c = connection(r, conn, cp);
+    if (c.edges === null) return null;
+    const items = mapItems(c.edges, join(cp, 'edges'), (e, p) => readGraphqlComment(r, r.obj(r.item(e, p), 'node', p, 'req'), join(p, 'node')));
+    return { mediaId, items, nextCursor: c.nextCursor, hasMore: c.hasMore };
   });
 }
 

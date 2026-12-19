@@ -58,11 +58,19 @@ describe('página indisponível: CONTENT_STATUS e ig_status', () => {
     expect(answerStatus(min)).not.toHaveProperty('pageNotice');
   });
 
-  it('só numa página de perfil: em outra rota (ou sem caminho) o aviso nunca é informado', () => {
+  it('só numa página de perfil, de post ou de reel: em outra rota (ou sem caminho) o aviso nunca é informado', () => {
     const d = doc(NAV + UNAVAILABLE_PT);
     expect(detectPageNotice(d, '/perfil_inexistente/')).toBe('unavailable');
     expect(detectPageNotice(d, '/perfil_inexistente/reels/')).toBe('unavailable');
-    for (const path of ['/', '/explore/', '/p/EXEMPLO01/', '/reels/EXEMPLO01/', '/direct/inbox/', '/accounts/edit/', '/perfil/p/EXEMPLO01/']) {
+    // Post ou reel inexistente (sessão 2.3; a mesma frase vista ao vivo num shortcode inventado).
+    for (const path of ['/p/EXEMPLO01/', '/reel/EXEMPLO01/', '/reels/EXEMPLO01/', '/perfil/p/EXEMPLO01/', '/perfil/reel/EXEMPLO01/', 'p/EXEMPLO01']) {
+      expect(detectPageNotice(d, path), path).toBe('unavailable');
+      expect(answerStatus(d, path), path).toMatchObject({ pageNotice: 'unavailable' });
+    }
+    expect(detectPageNotice(doc(NAV + UNAVAILABLE_EN), '/p/EXEMPLO01/')).toBe('unavailable');
+    // Post normal (a legenda ou um comentário com a frase fica dentro do article): nada.
+    expect(detectPageNotice(doc(NAV + '<main><article><span>Esta página não está disponível.</span></article></main>'), '/p/EXEMPLO01/')).toBeNull();
+    for (const path of ['/', '/explore/', '/reels/', '/direct/inbox/', '/accounts/edit/', '/explore/tags/exemplo/', '/stories/perfil/1/']) {
       expect(detectPageNotice(d, path), path).toBeNull();
       expect(answerStatus(d, path), path).not.toHaveProperty('pageNotice');
     }

@@ -2,9 +2,9 @@
 import { endpointOf } from '../endpoint';
 import { parseCapturedBody } from '../shape';
 import type { NetEntry } from '../methods';
-import type { ChildCommentPage, Comment, FriendshipPage, Page, Post, TopSearch, User } from './models';
+import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, Page, Post, TopSearch, User } from './models';
 import {
-  parseChildComments, parseClipsFeed, parseComments, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
+  parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
   parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
 } from './parsers';
 import { IG_DATA_KEYS } from './embedded';
@@ -27,6 +27,7 @@ export interface IgResults {
   following: FriendshipPage;
   comments: Page<Comment>;
   childComments: ChildCommentPage;
+  commentsMedia: CommentsMedia;
 }
 export type IgKind = keyof IgResults;
 
@@ -47,6 +48,7 @@ const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } =
   following: (json) => parseFriendships(json, 'following'),
   comments: parseComments,
   childComments: parseChildComments,
+  commentsMedia: parseCommentsMedia,
 };
 
 /** Friendly names (x-fb-friendly-name) das consultas GraphQL mapeadas; o doc_id muda sem aviso, o nome é a chave estável. */
@@ -63,6 +65,8 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   PolarisKeywordSearchExplorePageRelayPaginationQuery: 'keywordSearch',
   PolarisSearchBoxRefetchableQuery: 'topSearch',
   PolarisPostLikedByListDialogQuery: 'likers',
+  // Embutida em /p/<sc>/ (sessão 2.3); pela rede, a mesma forma se vier (não observado: a SPA usa o REST de comentários).
+  PolarisPostCommentsContainerQuery: 'commentsMedia',
 };
 
 /** Caminhos REST (já redigidos por endpointOf, sem a query) e o tipo de cada um. */
@@ -145,7 +149,8 @@ function parseEmbeddedEntry(body: string): IgParsed | null {
 /**
  * JSON embutido no HTML numa carga do zero (script type="application/json", ...__bbox.result.data):
  * recebe o objeto data e manda a chave xdt_* conhecida ao parser certo. null = nenhuma chave conhecida.
- * Observado: /p/<sc>/ → xdt_api__v1__media__shortcode__web_info (mediaInfo); /reels/<sc>/ → xdt_api__v1__clips__home__connection_v2 (clipsFeed).
+ * Observado: /p/<sc>/ → xdt_api__v1__media__shortcode__web_info (mediaInfo) e comments_media (commentsMedia, primeira página de
+ * comentários); /reels/<sc>/ → xdt_api__v1__clips__home__connection_v2 (clipsFeed).
  */
 export function parseEmbedded(data: unknown): IgParsed | null {
   try {

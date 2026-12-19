@@ -36,6 +36,9 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.PROFILE_UNAVAILABLE]:
     'O perfil abriu sem os dados e sem o aviso de página inexistente (restrição de idade, bloqueio pelo dono ou outro motivo): ' +
     'confira na aba do Instagram; o código não diz qual.',
+  [ErrorCode.POST_UNAVAILABLE]:
+    'O post abriu sem os dados e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ' +
+    'ou outro motivo): tente de novo mais tarde (get_post lê outra vez) ou confira na aba do Instagram.',
 };
 
 /** Dica quando a extensão não informa a conta ativa (anterior à sessão 1.6). */

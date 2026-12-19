@@ -3,7 +3,9 @@ export type { JobBreaker, JobOpResult, JobQueueOptions } from './queue';
 export { JobRegistry } from './registry';
 export { jobSample, jobView, registerJobMethods } from './methods';
 export { FINAL_STATUSES, JOB_RPC_METHODS, JOB_STATUSES, JobInterrupt } from './types';
-export type { EdgeKind, JobItem, JobProgress, JobRecord, JobStatus, JobType, PauseReason, ProfileLookup, StepContext, StepResult } from './types';
+export type {
+  EdgeKind, JobItem, JobProgress, JobRecord, JobStatus, JobType, PauseReason, PostComment, PostLookup, ProfileLookup, StepContext, StepResult,
+} from './types';
 export { PROFILE_PROBE, profileBaseUrl, profileProbeJob, profileProbeParamsSchema } from './profile-probe';
 export type { ProfileProbeParams } from './profile-probe';
 export { MEDIA_PROBE, MEDIA_PROBE_MAX_URLS, MEDIA_WAIT_MS, mediaProbeJob, mediaProbeParamsSchema, mediaTarget, postInEntry } from './media-probe';
@@ -14,14 +16,20 @@ export {
   POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, defaultMaxScrolls, postsJob, postsParamsSchema, resultMarks,
 } from './posts';
 export type { PostsParams } from './posts';
+export { POST, POST_COMMENTS_WAIT_MS, commentsInEntry, postJob, postParamsSchema } from './post';
+export type { PostParams } from './post';
 
 import { JobRegistry } from './registry';
 import { mediaProbeJob } from './media-probe';
+import { postJob } from './post';
 import { postsJob } from './posts';
 import { profileJob } from './profile';
 import { profileProbeJob } from './profile-probe';
 
-/** Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts) e os de diagnóstico profile_probe e media_probe. */
+/**
+ * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post) e os de diagnóstico
+ * profile_probe e media_probe.
+ */
 export function builtinJobRegistry(): JobRegistry {
-  return new JobRegistry().register(profileJob).register(postsJob).register(profileProbeJob).register(mediaProbeJob);
+  return new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(profileProbeJob).register(mediaProbeJob);
 }

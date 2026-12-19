@@ -1,6 +1,7 @@
-// Ajudantes de captura dos jobs de leitura (profile_probe, profile e posts): navegar marcando o buffer da página, esperar
-// uma consulta pelo friendly name, procurar no buffer (consulta em cache do Relay), normalizar perfil e posts com os parsers
-// de packages/shared/src/ig e o que um perfil sem dados quer dizer. Nenhum clique de ação; o navigate passa pelo governador.
+// Ajudantes de captura dos jobs de leitura (profile_probe, profile, posts, media_probe e post): navegar marcando o buffer da
+// página, esperar uma consulta pelo friendly name, procurar no buffer (consulta em cache do Relay, JSON embutido da carga do
+// zero), normalizar perfil e posts com os parsers de packages/shared/src/ig e o que uma página sem dados quer dizer. Nenhum
+// clique de ação; o navigate passa pelo governador.
 import { ErrorCode, igStatusResultSchema, navigateResultSchema, netResponsesResultSchema, netWaitResultSchema } from '@insta/shared';
 import type { NetEntry } from '@insta/shared';
 import { parseNetEntry } from '@insta/shared/ig';
@@ -82,13 +83,114 @@ export const sameHandle = (u: User | null, handle: string): boolean => u !== nul
 /** Privado e a conta ativa não segue: a grade não vem. */
 export const closedTo = (u: User): boolean => u.isPrivate === true && u.friendship?.following !== true;
 
-/** Sem a consulta do perfil: a aba diz se é a página de perfil inexistente. Sem aba, sem extensão ou deslogada = o código. */
-export async function missingCode(ctx: StepContext): Promise<string> {
+/**
+ * Sem os dados da página (a consulta do perfil, a mídia do post): a aba diz se é a página indisponível ("Esta página não está
+ * disponível" = NOT_FOUND); senão o código otherwise (padrão PROFILE_UNAVAILABLE). Sem aba, sem extensão ou deslogada = o
+ * código (o job pausa).
+ */
+export async function missingCode(ctx: StepContext, otherwise: string = ErrorCode.PROFILE_UNAVAILABLE): Promise<string> {
   const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
   if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
   if (!st.data.extensionConnected) throw new JobInterrupt(ErrorCode.EXTENSION_NOT_CONNECTED);
   if (!st.data.tabOpen) throw new JobInterrupt(ErrorCode.NO_IG_TAB);
   // Deslogada, a página do perfil não traz a consulta: não é um perfil indisponível.
   if (!st.data.loggedIn) throw new JobInterrupt(ErrorCode.NOT_LOGGED_IN);
-  return st.data.pageNotice === 'unavailable' ? ErrorCode.NOT_FOUND : ErrorCode.PROFILE_UNAVAILABLE;
+  return st.data.pageNotice === 'unavailable' ? ErrorCode.NOT_FOUND : otherwise;
+}
+
+// Post por URL (media_probe, sessão 1.6; post, sessão 2.3) ----------------------------------------------------------------
+
+/** Quanto esperar o post aparecer no buffer da página depois da navegação (soma das esperas sem resposta nova). */
+export const MEDIA_WAIT_MS = 20_000;
+/** Cada net_wait espera no máximo isto (a espera total é feita em fatias, relendo o buffer entre elas). */
+const WAIT_SLICE_MS = 5_000;
+/** Teto de rodadas (ler o buffer e esperar) por procura, para uma página que não para de baixar outras coisas. */
+const MAX_ROUNDS = 40;
+
+/** Um post achado numa entrada do buffer. */
+export interface FoundPost {
+  post: Post;
+  source: 'embedded' | 'network';
+  warnings: number;
+}
+
+/** O post com o shortcode numa entrada do buffer (embutida ou de rede), ou null. Só olha tipos que trazem posts. */
+export function postInEntry(e: NetEntry, shortcode: string): FoundPost | null {
+  const p = parseNetEntry(e);
+  if (!p) return null;
+  let posts: Post[];
+  if (p.kind === 'mediaInfo') posts = p.result.value ? [p.result.value] : [];
+  else if (p.kind === 'clipsFeed' || p.kind === 'clips' || p.kind === 'timeline' || p.kind === 'keywordSearch') posts = p.result.value?.items ?? [];
+  else return null;
+  const post = posts.find((x) => x.shortcode === shortcode);
+  if (!post) return null;
+  return { post, source: e.kind === 'embedded' ? 'embedded' : 'network', warnings: p.result.warnings.length };
+}
+
+async function bufferEnd(ctx: StepContext): Promise<{ pageId: string; nextSeq: number }> {
+  const r = netResponsesResultSchema.safeParse(await ctx.call('net_responses', { afterSeq: Number.MAX_SAFE_INTEGER, limit: 1 }));
+  if (!r.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+  return { pageId: r.data.pageId, nextSeq: r.data.nextSeq };
+}
+
+/**
+ * Navega e devolve a página e o cursor de onde procurar: carga nova (location) = desde o começo do buffer da página nova;
+ * pela SPA (click) = só o que chegou depois da marca; 'already' = a página inteira (o post já foi baixado antes).
+ * TIMEOUT do navigate (ex.: um redirecionamento que a extensão não reconhece como chegada) = procura na página atual.
+ */
+export async function navigateTo(ctx: StepContext, url: string): Promise<CaptureAt> {
+  const mark = await bufferEnd(ctx);
+  try {
+    const nav = navigateResultSchema.safeParse(await ctx.call('navigate', { url }));
+    if (!nav.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+    if (nav.data.method === 'already' || nav.data.pageId !== mark.pageId) return { pageId: nav.data.pageId, afterSeq: 0 };
+    return { pageId: nav.data.pageId, afterSeq: mark.nextSeq };
+  } catch (err) {
+    if (!(err instanceof JobInterrupt && err.code === ErrorCode.TIMEOUT)) throw err;
+    const now = await bufferEnd(ctx);
+    return now.pageId === mark.pageId ? { pageId: now.pageId, afterSeq: mark.nextSeq } : { pageId: now.pageId, afterSeq: 0 };
+  }
+}
+
+/**
+ * Procura no buffer da página, a partir do cursor, a primeira entrada que match aceita: lê o que há, espera a próxima
+ * resposta (qualquer uma) e lê de novo, até achar ou waitMs sem achar (waitMs 0 = só lê o que já está lá). A aba foi para
+ * outra página = null (o que se procura não vai mais chegar).
+ */
+export async function findInPage<T>(ctx: StepContext, at: CaptureAt, match: (e: NetEntry) => T | null, waitMs: number): Promise<T | null> {
+  let after = at.afterSeq;
+  const deadline = ctx.now() + waitMs;
+  const maxTimeouts = Math.ceil(waitMs / WAIT_SLICE_MS);
+  let timeouts = 0;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    for (let b = 0; b < MAX_SCAN_BATCHES; b++) {
+      const r = netResponsesResultSchema.safeParse(await ctx.call('net_responses', { afterSeq: after, pageId: at.pageId, limit: 200 }));
+      if (!r.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+      if (r.data.pageId !== at.pageId) return null;
+      for (const e of r.data.entries) {
+        const hit = match(e);
+        if (hit !== null) return hit;
+      }
+      after = Math.max(after, r.data.nextSeq);
+      if (!r.data.truncated) break;
+    }
+    const left = deadline - ctx.now();
+    if (left <= 0 || timeouts >= maxTimeouts) return null;
+    try {
+      // Qualquer resposta nova: a próxima rodada a lê do buffer (junto com as que chegarem até lá).
+      const w = netWaitResultSchema.safeParse(
+        await ctx.call('net_wait', { filter: {}, afterSeq: after, pageId: at.pageId, timeoutMs: Math.max(1, Math.min(left, WAIT_SLICE_MS)) }),
+      );
+      if (!w.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+    } catch (err) {
+      if (!(err instanceof JobInterrupt && err.code === ErrorCode.TIMEOUT)) throw err;
+      timeouts++;
+    }
+  }
+  return null;
+}
+
+/** O post do shortcode no buffer da página (embutido ou pela rede), esperando até MEDIA_WAIT_MS. */
+export function findPost(ctx: StepContext, at: CaptureAt, shortcode: string): Promise<FoundPost | null> {
+  return findInPage(ctx, at, (e) => postInEntry(e, shortcode), MEDIA_WAIT_MS);
 }

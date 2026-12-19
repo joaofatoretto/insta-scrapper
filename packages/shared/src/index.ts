@@ -13,3 +13,4 @@ export * from './block';
 export * from './jobs';
 export * from './profile';
 export * from './posts';
+export * from './post';

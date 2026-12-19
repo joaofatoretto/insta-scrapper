@@ -682,7 +682,8 @@ describe('fila: profile_probe', () => {
     expect(td.daemon.governor.limits().classes.page_view.hour.used).toBe(2);
     const store = td.daemon.store;
     expect(store.getUser('1000000001')).toMatchObject({ username: 'conta_exemplo', follower_count: 12345 });
-    expect(store.counts()).toMatchObject({ users: 1, posts: 5 });
+    // O dono e o coautor de um reel da grade (colaboração, gravado desde a sessão 2.3).
+    expect(store.counts()).toMatchObject({ users: 2, posts: 5 });
     // As ações do job saem na auditoria com o job (tabela e JSONL).
     const audit = store.auditOfJob(job.id).map((a) => a.event + (a.class ? ':' + a.class : ''));
     expect(audit).toEqual([

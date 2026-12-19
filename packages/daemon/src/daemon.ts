@@ -150,7 +150,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     log,
     onSignal: (s) => breaker.trip({ code: s.code, source: s.source, at: s.at, replay: s.queued === true }),
   });
-  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 e 2.2): profile_get e posts_list.
+  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.3): profile_get, posts_list e post_get.
   const methods = registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.

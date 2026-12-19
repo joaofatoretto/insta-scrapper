@@ -123,6 +123,8 @@ export const VIEWER_SCAN_MAX_CHARS = 512 * 1024;
 export const IG_USER_ID_PATTERN = /^[0-9]{1,24}$/;
 /** Handle do Instagram: 1 a 30 letras, dígitos, ponto ou sublinhado. */
 export const IG_HANDLE_PATTERN = /^[A-Za-z0-9._]{1,30}$/;
+/** Shortcode de post ou reel (o code da URL /p/<code>/): letras, dígitos, - e _ (diferencia maiúsculas). */
+export const IG_SHORTCODE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /**
  * Por que a conta ativa (ou só o handle dela) não foi lida: not_logged_in (sem sessão na aba), no_id (sem o cookie
  * ds_user_id), no_profile_link (sem o link Perfil da barra lateral: a conta vem só com o id, handle null),
@@ -136,6 +138,7 @@ export type AccountReason = (typeof ACCOUNT_REASONS)[number];
  * Avisos de página que o content script informa no ig_status (só o tipo, nunca o texto da página): 'unavailable' = o
  * aviso de página indisponível ("Esta página não está disponível."), que o perfil inexistente mostra. Detectado ao vivo
  * em 2026-12-19 numa interface pt-BR (pageNotice "unavailable"), sem registrar qual rótulo casou nem o elemento que o leva.
+ * Desde a sessão 2.3 também procurado em página de post ou reel (o mesmo aviso visto ao vivo em 2026-12-19 num shortcode inventado).
  */
 export const PAGE_NOTICES = ['unavailable'] as const;
 export type PageNotice = (typeof PAGE_NOTICES)[number];

@@ -527,6 +527,12 @@ export class JobQueue {
         const userId = l.userId !== null && this.#store.getUser(l.userId) !== null ? l.userId : null;
         this.#store.recordProfileLookup({ handle: l.handle, userId, code: l.code, jobId: id, readBy });
       }
+      // Post avulso (sessão 2.3): comentários e consultas de post, só de posts que foram gravados (vêm nos itens).
+      for (const c of r.comments ?? []) if (this.#store.getPost(c.postId) !== null) this.#store.upsertComment(c.postId, c.comment, readBy);
+      for (const l of r.postLookups ?? []) {
+        const postId = l.postId !== null && this.#store.getPost(l.postId) !== null ? l.postId : null;
+        this.#store.recordPostLookup({ shortcode: l.shortcode, postId, code: l.code, commentsRead: l.commentsRead, jobId: id, readBy });
+      }
       const patch: Parameters<Store['updateJob']>[1] = { cursor: r.cursor ?? null, progress: r.progress };
       // O arquivo é gravado aqui, antes do COMMIT: result_path só vai ao banco quando a escrita deu certo.
       if (lines.length > 0 && this.#appendResult(id, path, lines) && j.resultPath === null) patch.resultPath = path;
@@ -703,6 +709,8 @@ function validStep(r: unknown): r is StepResult {
   if (!p || typeof p.done !== 'number' || !(p.total === null || typeof p.total === 'number') || typeof p.unit !== 'string') return false;
   if (s.items !== undefined && !Array.isArray(s.items)) return false;
   if (s.lookups !== undefined && (!Array.isArray(s.lookups) || !s.lookups.every(validLookup))) return false;
+  if (s.postLookups !== undefined && (!Array.isArray(s.postLookups) || !s.postLookups.every(validPostLookup))) return false;
+  if (s.comments !== undefined && (!Array.isArray(s.comments) || !s.comments.every(validComment))) return false;
   if (s.done !== undefined && (typeof s.done !== 'object' || s.done === null)) return false;
   try {
     JSON.stringify(s.cursor ?? null);
@@ -717,6 +725,19 @@ function validLookup(l: unknown): boolean {
   if (typeof l !== 'object' || l === null) return false;
   const { handle, userId, code } = l as Record<string, unknown>;
   return typeof handle === 'string' && handle !== '' && (userId === null || typeof userId === 'string') && (code === null || typeof code === 'string');
+}
+
+function validPostLookup(l: unknown): boolean {
+  if (typeof l !== 'object' || l === null) return false;
+  const { shortcode, postId, code, commentsRead } = l as Record<string, unknown>;
+  return typeof shortcode === 'string' && shortcode !== '' && (postId === null || typeof postId === 'string') &&
+    (code === null || typeof code === 'string') && typeof commentsRead === 'boolean';
+}
+
+function validComment(c: unknown): boolean {
+  if (typeof c !== 'object' || c === null) return false;
+  const { postId, comment } = c as Record<string, unknown>;
+  return typeof postId === 'string' && typeof comment === 'object' && comment !== null;
 }
 
 export type { JobType };

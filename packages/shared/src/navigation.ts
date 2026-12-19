@@ -1,5 +1,5 @@
 // Regras de URL da navegação (sem zod: o content script usa também).
-import { IG_HANDLE_PATTERN, INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS, PROFILE_RESERVED_SEGMENTS } from './constants';
+import { IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS, PROFILE_RESERVED_SEGMENTS } from './constants';
 
 /** Decodificações seguidas no máximo (%256C -> %6C -> l ...); passou disso sem estabilizar = recusa. */
 const MAX_DECODE_ROUNDS = 5;
@@ -208,4 +208,49 @@ export function profileHandleFromInput(input: string): string | null {
   if (pageRouteOf(INSTAGRAM_ORIGIN + u.pathname) !== 'profile') return null;
   const seg = u.pathname.split('/').filter((x) => x !== '')[0];
   return seg === undefined ? null : profileHandle(seg);
+}
+
+// Post avulso (sessão 2.3) --------------------------------------------------------------------------------------------
+
+/** Um post ou reel pedido: o shortcode e se a URL era de reel (/reel/, /reels/, /<handle>/reel/). */
+export interface PostRef {
+  kind: 'post' | 'reel';
+  shortcode: string;
+}
+
+/** Post ou reel pelos segmentos do caminho: /p/<sc>/, /<handle>/p/<sc>/, /reel/<sc>/, /reels/<sc>/, /<handle>/reel/<sc>/. */
+function postRefOfSegments(segs: readonly string[]): PostRef | null {
+  let ref: PostRef | null = null;
+  const [a, b, c] = segs;
+  if (segs.length === 2 && a === 'p') ref = { kind: 'post', shortcode: b! };
+  else if (segs.length === 2 && (a === 'reel' || a === 'reels')) ref = { kind: 'reel', shortcode: b! };
+  else if (segs.length === 3 && profileHandle(a!) !== null && (b === 'p' || b === 'reel')) ref = { kind: b === 'p' ? 'post' : 'reel', shortcode: c! };
+  return ref !== null && IG_SHORTCODE_PATTERN.test(ref.shortcode) ? ref : null;
+}
+
+/**
+ * Entrada de quem pede um post → { kind, shortcode }, ou null. Aceita o shortcode puro e a URL do post ou reel do
+ * Instagram (https, http ou sem esquema; com ou sem www; com query e fragmento): /p/<sc>/, /reel/<sc>/, /reels/<sc>/,
+ * /<handle>/p/<sc>/ e /<handle>/reel/<sc>/, com ou sem a barra final. Outra rota (perfil, /p/<sc>/c/<id>/, /explore/...),
+ * outro site ou um shortcode com caracteres fora de [A-Za-z0-9_-] = null. O shortcode diferencia maiúsculas.
+ */
+export function postRefFromInput(input: string): PostRef | null {
+  if (typeof input !== 'string') return null;
+  const s = input.trim();
+  if (s === '' || s.length > 2_048) return null;
+  if (!PROFILE_URL_PREFIX.test(s)) return IG_SHORTCODE_PATTERN.test(s) ? { kind: 'post', shortcode: s } : null;
+  let u: URL;
+  try {
+    u = new URL(s.replace(PROFILE_URL_PREFIX, INSTAGRAM_ORIGIN));
+  } catch {
+    return null;
+  }
+  if (u.origin !== INSTAGRAM_ORIGIN || u.username !== '' || u.password !== '') return null;
+  // Sem decodificar: um shortcode nunca tem %, e um caminho codificado não é URL de post.
+  return postRefOfSegments(u.pathname.split('/').filter((x) => x !== ''));
+}
+
+/** Shortcode de uma entrada de get_post (URL de post ou reel, ou o shortcode puro), ou null. Ver postRefFromInput. */
+export function postShortcodeFromInput(input: string): string | null {
+  return postRefFromInput(input)?.shortcode ?? null;
 }

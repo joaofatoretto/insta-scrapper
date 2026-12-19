@@ -27,7 +27,7 @@ describe('captura de rede: constantes e schemas', () => {
   it('constants.ts não importa nada e navigation.ts só importa constants (o hook e o content script importam daqui sem levar o zod)', () => {
     const src = (f: string) => readFileSync(join(import.meta.dirname, '..', 'src', f), 'utf8');
     expect(src('constants.ts')).not.toMatch(/^\s*import\s/m);
-    expect(src('navigation.ts').match(/^import .*$/gm)).toEqual(["import { IG_HANDLE_PATTERN, INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS, PROFILE_RESERVED_SEGMENTS } from './constants';"]);
+    expect(src('navigation.ts').match(/^import .*$/gm)).toEqual(["import { IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, INSTAGRAM_ORIGIN, NAVIGATE_BLOCKED_PATHS, PROFILE_RESERVED_SEGMENTS } from './constants';"]);
     expect(Object.keys(constants).length).toBeGreaterThan(10);
   });
 

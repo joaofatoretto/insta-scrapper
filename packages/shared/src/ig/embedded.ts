@@ -17,6 +17,9 @@ export const IG_DATA_KEYS: Readonly<Record<string, IgKind>> = {
   xdt_fbsearch__top_serp_graphql: 'keywordSearch',
   xdt_api__v1__fbsearch__topsearch_connection: 'topSearch',
   xig_user_by_igid_v2: 'hoverCard',
+  // Primeira página de comentários embutida em /p/<sc>/ (PolarisPostCommentsContainerQuery, sessão 2.3). Nome genérico: o
+  // filtro barato continua exigindo "__bbox" e a chave entre aspas, e só o data de um __bbox.result conta.
+  comments_media: 'commentsMedia',
 };
 
 /** Profundidade máxima da árvore percorrida (a estrutura observada fica abaixo de 15 níveis até o data). */

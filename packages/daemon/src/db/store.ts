@@ -3,8 +3,8 @@
 // chega null nunca apaga um valor já conhecido (COALESCE): respostas diferentes trazem subconjuntos diferentes. Limite
 // disso: um valor que o Instagram REMOVEU (bio apagada, legenda tirada, link externo removido) chega como null e o valor
 // antigo fica no banco até chegar outro não nulo. Strings vazias contam como valor e substituem.
-import { IG_HANDLE_PATTERN, IG_USER_ID_PATTERN } from '@insta/shared';
-import type { Media, Music, Post, User } from '@insta/shared/ig';
+import { IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, IG_USER_ID_PATTERN } from '@insta/shared';
+import type { Comment, Location, Media, Music, Post, User } from '@insta/shared/ig';
 import type { AuditRecord } from '../audit';
 import type { Clock } from '../governor/clock';
 import type { EdgeKind, JobProgress, JobRecord, JobStatus } from '../jobs/types';
@@ -14,8 +14,10 @@ import type { Db } from './database';
 export const USER_ID_PATTERN = /^[0-9]{1,32}$/;
 /** Id de mídia: '<pk>_<id do dono>' ou só o pk. */
 export const POST_ID_PATTERN = /^[0-9]{1,32}(?:_[0-9]{1,32})?$/;
-/** Shortcode da URL /p/<code>/. */
-export const SHORTCODE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/** Shortcode da URL /p/<code>/ (o mesmo de @insta/shared). */
+export const SHORTCODE_PATTERN = IG_SHORTCODE_PATTERN;
+/** Id de comentário (pk, string numérica). */
+export const COMMENT_ID_PATTERN = /^[0-9]{1,32}$/;
 
 type Bind = string | number | null;
 
@@ -95,6 +97,41 @@ export interface PostRow {
   reshare_count: number | null;
   /** carousel_media_count (null fora de carrossel). */
   carousel_count: number | null;
+  // Sessão 2.3 (migração 5).
+  /** JSON { id, name } do local marcado. */
+  location: string | null;
+  /** JSON array dos ids dos coautores (users.id). Só muda quando a resposta traz algum coautor. */
+  coauthor_ids: string | null;
+}
+
+/** Resultado da última consulta de um shortcode por get_post (sessão 2.3). */
+export interface PostLookupRow {
+  shortcode: string;
+  /** null = sem post (NOT_FOUND, POST_UNAVAILABLE). */
+  post_id: string | null;
+  /** null = lido; NOT_FOUND ou POST_UNAVAILABLE. */
+  code: string | null;
+  read_at: number;
+  job_id: string | null;
+  read_by: string | null;
+  /** 0/1: a primeira página de comentários veio nessa consulta. */
+  comments_read: number;
+}
+
+/** Um comentário (sessão 2.3), com o username do autor (users) quando conhecido. */
+export interface CommentRow {
+  id: string;
+  post_id: string;
+  user_id: string | null;
+  /** null = primeiro nível. */
+  parent_id: string | null;
+  text: string | null;
+  created_at: number | null;
+  like_count: number | null;
+  child_comment_count: number | null;
+  first_seen_at: number;
+  updated_at: number;
+  read_by: string | null;
 }
 
 /** Um post de um job com a posição em que apareceu pela primeira vez (seq de job_items). */
@@ -228,6 +265,12 @@ function musicJson(m: Music | null | undefined): string | null {
   return JSON.stringify({ title: str(m.title), artist: str(m.artist), audioId: str(m.audioId), original: m.original === true });
 }
 
+/** Local como JSON (coluna posts.location), ou null. */
+function locationJson(l: Location | null | undefined): string | null {
+  if (typeof l !== 'object' || l === null || (l.id === null && l.name === null)) return null;
+  return JSON.stringify({ id: str(l.id), name: str(l.name) });
+}
+
 /** Lista extraída da legenda como JSON (hashtags, menções): só quando a legenda veio (sem legenda = null, não apaga). */
 function captionList(caption: string | null | undefined, list: readonly string[] | null | undefined): string | null {
   if (typeof caption !== 'string' || !Array.isArray(list)) return null;
@@ -329,13 +372,16 @@ export class Store {
     return this.#db.transaction(() => {
       const now = this.#clock.now();
       const ownerId = p.owner ? this.upsertUser(p.owner, readBy) : null;
+      // Coautores (colaboração) gravados como usuários; a lista só muda quando a resposta traz algum (as formas sem o campo
+      // dão lista vazia e não apagam a que já se sabia).
+      const coauthorIds = (Array.isArray(p.coauthors) ? p.coauthors : []).map((u) => this.upsertUser(u, readBy)).filter((x): x is string => x !== null);
       const shortcode = p.shortcode !== null && SHORTCODE_PATTERN.test(p.shortcode) ? p.shortcode : null;
       if (shortcode !== null) this.#run('UPDATE posts SET shortcode = NULL WHERE shortcode = ? AND id <> ?', shortcode, id);
       this.#run(
         `INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count,
            view_count, first_seen_at, updated_at, read_by, hashtags, mentions, video_duration, music, is_pinned, is_paid_partnership,
-           combined_view_count, reshare_count, carousel_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           combined_view_count, reshare_count, carousel_count, location, coauthor_ids)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            shortcode = COALESCE(excluded.shortcode, posts.shortcode),
            owner_id = COALESCE(excluded.owner_id, posts.owner_id),
@@ -357,13 +403,15 @@ export class Store {
            is_paid_partnership = COALESCE(excluded.is_paid_partnership, posts.is_paid_partnership),
            combined_view_count = COALESCE(excluded.combined_view_count, posts.combined_view_count),
            reshare_count = COALESCE(excluded.reshare_count, posts.reshare_count),
-           carousel_count = COALESCE(excluded.carousel_count, posts.carousel_count)`,
+           carousel_count = COALESCE(excluded.carousel_count, posts.carousel_count),
+           location = COALESCE(excluded.location, posts.location),
+           coauthor_ids = COALESCE(excluded.coauthor_ids, posts.coauthor_ids)`,
         id, shortcode, ownerId, str(p.media.kind), str(p.productType), str(p.caption), int(p.takenAt), int(p.likeCount),
         int(p.commentCount), int(p.playCount), int(p.viewCount), now, now, readBy,
         // Listas da legenda só quando a legenda veio: a aba de reels (sem legenda) não apaga as que já se sabia.
         captionList(p.caption, p.hashtags), captionList(p.caption, p.mentions),
         real(p.videoDuration), musicJson(p.music), bool(p.isPinned), bool(p.isPaidPartnership), int(p.combinedViewCount),
-        int(p.reshareCount), int(p.carouselCount),
+        int(p.reshareCount), int(p.carouselCount), locationJson(p.location), coauthorIds.length > 0 ? JSON.stringify([...new Set(coauthorIds)]) : null,
       );
       const rows = mediaRowsOf(p);
       for (const m of rows) {
@@ -503,6 +551,87 @@ export class Store {
       'SELECT * FROM posts WHERE owner_id = ? ORDER BY taken_at IS NULL, taken_at DESC, id DESC LIMIT ' + n,
       ownerId,
     );
+  }
+
+  // Post avulso (sessão 2.3) -------------------------------------------------------------------------------------------
+
+  /**
+   * Grava ou atualiza um comentário de um post já gravado (o autor é gravado antes, como o dono em upsertPost). Sem id
+   * válido = não grava (null). Campo null não apaga o que já se sabia. Devolve o id.
+   */
+  upsertComment(postId: string, c: Comment, readBy: string | null = null): string | null {
+    const id = c.id;
+    if (id === null || !COMMENT_ID_PATTERN.test(id) || !POST_ID_PATTERN.test(postId)) return null;
+    return this.#db.transaction(() => {
+      const userId = c.user ? this.upsertUser(c.user, readBy) : null;
+      const now = this.#clock.now();
+      this.#run(
+        `INSERT INTO comments (id, post_id, user_id, parent_id, text, created_at, like_count, child_comment_count, first_seen_at, updated_at, read_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           user_id = COALESCE(excluded.user_id, comments.user_id),
+           parent_id = COALESCE(excluded.parent_id, comments.parent_id),
+           text = COALESCE(excluded.text, comments.text),
+           created_at = COALESCE(excluded.created_at, comments.created_at),
+           like_count = COALESCE(excluded.like_count, comments.like_count),
+           child_comment_count = COALESCE(excluded.child_comment_count, comments.child_comment_count),
+           updated_at = excluded.updated_at,
+           read_by = COALESCE(excluded.read_by, comments.read_by)`,
+        id, postId, userId, c.parentId !== null && COMMENT_ID_PATTERN.test(c.parentId) ? c.parentId : null, str(c.text), int(c.createdAt),
+        int(c.likeCount), int(c.childCommentCount), now, now, readBy,
+      );
+      return id;
+    });
+  }
+
+  /**
+   * Comentários de primeiro nível de um post, os mais curtidos primeiro (depois os mais novos), até limit (0 = nenhum), com o
+   * username do autor.
+   */
+  commentsOf(postId: string, limit: number): (CommentRow & { username: string | null })[] {
+    const n = Math.max(0, Math.min(100, Math.floor(limit)));
+    if (n === 0) return [];
+    return this.#all<CommentRow & { username: string | null }>(
+      `SELECT c.*, u.username AS username FROM comments c LEFT JOIN users u ON u.id = c.user_id
+       WHERE c.post_id = ? AND c.parent_id IS NULL
+       ORDER BY c.like_count IS NULL, c.like_count DESC, c.created_at IS NULL, c.created_at DESC, c.id LIMIT ` + n,
+      postId,
+    );
+  }
+
+  /**
+   * Grava o resultado da consulta de um shortcode (substitui a anterior). postId precisa estar gravado (ou null: sem post).
+   */
+  recordPostLookup(l: { shortcode: string; postId: string | null; code: string | null; commentsRead: boolean; jobId: string | null; readBy: string | null }): void {
+    if (!SHORTCODE_PATTERN.test(l.shortcode)) return;
+    this.#run(
+      `INSERT INTO post_lookups (shortcode, post_id, code, read_at, job_id, read_by, comments_read) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (shortcode) DO UPDATE SET post_id = excluded.post_id, code = excluded.code, read_at = excluded.read_at,
+         job_id = excluded.job_id, read_by = excluded.read_by, comments_read = excluded.comments_read`,
+      l.shortcode, l.postId, l.code, this.#clock.now(), l.jobId, l.readBy, l.commentsRead ? 1 : 0,
+    );
+  }
+
+  /** Últimas consultas dos shortcodes, na ordem pedida; shortcode nunca consultado fica de fora (repetido sai uma vez). */
+  postLookups(shortcodes: readonly string[]): PostLookupRow[] {
+    const stmt = this.#db.sql.prepare('SELECT * FROM post_lookups WHERE shortcode = ?');
+    const out: PostLookupRow[] = [];
+    for (const sc of new Set(shortcodes)) {
+      const r = stmt.get(sc) as PostLookupRow | undefined;
+      if (r) out.push(r);
+    }
+    return out;
+  }
+
+  /** Posts destes shortcodes (diferencia maiúsculas), na ordem pedida; shortcode sem post fica de fora. */
+  postsByShortcodes(shortcodes: readonly string[]): PostRow[] {
+    const stmt = this.#db.sql.prepare('SELECT * FROM posts WHERE shortcode = ?');
+    const out: PostRow[] = [];
+    for (const sc of new Set(shortcodes)) {
+      const r = stmt.get(sc) as PostRow | undefined;
+      if (r) out.push(r);
+    }
+    return out;
   }
 
   counts(): { users: number; posts: number; media: number; edges: number } {

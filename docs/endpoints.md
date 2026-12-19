@@ -149,6 +149,8 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 - **Campos:** os de [Campos de mídia](#campos-de-mídia-e-contagens-de-visualização), mais `owner` (`username`, `full_name`, `is_verified`, `is_private`, `profile_pic_url`) além de `user`; `carousel_media[]` (cada filho com `pk`, `id`, `media_type`, `image_versions2`, `video_versions`, `usertags`), `carousel_media_count`, `usertags.in[].user`, `coauthor_producers[]`, `location`, `clips_metadata`, `has_audio`, `accessibility_caption`.
 - **Paginação:** não há. Os comentários vêm em outra chamada ([Comentários](#comentários)): ao abrir o post, a primeira página (`GET .../comments/?can_support_threading&permalink_enabled`) chega junto.
 - **Atenção:** nas respostas vistas, `view_count` veio `null`, não houve `play_count` nem `video_duration`, e o item sondado era um carrossel. Contagem de visualização de um **reel** por esta consulta: não observada.
+- **Visto ao vivo em 2026-12-19 (sessão 2.3, carga do zero de `/p/<sc>/` de uma imagem, um carrossel e um reel, e `/reels/<sc>/` do mesmo reel):** os três por `/p/<sc>/` trazem a mídia embutida (`PolarisPostRootQuery`), o reel também, **sem redirecionar**; nenhum comentário pela rede (a primeira página vem embutida, ver [Comentários](#comentários)). Reel por `/p/`: **sem `play_count` e sem `video_duration`**, `view_count` e `combined_view_count` `null`; traz `video_dash_manifest` (MPD, ~18 KB), `clips_metadata` e `reshare_count`. Por `/reels/<sc>/`: `view_count` `null` em todos os itens. **As views de um reel só vêm da aba Reels do perfil** (`play_count`). Carrossel: `carousel_media[]` completo (7 filhos no visto) e `carousel_media_count`; `reshare_count` `null`.
+- **Duração pelo manifesto:** sem `video_duration`, o parser lê a duração de um vídeo do atributo `mediaPresentationDuration="PT…H…M…S"` do elemento `MPD` de `video_dash_manifest` (`dashDurationOf` em `packages/shared/src/ig/dash.ts`, só os primeiros 4 KB). **Conferido ao vivo em 2026-12-19** num reel aberto por `/p/<sc>/`: `mediaPresentationDuration="PT30.037333S"` deu 30.037 s, igual ao `video_duration` que a grade do perfil tinha gravado.
 - **Logado/deslogado:** observado só logado (`has_liked` e `friendship_status` dependem de quem está logado). Chamada direta deste endpoint dentro do orçamento `direct_call`: não testada nesta sessão.
 
 ## Feed de reels (`/reels/<shortcode>/`)
@@ -193,7 +195,7 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 | Aba de reels do perfil | `play_count` (inteiro) | `view_count` e `combined_view_count` vêm `null`; sem `video_duration` |
 | Grade de posts do perfil | `view_count` (inteiro ou `null`), `combined_view_count` (inteiro ou `null`) | `video_duration` (número ou `null`); `associated_clip_medias[].play_count` |
 | Feed de reels (embutido e paginação) | `view_count` (número ou `null`) | sem `play_count`, sem `video_duration` |
-| Post por shortcode | `view_count` veio `null` | sem `play_count`; item sondado era carrossel |
+| Post por shortcode | `view_count` e `combined_view_count` `null`, também num reel (2026-12-19) | sem `play_count` nem `video_duration` (duração pelo manifesto DASH) |
 | Busca por palavra/hashtag | `view_count` veio `null` | |
 | Explorar | `play_count`, `ig_play_count`, `fb_play_count` (inteiros) | `video_duration` (número) |
 
@@ -227,6 +229,7 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 
 - **Topo da resposta:** `comments[]`, `comment_count`, `caption{...}` (a legenda como comentário, `caption.user.pk` é inteiro), `has_more_comments`, `next_min_id`, `status`, `threading_enabled`, `is_ranked`, `sort_options[]`, `filter_options[]`; a página de `min_id` também traz `sort_order`. O resto (`quick_response_emojis[]`, `ai_topic_filters[]`, ...) é ruído.
 - **Logado/deslogado:** só logado observado.
+- **Forma embutida (carga do zero de `/p/<sc>/`, vista em 2026-12-19):** a primeira página (15 comentários) vem no HTML, preload `PolarisPostCommentsContainerQuery`, raiz `data.comments_media` = `{ id (`POLARIS_<pk>` da mídia), user{id}, comments_connection{ edges[].node{ pk, id, text, created_at, comment_like_count, child_comment_count, parent_comment_id, user{pk,id,username,is_verified,profile_pic_url}, is_pinned, is_liked_by_media_owner, ... }, page_info{end_cursor, has_next_page, ...} } }`; `edges[].cursor` `null`. Sem `full_name` nem `is_private` no autor, sem prévia de respostas. `comments_media.id` é `POLARIS_<pk>` (visto ao vivo em 2026-12-19; o job compara pelo pk). Parser: `parseCommentsMedia` (tipo `commentsMedia`, pela chave `comments_media` do embutido ou pelo friendly name, se um dia vier pela rede). A paginação a partir de `end_cursor` não foi observada (sessão 4.1).
 
 ## Respostas a comentários
 - **Tela e ação:** botão **"Ver respostas (N)"** sob um comentário com `child_comment_count > 0`.
@@ -356,7 +359,8 @@ Em **carga do zero** (`goto`, F5 ou abrir o link em aba nova) alguns dados **nã
 | Página (carga do zero) | O que vem embutido | Raiz em `data` | Preloads |
 |---|---|---|---|
 | `/p/<shortcode>/` | a mídia | `xdt_api__v1__media__shortcode__web_info.items[0]` | `PolarisPostRootQuery` |
-| `/p/<shortcode>/` | primeira página de comentários e grade de mídias relacionadas | comentários: preload `PolarisPostCommentsContainerQuery`; grade: `xdt_api__v1__profile_timeline` (`PolarisDesktopPostPageRelatedMediaGridQuery`) | forma **não digerida** |
+| `/p/<shortcode>/` | primeira página de comentários (sessão 2.3) | `comments_media` | `PolarisPostCommentsContainerQuery` |
+| `/p/<shortcode>/` | grade de mídias relacionadas | `xdt_api__v1__profile_timeline` | `PolarisDesktopPostPageRelatedMediaGridQuery`; forma **não digerida** |
 | `/reel/<shortcode>/` → `/reels/<shortcode>/` | primeiros reels do feed | `xdt_api__v1__clips__home__connection_v2` | `PolarisClipsTabDesktopContainerQuery`, `PolarisClipsTabDesktopSeedMediaQuery` |
 | `/<handle>/` (perfil) | **nada** | n/a | n/a |
 
@@ -368,13 +372,13 @@ Em **carga do zero** (`goto`, F5 ou abrir o link em aba nova) alguns dados **nã
 Desde a 1.6 o content script lê esses blocos e põe no **buffer da captura** uma entrada por dado reconhecível, com `kind: 'embedded'`, na mesma forma das respostas de rede: `net_responses`, `net_wait` (filtro `{ kind: 'embedded' }`, combinável com `friendlyName` e `path`) e a sonda tratam igual.
 
 - **Forma da entrada:** `method: 'GET'`, `status: 200`, `url` = URL da **página** na carga (só origem e caminho, sem query nem fragmento), `friendlyName` = nome da consulta do preloader (`adp_<Consulta>RelayPreloader_...` → `PolarisPostRootQuery`, `PolarisClipsTabDesktopContainerQuery`...) quando casa com o padrão de friendly name, `startedAt = endedAt` = hora da leitura, `body` = `JSON.stringify({ data })`. O `parseNetEntry` manda `kind: 'embedded'` ao `parseEmbedded` (pela chave de `data`, não pelo friendly name, que não é o da consulta de rede).
-- **O que entra:** só objetos `__bbox.result.data` com uma chave de `IG_DATA_KEYS` (hoje, na prática: `xdt_api__v1__media__shortcode__web_info` do post e `xdt_api__v1__clips__home__connection_v2` do feed de reels). Extrator: `extractEmbeddedData` em `packages/shared/src/ig/embedded.ts` (sem zod; o content script importa só ele, por `@insta/shared/ig/embedded`). Percorre a árvore com teto de profundidade (48) e de nós (100 mil) e nunca desce dentro de `__bbox.result` (é carga de dados). Nunca lança.
+- **O que entra:** só objetos `__bbox.result.data` com uma chave de `IG_DATA_KEYS` (hoje, na prática: `xdt_api__v1__media__shortcode__web_info` do post, `comments_media` dos comentários do post, desde a 2.3, e `xdt_api__v1__clips__home__connection_v2` do feed de reels). Extrator: `extractEmbeddedData` em `packages/shared/src/ig/embedded.ts` (sem zod; o content script importa só ele, por `@insta/shared/ig/embedded`). Percorre a árvore com teto de profundidade (48) e de nós (100 mil) e nunca desce dentro de `__bbox.result` (é carga de dados). Nunca lança.
 - **Filtro barato:** um bloco só é parseado se o texto tem `"__bbox"` e alguma chave de `IG_DATA_KEYS` entre aspas; os ~40 blocos de configuração de uma página nem chegam ao `JSON.parse`.
 - **Tetos** (`packages/shared/src/constants.ts`): bloco até `EMBEDDED_MAX_BLOCK_CHARS` (= `CAPTURE_MAX_BODY_CHARS`, 2 MiB; o maior bloco visto tinha ~431 KB); por carga, até `EMBEDDED_MAX_PAGE_CHARS` (8 MiB) parseados e `EMBEDDED_MAX_PAGE_ENTRIES` (8) entradas; corpo de cada entrada até `CAPTURE_MAX_BODY_CHARS`. Bloco acima do teto conta em `stats.skipped`; corpo grande demais, em `stats.rejected`.
 - **Quando:** uma vez por carga de página (por instância do content script), no `DOMContentLoaded` (o content script começa em `document_start`). Se o content script foi **reinjetado depois da carga** (reload da extensão), lê na hora e usa como URL a da **entrada de navegação** do documento (`performance.getEntriesByType('navigation')`), que é a carga que trouxe aqueles blocos, mesmo que a SPA já tenha mudado de rota; sem essa URL, não lê. Navegação pela SPA não gera entradas embedded (ela usa a rede).
 - **Segurança:** só leitura do `textContent` (sem rede, sem mudar a página, sem global novo, sem MutationObserver); o canal do main world continua recusando `kind: 'embedded'` (só o content script cria essas entradas). Conteúdo é dado não confiável e nunca vai para log.
 - **data.viewer:** o `data` de cada entrada embedded (e o corpo de cada resposta capturada com a chave `"viewer"`, até `VIEWER_SCAN_MAX_CHARS`, 512 KB) passa por `viewerIdOfData`/`viewerIdOfBody` (`packages/shared/src/ig/viewer.ts`): o `data.viewer.user.id` (ou `pk`) confere a conta ativa (ver `docs/dom-map.md`, "Conta ativa"). Observado em `PolarisProfilePageContentQuery`.
-- **Ainda não capturado:** a forma embutida dos comentários (`PolarisPostCommentsContainerQuery`) e da grade relacionada (`xdt_api__v1__profile_timeline`, forma não digerida) em `/p/<shortcode>/`: não têm chave em `IG_DATA_KEYS` nem parser, então o extrator os pula. Blocos que o Instagram tirasse do DOM antes do `DOMContentLoaded` não seriam vistos (não observado: na checagem ao vivo os blocos continuavam no DOM).
+- **Ainda não capturado:** a grade relacionada (`xdt_api__v1__profile_timeline`, forma não digerida) em `/p/<shortcode>/`: não tem chave em `IG_DATA_KEYS` nem parser, então o extrator a pula. (Os comentários embutidos entram desde a 2.3.) Blocos que o Instagram tirasse do DOM antes do `DOMContentLoaded` não seriam vistos (não observado: na checagem ao vivo os blocos continuavam no DOM).
 - **Conferido ao vivo em 2026-12-18** (carga do zero pela URL, pelo job de diagnóstico `media_probe`): `/p/<shortcode>/` deixou 1 entrada embedded com `friendlyName` `PolarisPostRootQuery` (~14 KB, `mediaInfo`); `/reels/<shortcode>/` deixou 1 com `PolarisClipsTabDesktopContainerQuery` (~56 KB, `clipsFeed`, o reel pedido entre os itens). 6 posts e reels lidos pelo embutido, 0 avisos de formato, `stats.skipped` e `stats.rejected` em 0; `net_wait` com `{ kind: 'embedded' }` achou a entrada. O `PolarisClipsTabDesktopSeedMediaQuery` do reel não virou entrada (o data dele não tem chave de `IG_DATA_KEYS`).
 
 ## Limites observados
@@ -429,6 +433,7 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseUserClips` | `PolarisProfileReelsTabContentQuery`, `..._connection` | [Reels](#reels-de-uma-conta) |
 | `parseMediaInfo` | `PolarisPostActionLoadPostQueryShortcodeQuery` e o JSON embutido `xdt_api__v1__media__shortcode__web_info` (entrada `kind: 'embedded'`, via `parseEmbedded`) | [Post por shortcode](#post-e-reel-por-shortcode) |
 | `parseComments` | `GET /api/v1/media/<media_id>/comments/` | [Comentários](#comentários) |
+| `parseCommentsMedia` | JSON embutido `comments_media` (`PolarisPostCommentsContainerQuery`, entrada `kind: 'embedded'`) | [Comentários](#comentários) |
 | `parseChildComments` | `GET .../comments/<comment_id>/child_comments/` | [Respostas](#respostas-a-comentários) |
 | `parseLikers` | `PolarisPostLikedByListDialogQuery` | [Curtidas](#curtidas) |
 | `parseFriendships` | `GET /api/v1/friendships/<user_id>/followers/` e `.../following/` (com o sinal de lista limitada) | [Seguidores](#seguidores), [Seguindo](#seguindo) |
@@ -439,7 +444,7 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 
 **Entradas embedded (sessão 1.6):** `parseNetEntry` com `kind: 'embedded'` lê o corpo `{ data }` e chama `parseEmbedded` (escolhe o parser pela chave de `data`, em `IG_DATA_KEYS`). Sem zod, para o content script: `ig/embedded.ts` (`IG_DATA_KEYS`, `extractEmbeddedData`; o `registry.ts` reexporta a mesma lista) e `ig/viewer.ts` (`viewerIdOfBody`, `viewerIdOfData`), cada um num subpath próprio de `@insta/shared`. Testes: `packages/shared/test/embedded.test.ts` (blocos inventados em volta das fixtures `embedded-post` e `embedded-reels`).
 
-**Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, sugeridos, e a forma embutida de comentários e grade relacionada em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
+**Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, sugeridos, e a grade relacionada embutida em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
 
 ## Como atualizar
 Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram parecer ter mudado:

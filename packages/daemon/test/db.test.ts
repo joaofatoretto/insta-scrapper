@@ -195,9 +195,9 @@ describe('banco: migrações', () => {
       INSERT INTO profile_lookups (handle, user_id, code, read_at) VALUES ('conta_inventada_v3', '1000000070', NULL, 3);
     `);
     v3.close();
+    // Sobe até a última versão (a 4 e as seguintes): o que a 4 trouxe continua lá.
     const v4 = open(dir);
-    expect(v4.version).toBe(4);
-    expect(SCHEMA_VERSION).toBe(4);
+    expect(v4.version).toBe(SCHEMA_VERSION);
     const s = new Store(v4, clock);
     const id = '3000000000000000070_1000000070';
     expect(s.getPost(id)).toMatchObject({
@@ -220,7 +220,7 @@ describe('banco: migrações', () => {
       combined_view_count: reel.combinedViewCount, reshare_count: reel.reshareCount,
     });
     v4.close();
-    expect(open(dir).version).toBe(4);
+    expect(open(dir).version).toBe(SCHEMA_VERSION);
   });
 
   it('arquivo que não é um banco SQLite: DatabaseError, sem recomeçar o banco', () => {
@@ -264,7 +264,8 @@ describe('banco: repositório', () => {
     const { s } = store();
     const posts = timeline();
     for (const p of posts) expect(s.upsertPost(p)).toBe(p.id);
-    expect(s.counts()).toMatchObject({ users: 1, posts: 3 });
+    // O dono e o coautor do reel (colaboração, sessão 2.3).
+    expect(s.counts()).toMatchObject({ users: 2, posts: 3 });
     // Dono desconhecido vira um usuário só com o que veio no post.
     expect(s.getUser('1000000001')).toMatchObject({ username: 'conta_exemplo', follower_count: null });
     const carousel = posts.find((p) => p.media.kind === 'carousel')!;
@@ -281,7 +282,7 @@ describe('banco: repositório', () => {
     expect(s.getMedia(posts[0]!.id!)[0]!.image_url).toBe(posts[0]!.media.imageUrl);
     // Reels do mesmo dono.
     for (const p of parseUserClips(fixture('user-clips')).value!.items) s.upsertPost(p);
-    expect(s.counts()).toMatchObject({ users: 1, posts: 5 });
+    expect(s.counts()).toMatchObject({ users: 2, posts: 5 });
   });
 
   it('post: campos da sessão 2.2 (hashtags, menções, duração, música, fixado, parceria, contagens, carrossel)', () => {

@@ -1,0 +1,122 @@
+{
+  "comments_media": {
+    "__typename": "XDTMediaDict",
+    "comments_connection": {
+      "boosted_fb_comment_count": null,
+      "edges": [
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTCommentDict",
+            "can_viewer_unhide": false,
+            "child_comment_count": 2,
+            "comment_like_count": 5,
+            "created_at": 1765000401,
+            "fallback_user_info": null,
+            "giphy_media_info": null,
+            "has_liked_comment": false,
+            "has_translation": null,
+            "id": "7000000101",
+            "is_covered": false,
+            "is_edited": false,
+            "is_liked_by_media_owner": true,
+            "is_pinned": null,
+            "media_comment_info": null,
+            "parent_comment_id": null,
+            "pk": "7000000101",
+            "restricted_status": null,
+            "text": "Comentário embutido inventado 1",
+            "user": {
+              "fbid_v2": "9000000301",
+              "id": "2000000011",
+              "is_unpublished": false,
+              "is_verified": false,
+              "pk": "2000000011",
+              "profile_pic_url": "https://cdn.example/comentario1.jpg",
+              "username": "conta_exemplo_pessoa11"
+            }
+          }
+        },
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTCommentDict",
+            "can_viewer_unhide": false,
+            "child_comment_count": 0,
+            "comment_like_count": 1,
+            "created_at": 1765000402,
+            "fallback_user_info": null,
+            "giphy_media_info": null,
+            "has_liked_comment": false,
+            "has_translation": null,
+            "id": "7000000102",
+            "is_covered": false,
+            "is_edited": false,
+            "is_liked_by_media_owner": null,
+            "is_pinned": true,
+            "media_comment_info": null,
+            "parent_comment_id": null,
+            "pk": "7000000102",
+            "restricted_status": null,
+            "text": "Resposta do dono, inventada",
+            "user": {
+              "fbid_v2": "9000000302",
+              "id": "1000000001",
+              "is_unpublished": false,
+              "is_verified": true,
+              "pk": "1000000001",
+              "profile_pic_url": "https://cdn.example/comentario2.jpg",
+              "username": "conta_exemplo"
+            }
+          }
+        },
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTCommentDict",
+            "can_viewer_unhide": false,
+            "child_comment_count": 0,
+            "comment_like_count": 0,
+            "created_at": 1765000403,
+            "fallback_user_info": null,
+            "giphy_media_info": null,
+            "has_liked_comment": false,
+            "has_translation": null,
+            "id": "7000000103",
+            "is_covered": false,
+            "is_edited": false,
+            "is_liked_by_media_owner": null,
+            "is_pinned": null,
+            "media_comment_info": null,
+            "parent_comment_id": null,
+            "pk": "7000000103",
+            "restricted_status": null,
+            "text": "Comentário embutido inventado 3 #tag @conta_exemplo",
+            "user": {
+              "fbid_v2": "9000000303",
+              "id": "2000000013",
+              "is_unpublished": false,
+              "is_verified": false,
+              "pk": "2000000013",
+              "profile_pic_url": "https://cdn.example/comentario3.jpg",
+              "username": "conta_exemplo_pessoa13"
+            }
+          }
+        }
+      ],
+      "geoblocked_comment_notices": [],
+      "page_info": {
+        "end_cursor": "cursor_inventado_comentarios_1",
+        "has_next_page": true,
+        "has_previous_page": false,
+        "start_cursor": null
+      }
+    },
+    "id": "POLARIS_3000000000000000005",
+    "liked_by_media_owner_badge_enabled": false,
+    "user": {
+      "id": "1000000001",
+      "profile_pic_url": "https://cdn.example/perfil-1000000001.jpg"
+    }
+  }
+}

@@ -1,7 +1,7 @@
 // Leituras de um post do banco (posts e media) no formato do resultado de list_posts (sessão 2.2): tipo, views, música,
 // carrossel incompleto. As mesmas regras de @insta/shared/ig (postTypeOf, viewsOf, childrenMissing), sobre as linhas.
-import type { PostListItem, PostTypeValue } from '@insta/shared';
-import type { MediaRow, PostRow } from './db/store';
+import type { PostChild, PostComment, PostDetail, PostListItem, PostTypeValue } from '@insta/shared';
+import type { CommentRow, MediaRow, PostRow, UserRow } from './db/store';
 
 /** media_type do banco → tipo do map_ig: vídeo = reel, carrossel, o resto (imagem ou desconhecido) = imagem. */
 export function rowType(row: Pick<PostRow, 'media_type'>): PostTypeValue {
@@ -76,5 +76,62 @@ export function postListItem(row: PostRow, ownerUsername: string | null, media: 
     isPaidPartnership: b(row.is_paid_partnership),
     mediaCount: type === 'carousel' ? n(row.carousel_count) ?? (media.length > 0 ? media.length : null) : 1,
     childrenMissing: rowChildrenMissing(row, media),
+  };
+}
+
+/** Nome do local (coluna posts.location, JSON { id, name }), ou null. */
+function locationName(s: string | null): string | null {
+  if (s === null) return null;
+  try {
+    const v = JSON.parse(s) as Record<string, unknown> | null;
+    return typeof v === 'object' && v !== null && typeof v['name'] === 'string' ? v['name'] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Filhos do carrossel (linhas de media), sem URL de CDN: só tipo, tamanho e se há imagem e vídeo. Fora de carrossel, vazio. */
+export function postChildren(row: Pick<PostRow, 'media_type'>, media: readonly MediaRow[]): PostChild[] {
+  if (row.media_type !== 'carousel') return [];
+  // Só a linha da própria mídia do carrossel (resposta sem carousel_media): nenhum filho conhecido.
+  const kids = media.filter((m) => m.media_type !== 'carousel');
+  return kids.map((m) => ({
+    position: m.position,
+    type: m.media_type,
+    width: n(m.width),
+    height: n(m.height),
+    hasImage: m.image_url !== null,
+    hasVideo: m.video_url !== null,
+  }));
+}
+
+/** O que o banco sabe de um post para get_post (textos inteiros: quem corta é o MCP). */
+export function postDetail(
+  row: PostRow,
+  owner: Pick<UserRow, 'id' | 'username' | 'full_name' | 'is_verified'> | null,
+  coauthors: readonly string[],
+  media: readonly MediaRow[],
+  comments: readonly (CommentRow & { username: string | null })[],
+  commentsRead: boolean,
+): PostDetail {
+  const base = postListItem(row, owner?.username ?? null, media);
+  const { ownerUsername: _owner, ...rest } = base;
+  const commentSample: PostComment[] = comments.map((c) => ({
+    id: c.id,
+    username: c.username,
+    text: c.text,
+    likes: n(c.like_count),
+    createdAt: c.created_at,
+    replies: n(c.child_comment_count),
+    byOwner: owner !== null && c.user_id !== null && c.user_id === owner.id,
+  }));
+  return {
+    ...rest,
+    owner: { id: owner?.id ?? row.owner_id, username: owner?.username ?? null, fullName: owner?.full_name ?? null, isVerified: b(owner?.is_verified ?? null) },
+    coauthors: [...coauthors],
+    location: locationName(row.location),
+    children: postChildren(row, media),
+    commentSample,
+    commentsRead,
   };
 }

@@ -1,13 +1,13 @@
 // O único lugar do projeto que conhece o formato das respostas do Instagram (docs/endpoints.md).
 // Sem APIs do Node: roda no navegador também. Saídas carregam conteúdo do Instagram (dado não confiável); avisos, nunca.
-export type { BioLink, ChildCommentPage, ChildPaging, Comment, FriendshipPage, FriendshipStatus, Location, Media, MediaKind, Music, Page, Post, TopSearch, User } from './models';
+export type { BioLink, ChildCommentPage, ChildPaging, Comment, CommentsMedia, FriendshipPage, FriendshipStatus, Location, Media, MediaKind, Music, Page, Post, TopSearch, User } from './models';
 export type { JsonKind, ParseResult, ShapeWarning } from './read';
 export { MAX_WARNINGS, kindOf } from './read';
 export { hashtagsOf, mentionsOf } from './caption';
 export type { PostType } from './post-view';
 export { childrenMissing, postTypeOf, viewsOf } from './post-view';
 export {
-  parseChildComments, parseClipsFeed, parseComments, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
+  parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseKeywordSearch, parseLikers, parseMediaInfo,
   parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
 } from './parsers';
 export type { IgKind, IgParsed, IgResults } from './registry';
@@ -15,3 +15,4 @@ export { IG_DATA_KEYS, IG_FRIENDLY_NAMES, igKindOf, parseAs, parseEmbedded, pars
 export type { EmbeddedData, ExtractOptions } from './embedded';
 export { extractEmbeddedData, hasKnownDataKey, mightHoldEmbeddedData } from './embedded';
 export { viewerIdOfBody, viewerIdOfData } from './viewer';
+export { DASH_SCAN_CHARS, dashDurationOf } from './dash';

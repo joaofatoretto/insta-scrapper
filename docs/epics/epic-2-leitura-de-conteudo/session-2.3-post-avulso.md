@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: review
 priority: P1
 estimate: S
 depends_on: [session-2.2]
+assignee: claude
 ---
 # Sessão 2.3 — Post avulso
 
@@ -13,9 +14,9 @@ get_post devolve, para uma ou várias URLs ou shortcodes, legenda, métricas, m�
 Equivale a `ig-urls` do video-script; também completa carrosséis e atualiza métricas.
 
 ## Tarefas
-- [ ] **T1 — Leitura por shortcode.** Abre o post ou reel e captura a resposta; chamada direta para lotes pequenos dentro do orçamento.
-- [ ] **T2 — Carrossel.** Todos os filhos com tipo, imagem e vídeo.
-- [ ] **T3 — Tool get_post.** Lista de URLs; em lote vira job; atualiza métricas de posts já vistos.
+- [x] **T1 — Leitura por shortcode.** Abre o post ou reel e captura a resposta; chamada direta para lotes pequenos dentro do orçamento.
+- [x] **T2 — Carrossel.** Todos os filhos com tipo, imagem e vídeo.
+- [x] **T3 — Tool get_post.** Lista de URLs; em lote vira job; atualiza métricas de posts já vistos.
 
 ## Detalhes
 ### T1 — Leitura por shortcode
@@ -88,3 +89,32 @@ Subcoordenador da sessão (execução autônoma). **Sessão interrompida a pedid
 #### Para o usuário
 - Decidir se o `get_post` visita a aba Reels do dono para trazer as views de um reel (navegações a mais) ou se basta uma dica apontando para o `list_posts`.
 - Decidir se a chamada direta (`direct_call`) ganha sessão própria (pendente desde a 2.1; a 2.3 também foi feita sem ela).
+
+### 2026-12-19 — Claude
+
+Retomada do WIP (execução 4). Status review; T1 a T3 marcadas. **Nada commitado** (o código do branch `wip/session-2.3` foi trazido para o working tree do `main` com `git checkout wip/session-2.3 -- packages/`; o branch WIP pode ser apagado depois do commit).
+
+#### O que foi feito
+- O WIP compilava e já tinha Store, job `post` e `post_get` completos; os 3 testes que falhavam eram efeito esperado (versão 5 do banco; coautores gravados como usuários): ajustados.
+- **MCP:** nova tool `get_post` (`packages/mcp/src/post-tool.ts`, no molde de `profile-tool.ts`): `urls` (1 a 30, URL /p/, /reel/, /reels/, /<handle>/p/ ou shortcode), `refresh`, `comments` (0 a 10, padrão 10), `wait_s`; cache de 6 h, reaproveita job ativo, não exige aba visível; legenda cortada em 500, comentário em 150, teto da resposta 16000 caracteres (`POST_MAX_CHARS`); `commentsRead: false` quando a primeira página de comentários não veio; dica de views de reel por `list_posts`. Dica de `POST_UNAVAILABLE` em `tools.ts`.
+- **Testes novos:** daemon `test/post.test.ts` (migração v4→v5, Store de comentários e consultas, job `post` com aba simulada: embutido, SPA com REST, NOT_FOUND, POST_UNAVAILABLE, comentários de outro post; `post_get`); MCP `test/post.test.ts` (cache, leitura, erros, wait_s 0, BAD_REQUEST). Listas de tools nos testes do MCP com `get_post`.
+- **Docs:** `docs/tools.md` (get_post, tipo `post`, `post_get`, `POST_UNAVAILABLE`), `docs/endpoints.md` (o observado na 2.2/2.3, forma embutida dos comentários, `POLARIS_<pk>`, duração pelo DASH, parser novo), `docs/dom-map.md` (aviso em rota de post).
+- **Revisão independente** (subagente code-reviewer): sem problema crítico nem vazamento; dois ajustes aplicados (mostrar `commentsRead: false`; com `refresh` e job acompanhado, um post que o job já leu depois de começar não fica em `pending`).
+
+#### Bug achado ao vivo e corrigido
+- `comments_media.id` real é `POLARIS_<pk>`, não `<pk>_<dono>` como o WIP supunha: os comentários embutidos chegavam ao buffer, mas o job não os casava com o post (0 comentários na 1ª rodada). `sameMedia` em `jobs/post.ts` agora compara pelo pk (aceita `POLARIS_<pk>`, `<pk>_<dono>` e o pk); fixture `comments-media.json` e testes atualizados.
+
+#### Evidência
+- `pnpm -r build` e `pnpm -r typecheck` limpos; `pnpm -r test`: shared 191, extension 353, daemon 252, mcp 64 = 860 (eram 833). Uma rodada teve 1 falha no teste de tempo `job_get com wait_s` (job-methods.test.ts, não tocado nesta sessão); passou em 3 de 3 repetições: instável sob carga.
+- **Conferência ao vivo (Pronto quando)**, banco copiado antes para o scratchpad, `pnpm daemon`, `deploy:win` (a extensão se recarregou sozinha pelo daemon: a de diagnóstico foi trocada), `get_post` pelo MCP compilado por stdio: um reel (lido antes por `list_posts`), um carrossel e uma imagem reais vieram com tipo, product type, data, dono, legenda, hashtags, menções, duração, views (reel), curtidas, comentários, compartilhamentos (reel), música (reel), parceria paga, coautores, mídia e filhos do carrossel em ordem (4, com tipo e tamanho); com a correção, 10 comentários de amostra em cada, por curtidas. Campo a campo com o `map_ig`: kind, url, account, account_name, posted_at, caption, hashtags, mentions, latest_comments (amostra), product_type, duration_s, metrics (views, likes, comments, shares), music, paid_partnership, pinned_post: todos presentes; as URLs de mídia ficam no banco (a tool não as devolve: download é o épico 3). Um shortcode inventado voltou `NOT_FOUND` (o aviso de página indisponível agora visto ao vivo numa rota de post). Duração pelo manifesto DASH conferida: `mediaPresentationDuration="PT30.037333S"` deu 30.037 s, igual ao `video_duration` da grade. Ao todo 9 navegações, todas pelo governador. Daemon parado no fim; a aba do Instagram ficou aberta num post.
+- Busca por dados reais no diff (caminhos com usuário, handles das contas, shortcodes reais, domínios de CDN): nada.
+
+#### Desvios
+- T1 sem chamada direta (leitura pela tela, um `page_view` por post), como na 2.1.
+- Views de reel: só a dica para `list_posts` (não visita a aba Reels do dono).
+
+#### Para o usuário
+1. Revisar e commitar (nada foi commitado); depois apagar o branch `wip/session-2.3`.
+2. Decidir se o `get_post` deve visitar a aba Reels do dono para trazer as views de um reel (navegações a mais) ou se basta a dica para `list_posts` (como está).
+3. Decidir se a chamada direta (`direct_call`) ganha sessão própria (pendente desde a 2.1).
+4. Atualização automática da extensão: a do zap não se atualiza sozinha; usa o mesmo `deploy:win` + recarga pelo daemon. A nossa falha quando a versão do protocolo muda (o daemon recusa a extensão velha, que então nunca recebe a recarga) ou com o daemon parado. Proposta de follow-up: o daemon aceitar a extensão desatualizada só para `reload_extension` (ou mandá-lo sozinho ao ver a versão velha).

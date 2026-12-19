@@ -56,6 +56,8 @@ export const Method = {
   profile_get: 'profile_get',
   /** Posts do resultado de um job 'posts', lidos do banco agora (tool list_posts; sessão 2.2). */
   posts_list: 'posts_list',
+  /** Posts pedidos por shortcode: a última consulta de cada um e o post do banco, com comentários (tool get_post; sessão 2.3). */
+  post_get: 'post_get',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 
@@ -124,7 +126,8 @@ export const igTabStatusSchema = z.object({
   /** Por que account é null, ou por que account.handle é null. */
   accountReason: z.enum(ACCOUNT_REASONS).optional(),
   /**
-   * Aviso de página visto agora (sessão 2.1): 'unavailable' = "Esta página não está disponível" (perfil inexistente). Só o
+   * Aviso de página visto agora (sessão 2.1): 'unavailable' = "Esta página não está disponível" (perfil inexistente; desde a
+   * 2.3 também procurado em página de post ou reel). Só o
    * tipo, nunca o texto. Ausente = nenhum aviso, ou extensão anterior à 2.1. Valor desconhecido (aviso de uma extensão mais
    * nova) é descartado: um daemon mais velho nunca falha o ig_status por ele.
    */
