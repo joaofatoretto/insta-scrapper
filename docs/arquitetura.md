@@ -26,7 +26,16 @@ Claude Code ⇄ (stdio) packages/mcp ⇄ (HTTP 127.0.0.1:47822) packages/daemon 
 6. **Chrome próprio** (outro `--user-data-dir`), separado do Chrome do Zap e do uso pessoal: o Chrome do Zap usa a mesma opção de janela coberta.
 
 ## Ritmo e proteção (valores iniciais, em `config.json`)
-Meta não publica limites; os números abaixo são conservadores e serão ajustados pelo uso real (registrar em `docs/aprendizados.md`).
+Meta não publica limites; os números são ajustados pelo uso real. **Todos ficam num arquivo só: `packages/shared/src/limits.ts`** (sessão 1.9): orçamentos por classe, pausas, pausa longa, blocos de uso, disjuntor, tetos absolutos da extensão e teto de rolagens por job. O daemon e a extensão usam essas constantes; para um ajuste só seu, sem mexer no código, use o `config.json` (abaixo), sempre abaixo dos tetos absolutos.
+
+| Classe | Por hora / por dia (padrão) | Teto absoluto | Pausa antes (mediana, mín.–máx.) |
+|---|---|---|---|
+| `page_view` | 80 / 800 | 150 / 1500 | 8 s, 3–30 s |
+| `list_scroll` | 150 / 1500 | 250 / 2500 | 4 s, 1,5–15 s |
+| `direct_call` | 20 / 100 | 40 / 200 | 10 s, 4–40 s |
+| `follow`, `like`, `comment`, `dm_new`, `dm_reply` | conservadores, com rampa | ~2x | 20 s a 90 s |
+
+Leitura no nível de um usuário pesado (decisão do usuário em 19/12/2026: 200 posts de vários criadores por dia; 200 posts de um criador ≈ 80 rolagens, uns 6 a 8 min). Pausa longa: 2% das ações, 15 s a 2 min. Blocos de uso de ~45 min (25–75) com descanso de ~5 min (2–10).
 - Classes de ação com teto por hora e por dia: `page_view`, `list_scroll`, `direct_call`, `follow`, `like`, `comment`, `dm_new`, `dm_reply`.
 - DMs novas (a frio): começa em 10/dia, sobe até ~30–40 ao longo de semanas sem bloqueio; sem link na primeira mensagem; sempre personalizada; preferir quem já interagiu com o nicho (comentou ou curtiu).
 - Pausas com distribuição log-normal, pausas longas ocasionais, blocos de uso com intervalos, horário ativo (padrão: o dia inteiro, sem janela, desde 18/12/2026; uma janela é opcional em `config.json`: `"governor": { "activeHours": { "window": { "start": "HH:MM", "end": "HH:MM" } } }`, no fuso local ou em `activeHours.timeZone`).

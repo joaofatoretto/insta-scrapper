@@ -379,12 +379,12 @@ describe('job posts', () => {
     expect(s3.store.profileLookups([OWNER_HANDLE])[0]).toMatchObject({ code: ErrorCode.PRIVATE, user_id: OWNER_ID });
   });
 
-  it('params: handle válido em minúsculas, kind, limit 1..200, since, skipPinned, maxScrolls 1..100; extras recusados', () => {
+  it('params: handle válido em minúsculas, kind, limit 1..200, since, skipPinned, maxScrolls 1..150; extras recusados', () => {
     const s = setup(new FakeIgTab());
     for (const bad of [
       { handle: '@conta', kind: 'all', limit: 1 }, { handle: 'explore', kind: 'all', limit: 1 }, { handle: 'conta', kind: 'stories', limit: 1 },
       { handle: 'conta', kind: 'all', limit: 0 }, { handle: 'conta', kind: 'all', limit: 201 }, { handle: 'conta', kind: 'all', limit: 1.5 },
-      { handle: 'conta', kind: 'all', limit: 1, since: -1 }, { handle: 'conta', kind: 'all', limit: 1, maxScrolls: 101 },
+      { handle: 'conta', kind: 'all', limit: 1, since: -1 }, { handle: 'conta', kind: 'all', limit: 1, maxScrolls: 151 },
       { handle: 'conta', kind: 'all', limit: 1, skipPinned: 'sim' }, { handle: 'conta', kind: 'all', limit: 1, extra: 1 }, { kind: 'all', limit: 1 },
     ]) {
       expect(s.q.start('posts', bad), JSON.stringify(bad)).toMatchObject({ ok: false, code: ErrorCode.BAD_REQUEST });
@@ -393,7 +393,8 @@ describe('job posts', () => {
     expect(r.ok && r.job.params).toEqual({ handle: 'conta.exemplo', kind: 'reels', limit: 5, since: 1_700_000_000, skipPinned: true, maxScrolls: 3 });
     expect(defaultMaxScrolls('posts', 30)).toBe(12);
     expect(defaultMaxScrolls('reels', 30)).toBe(24);
-    expect(defaultMaxScrolls('all', 200)).toBe(100);
+    // 200 posts com kind all: 34 da grade + 80 da aba Reels + 6 de folga, abaixo do teto de 150 (sessão 1.9).
+    expect(defaultMaxScrolls('all', 200)).toBe(120);
   });
 });
 

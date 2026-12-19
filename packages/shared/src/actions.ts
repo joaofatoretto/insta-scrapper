@@ -20,17 +20,5 @@ export interface HardCap {
   perDay: number;
 }
 
-/**
- * Tetos absolutos por classe (cerca de 2x os padrões do governador). A extensão os aplica por conta própria, para o caso de
- * o daemon errar, e a config do daemon não aceita teto acima deles.
- */
-export const LOCAL_HARD_CAPS: Readonly<Record<ActionClass, Readonly<HardCap>>> = {
-  page_view: { perHour: 80, perDay: 600 },
-  list_scroll: { perHour: 120, perDay: 800 },
-  direct_call: { perHour: 40, perDay: 200 },
-  follow: { perHour: 16, perDay: 80 },
-  like: { perHour: 30, perDay: 200 },
-  comment: { perHour: 8, perDay: 30 },
-  dm_new: { perHour: 10, perDay: 70 },
-  dm_reply: { perHour: 30, perDay: 160 },
-};
+/** Tetos absolutos por classe: os números ficam em limits.ts (o arquivo único de ritmo e proteção, sessão 1.9). */
+export { LOCAL_HARD_CAPS } from './limits';

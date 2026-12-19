@@ -40,9 +40,11 @@ describe('padrões', () => {
     expect(governorConfigSchema.safeParse(d).success).toBe(true);
     // Sem janela: o dia inteiro (decisão de 18/12/2026).
     expect(d.activeHours).toEqual({ window: null, timeZone: systemTimeZone() });
+    // Teto absoluto com folga sobre o padrão: 1,5x na leitura (page_view, list_scroll), 2x no resto (sessão 1.9).
     for (const cls of ACTION_CLASSES) {
-      expect(d.classes[cls].perDay * 2).toBeLessThanOrEqual(LOCAL_HARD_CAPS[cls].perDay);
-      expect(d.classes[cls].perHour * 2).toBeLessThanOrEqual(LOCAL_HARD_CAPS[cls].perHour);
+      const k = cls === 'page_view' || cls === 'list_scroll' ? 1.5 : 2;
+      expect(d.classes[cls].perDay * k).toBeLessThanOrEqual(LOCAL_HARD_CAPS[cls].perDay);
+      expect(d.classes[cls].perHour * k).toBeLessThanOrEqual(LOCAL_HARD_CAPS[cls].perHour);
     }
     expect(d.classes.dm_new).toMatchObject({ perDay: 35, ramp: { initial: 10, stepPerDay: 1 } });
   });

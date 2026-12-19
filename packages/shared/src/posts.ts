@@ -12,7 +12,7 @@ export const POSTS_MAX_LIMIT = 200;
 /** list_posts sem limit. Cabe em poucas telas: 12 na grade, 12 + 5 por rolagem na aba Reels. */
 export const POSTS_DEFAULT_LIMIT = 30;
 /** Teto de rolagens (scroll) de um job, somando os estágios. */
-export const POSTS_MAX_SCROLLS = 100;
+export { POSTS_MAX_SCROLLS } from './limits';
 /** Job terminado há menos que isto responde list_posts sem tocar no Instagram (a não ser com refresh). */
 export const POSTS_CACHE_MAX_AGE_MS = 6 * 3_600_000;
 /** list_posts: quanto a tool espera pelo job antes de devolver o que já tem (s). */

@@ -68,7 +68,7 @@ Horário ativo: o padrão é o dia inteiro, sem janela (`Horário ativo: dia int
 Limites em 2026-01-15T12:00:00.000Z
 Horário ativo: dia inteiro (sem janela; fuso America/Sao_Paulo)
 Disjuntor: fechado
-page_view: hora 2/40 (resta 38) | dia 2/300 (resta 298)
+page_view: hora 2/80 (resta 78) | dia 2/800 (resta 798)
 ...
 ```
 
@@ -266,7 +266,7 @@ Começado pela tool `get_profile` (ou pelo `/rpc`): `{ "type": "profile", "param
 - Resumo só com contagens: `handles`, `read` (perfis lidos, privados inclusive), `private`, `notFound`, `unavailable`, `posts`, `warnings` e, do banco, `items` e `media`. Nenhum handle no resumo, no log ou na auditoria.
 
 ### Tipo `posts` (sessão 2.2)
-Começado pela tool `list_posts` (ou pelo `/rpc`): `{ "type": "posts", "params": { "handle": "conta_exemplo", "kind": "all", "limit": 30 } }`. Params: `handle` (handle válido, como no tipo `profile`, gravado em minúsculas), `kind` (`reels`, `posts`, `all`), `limit` (1 a 200), `since?` (epoch em segundos), `skipPinned?`, `maxScrolls?` (1 a 100; padrão 2 rolagens por página esperada de cada estágio, 12 posts por página na grade e 5 por rolagem na aba Reels, mais 6: `limit` 30 dá 12 em `posts` e 24 em `reels` e `all`). Um passo = uma página: uma navegação (`navigate`, um `page_view`) ou uma rolagem (`scroll`, um `list_scroll`) e a resposta que ela traz. Progresso em `posts` (`done` = coletados, `total` = `limit`).
+Começado pela tool `list_posts` (ou pelo `/rpc`): `{ "type": "posts", "params": { "handle": "conta_exemplo", "kind": "all", "limit": 30 } }`. Params: `handle` (handle válido, como no tipo `profile`, gravado em minúsculas), `kind` (`reels`, `posts`, `all`), `limit` (1 a 200), `since?` (epoch em segundos), `skipPinned?`, `maxScrolls?` (1 a 150, `POSTS_MAX_SCROLLS`; padrão 2 rolagens por página esperada de cada estágio, 12 posts por página na grade e 5 por rolagem na aba Reels, mais 6: `limit` 30 dá 12 em `posts` e 24 em `reels` e `all`). Um passo = uma página: uma navegação (`navigate`, um `page_view`) ou uma rolagem (`scroll`, um `list_scroll`) e a resposta que ela traz. Progresso em `posts` (`done` = coletados, `total` = `limit`).
 
 Estágios, nesta ordem:
 

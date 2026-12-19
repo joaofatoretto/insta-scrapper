@@ -303,8 +303,9 @@ describe('pausas humanas (T2)', () => {
     expect(Math.abs(median - spec.medianMs) / spec.medianMs).toBeLessThan(0.05);
     expect(base[0]).toBeGreaterThanOrEqual(spec.minMs);
     expect(base[base.length - 1]).toBeLessThanOrEqual(spec.maxMs);
-    expect(longs / N).toBeGreaterThan(0.04);
-    expect(longs / N).toBeLessThan(0.06);
+    const p = config.longPause.probability;
+    expect(longs / N).toBeGreaterThan(p - 0.01);
+    expect(longs / N).toBeLessThan(p + 0.01);
   });
 
   it('randomDelay compartilhado: extremos presos em min e max', () => {

@@ -3,7 +3,7 @@
 // campo (o daemon não sobe); nunca volta para os padrões em silêncio.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACTION_CLASSES, LOCAL_HARD_CAPS } from '@insta/shared';
+import { ACTION_CLASSES, BREAKER_DEFAULTS, GOVERNOR_CLASS_DEFAULTS, LOCAL_HARD_CAPS, LONG_PAUSE, USAGE_BLOCKS } from '@insta/shared';
 import type { ActionClass, DelaySpec } from '@insta/shared';
 import { z } from 'zod';
 
@@ -104,34 +104,32 @@ export const governorConfigSchema = z
 export type GovernorConfig = z.infer<typeof governorConfigSchema>;
 export type ClassConfig = GovernorConfig['classes'][ActionClass];
 
-const spec = (medianMs: number, minMs: number, maxMs: number, sigma = 0.5): DelaySpec => ({ medianMs, sigma, minMs, maxMs });
-
 /** Fuso do sistema (o horário ativo padrão segue o relógio local). */
 export function systemTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 }
 
+/** Cópia de uma pausa (a config é um objeto novo a cada chamada: quem mexe nela não muda as constantes). */
+const copy = (s: DelaySpec): DelaySpec => ({ ...s });
+
 /**
- * Padrões iniciais, conservadores (docs/arquitetura.md, "Ritmo e proteção"). O ajuste fino vem com o uso
- * (docs/aprendizados.md). Tetos sempre <= LOCAL_HARD_CAPS.
+ * Padrões do governador: os números ficam em @insta/shared/limits (o arquivo único de ritmo e proteção, sessão 1.9).
+ * config.json sobrescreve por cima; tetos sempre <= LOCAL_HARD_CAPS.
  */
 export function defaultGovernorConfig(timeZone: string = systemTimeZone()): GovernorConfig {
+  const classes = Object.fromEntries(
+    ACTION_CLASSES.map((c) => {
+      const d = GOVERNOR_CLASS_DEFAULTS[c];
+      return [c, { perHour: d.perHour, perDay: d.perDay, ...(d.ramp ? { ramp: { ...d.ramp } } : {}), pause: copy(d.pause) }];
+    }),
+  ) as GovernorConfig['classes'];
   return {
-    classes: {
-      page_view: { perHour: 40, perDay: 300, pause: spec(8_000, 3_000, 30_000) },
-      list_scroll: { perHour: 60, perDay: 400, pause: spec(4_000, 1_500, 15_000) },
-      direct_call: { perHour: 20, perDay: 100, pause: spec(10_000, 4_000, 40_000) },
-      follow: { perHour: 8, perDay: 40, ramp: { initial: 10, stepPerDay: 2 }, pause: spec(20_000, 8_000, 90_000) },
-      like: { perHour: 15, perDay: 100, ramp: { initial: 20, stepPerDay: 5 }, pause: spec(20_000, 8_000, 90_000) },
-      comment: { perHour: 4, perDay: 15, ramp: { initial: 3, stepPerDay: 1 }, pause: spec(60_000, 25_000, 240_000) },
-      dm_new: { perHour: 5, perDay: 35, ramp: { initial: 10, stepPerDay: 1 }, pause: spec(90_000, 40_000, 360_000) },
-      dm_reply: { perHour: 15, perDay: 80, pause: spec(90_000, 30_000, 360_000) },
-    },
-    longPause: { probability: 0.05, spec: spec(180_000, 60_000, 900_000) },
-    usageBlocks: { block: spec(35 * 60_000, 15 * 60_000, 60 * 60_000, 0.35), break: spec(15 * 60_000, 5 * 60_000, 45 * 60_000) },
+    classes,
+    longPause: { probability: LONG_PAUSE.probability, spec: copy(LONG_PAUSE.spec) },
+    usageBlocks: { block: copy(USAGE_BLOCKS.block), break: copy(USAGE_BLOCKS.break) },
     // Sem janela (decisão do usuário em 18/12/2026): o governador não recusa por horário. Janela opcional na config.
     activeHours: { window: null, timeZone },
-    breaker: { baseHours: 24, stepHours: 12, maxHours: 48, repeatWindowDays: 30 },
+    breaker: { ...BREAKER_DEFAULTS },
   };
 }
 

@@ -22,10 +22,13 @@ O video-script precisa do vídeo com áudio, das imagens do carrossel e da capa.
 ### T1 — Escolha da versão
 - ffmpeg no WSL; registrar quando faltar áudio.
 ### T2 — Downloader
-- 2 downloads simultâneos no máximo; erro 403 por expiração leva a `get_post` e nova tentativa.
+- 2 downloads simultâneos no máximo; o CDN não recebe cookie nem cabeçalho da conta (não conta no governador nem arrisca a conta).
+- URLs do CDN expiram (parâmetro `oe`, hexa, epoch em s): conferir antes de baixar. Expirada (ou 403) num lote de um criador = reler o criador inteiro com um job `posts` (uma visita ao perfil e rolagens, atualiza todas as URLs de uma vez), **nunca** um `get_post` por post; `get_post` só para posts avulsos.
+- Caso principal (decisão do usuário em 19/12/2026): ~200 posts de vários criadores. Fluxo: `list_posts` de cada criador (metadados e URLs no banco, ~6 a 8 min por criador pelo governador) → `download_media` por criador ou pelo job do `list_posts` (só o CDN, sem a conta) → reler só os criadores com URLs vencidas.
 ### T3 — Pasta e dedupe
 - Pasta configurável (padrão fora do repo).
 ### T4 — Tool download_media
+- Aceita também um handle (ou o id de um job `posts`) com limit: baixa os posts daquele criador que estão no banco, sem pedir a lista de shortcodes.
 - Resumo com quantos baixados, pulados e falhos.
 
 ## Fora do escopo
