@@ -131,6 +131,7 @@ export function postDetail(
     coauthors: [...coauthors],
     location: locationName(row.location),
     children: postChildren(row, media),
+    viewsReadAt: row.views_read_at,
     commentSample,
     commentsRead,
   };

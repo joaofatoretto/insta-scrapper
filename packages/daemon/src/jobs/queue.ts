@@ -418,6 +418,7 @@ export class JobQueue {
       usersByUsername: (u) => s.usersByUsername(u),
       edges: (k, d) => s.edges(k, d),
       postsByIds: (ids) => s.postsByIds(ids),
+      postsByShortcodes: (scs) => s.postsByShortcodes(scs),
       jobPosts: (id, o) => s.jobPosts(id, o),
     };
     return {

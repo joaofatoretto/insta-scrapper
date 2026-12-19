@@ -88,9 +88,10 @@ describe('banco: migração 6 e Store da busca', () => {
     expect(v5.version).toBe(5);
     v5.sql.exec(`INSERT INTO users (id, username, first_seen_at, updated_at) VALUES ('1000000090', 'conta_inventada_v5', 1, 1);`);
     v5.close();
-    const v6 = openDatabase(dir);
-    expect(v6.version).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(6);
+    // Só até a v6 (a v7, das views, tem o próprio teste em post-views.test.ts).
+    const v6 = openDatabase(dir, { migrations: MIGRATIONS.slice(0, 6) });
+    expect(v6.version).toBe(6);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(6);
     const cols = (t: string) => (v6.sql.prepare('PRAGMA table_info(' + t + ')').all() as { name: string }[]).map((c) => c.name);
     expect(cols('searches')).toEqual([
       'id', 'type', 'query', 'kind', 'result_limit', 'started_at', 'finished_at', 'code', 'stop', 'seen', 'result_count', 'tag_found', 'read_by',

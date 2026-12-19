@@ -13,10 +13,14 @@ export type { MediaProbeParams, MediaTarget } from './media-probe';
 export { PROFILE, PROFILE_POSTS_WAIT_MS, PROFILE_QUERY_WAIT_MS, profileJob, profileParamsSchema } from './profile';
 export type { ProfileParams } from './profile';
 export {
-  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, budgetEnd, checkVisible, defaultMaxScrolls,
-  postsJob, postsParamsSchema, resultMarks,
+  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, TABS, budgetEnd, checkVisible,
+  defaultMaxScrolls, openList, postsJob, postsParamsSchema, resultMarks, scrollList,
 } from './posts';
-export type { PostsParams } from './posts';
+export type { ListState, PostsParams, ScrollOutcome, Tab, TabSpec } from './posts';
+export {
+  VIEWS_FALLBACK_SCROLLS, VIEWS_REELS_PER_SCROLL, VIEWS_SCROLLS_PER_PAGE, VIEWS_SCROLL_SLACK, VIEWS_STOPS, viewsCeiling,
+} from './post-views';
+export type { ViewsStop } from './post-views';
 export { POST, POST_COMMENTS_WAIT_MS, commentsInEntry, postJob, postParamsSchema } from './post';
 export type { PostParams } from './post';
 export {

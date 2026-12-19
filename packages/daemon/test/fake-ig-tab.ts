@@ -39,6 +39,10 @@ export interface ReelItem {
   pinned?: boolean;
   /** play_count; padrão 1000 * n. */
   play?: number;
+  /** pk explícito (padrão postPk(n)): os ids crescem com o tempo, a aba vai do mais novo ao mais velho. */
+  pk?: string;
+  /** Dono (padrão conta_exemplo, 1000000001). */
+  owner?: { id: string; username: string };
 }
 
 /** Página da grade (PolarisProfilePostsQuery ou ..._connection). */
@@ -66,8 +70,11 @@ export function clipsBody(items: ReelItem[], hasNext: boolean): string {
   const tpl = conn.edges[0];
   conn.edges = items.map((it) => {
     const e = structuredClone(tpl) as { node: { media: Record<string, any> } };
-    Object.assign(e.node.media, { id: postId(it.n), pk: postPk(it.n), code: shortcodeOf(it.n), play_count: it.play ?? 1_000 * it.n });
-    e.node.media.clips_tab_pinned_user_ids = it.pinned ? [OWNER_ID] : [];
+    const pk = it.pk ?? postPk(it.n);
+    const ownerId = it.owner?.id ?? OWNER_ID;
+    Object.assign(e.node.media, { id: pk + '_' + ownerId, pk, code: shortcodeOf(it.n), play_count: it.play ?? 1_000 * it.n });
+    if (it.owner) Object.assign(e.node.media.user, { id: it.owner.id, pk: it.owner.id, username: it.owner.username });
+    e.node.media.clips_tab_pinned_user_ids = it.pinned ? [ownerId] : [];
     return e;
   });
   conn.page_info = { has_next_page: hasNext, end_cursor: hasNext ? 'cursor_inventado_reels_' + items.length : null };
@@ -94,6 +101,8 @@ export interface FakeIgTabOptions {
   notice?: boolean;
   grid?: string[];
   reels?: string[];
+  /** Páginas da aba Reels por handle (sessão 2.5: donos diferentes); handle fora daqui = reels. */
+  reelsOf?: Record<string, string[]>;
 }
 
 export class FakeIgTab {
@@ -112,12 +121,15 @@ export class FakeIgTab {
   #seq = 0;
   #buffer: Entry[] = [];
   #tab: 'grid' | 'reels' | 'post' | null = null;
-  #served = { profile: false, grid: 0, reels: 0 };
+  #handle = '';
+  #profileServed = false;
+  /** Páginas já servidas por lista ('grid', 'reels' ou 'reels:<handle>'). */
+  #served = new Map<string, number>();
   #scrolls = 0;
   readonly #o: Required<FakeIgTabOptions>;
 
   constructor(opts: FakeIgTabOptions = {}) {
-    this.#o = { profile: profileBody(), notice: false, grid: [], reels: [], ...opts };
+    this.#o = { profile: profileBody(), notice: false, grid: [], reels: [], reelsOf: {}, ...opts };
   }
 
   get pageId(): string {
@@ -128,7 +140,8 @@ export class FakeIgTab {
   reload(): void {
     this.#pageNo++;
     this.#buffer = [];
-    this.#served = { profile: false, grid: 0, reels: 0 };
+    this.#profileServed = false;
+    this.#served = new Map();
     this.#tab = null;
   }
 
@@ -139,6 +152,12 @@ export class FakeIgTab {
 
   count(method: string): number {
     return this.calls.filter((c) => c.method === method).length;
+  }
+
+  #list(tab: 'grid' | 'reels'): { key: string; pages: string[] } {
+    if (tab === 'grid') return { key: 'grid', pages: this.#o.grid };
+    const own = this.#o.reelsOf[this.#handle];
+    return own ? { key: 'reels:' + this.#handle, pages: own } : { key: 'reels', pages: this.#o.reels };
   }
 
   #push(friendlyName: string, body: string): void {
@@ -163,14 +182,15 @@ export class FakeIgTab {
     if (method === 'navigate') {
       const segs = new URL(params.url).pathname.split('/').filter((s) => s !== '');
       this.#tab = segs[1] === 'reels' ? 'reels' : 'grid';
-      if (!this.#served.profile) {
+      this.#handle = segs[0] ?? '';
+      if (!this.#profileServed) {
         if (this.#o.profile !== null) this.#push(PROFILE_Q, this.#o.profile);
-        this.#served.profile = true;
+        this.#profileServed = true;
       }
-      const pages = this.#tab === 'grid' ? this.#o.grid : this.#o.reels;
-      if (this.#served[this.#tab] === 0 && pages[0] !== undefined) {
+      const { key, pages } = this.#list(this.#tab);
+      if ((this.#served.get(key) ?? 0) === 0 && pages[0] !== undefined) {
         this.#push(this.#tab === 'grid' ? GRID_FIRST : REELS_FIRST, pages[0]);
-        this.#served[this.#tab] = 1;
+        this.#served.set(key, 1);
       }
       return ok({ method: 'click', ms: 300, totalMs: 900, pageId: this.pageId });
     }
@@ -188,11 +208,11 @@ export class FakeIgTab {
       if (this.alwaysWrongPage || (this.#tab ?? 'grid') !== want) return { ok: false, code: 'WRONG_PAGE', message: 'página errada' };
       if (this.scrollHidden) return ok({ pageId: this.pageId, moved: 0, atBottom: false, visible: false, steps: 1, ms: 5 });
       const tab = want;
-      const pages = tab === 'grid' ? this.#o.grid : this.#o.reels;
-      const i = this.#served[tab];
+      const { key, pages } = this.#list(tab);
+      const i = this.#served.get(key) ?? 0;
       if (i > 0 && i < pages.length) {
         this.#push(tab === 'grid' ? GRID_NEXT : REELS_NEXT, pages[i]!);
-        this.#served[tab] = i + 1;
+        this.#served.set(key, i + 1);
       }
       return ok({ pageId: this.pageId, moved: 800, atBottom: false, visible: true, steps: 1, ms: 5 });
     }

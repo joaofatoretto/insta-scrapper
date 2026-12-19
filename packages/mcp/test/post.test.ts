@@ -29,18 +29,23 @@ const embedded = (seq: number, data: unknown): Entry => ({
 
 interface FakePostPage { entries: Entry[]; notice?: boolean }
 
-/** A aba abre a página do shortcode (carga do zero, pageId próprio, o JSON embutido no buffer); net_wait nunca traz nada. */
-function tabHandlers(pages: Record<string, FakePostPage>, status: Partial<IgTabStatus> = {}) {
+/**
+ * A aba abre a página do shortcode (carga do zero, pageId próprio, o JSON embutido no buffer); net_wait nunca traz nada.
+ * Sessão 2.5: /<handle>/reels/ abre pages['reels:<handle>'] (a 1ª página da aba Reels no buffer); gate segura essa navegação.
+ */
+function tabHandlers(pages: Record<string, FakePostPage>, status: Partial<IgTabStatus> = {}, gate?: Promise<void>) {
   let current: { pageId: string; page: FakePostPage } = { pageId: '0'.repeat(32), page: { entries: [] } };
   let n = 0;
   const navs: string[] = [];
   const handlers = {
     ig_status: () => ({ ...fakeTabStatus(), ...status, ...(current.page.notice ? { pageNotice: 'unavailable' } : {}) }),
-    navigate: (p: unknown) => {
+    navigate: async (p: unknown) => {
       const url = (p as { url: string }).url;
       navs.push(url);
-      const sc = new URL(url).pathname.split('/').filter((s) => s !== '')[1] ?? '';
-      current = { pageId: (++n).toString(16).padStart(32, 'b'), page: pages[sc] ?? { entries: [] } };
+      const segs = new URL(url).pathname.split('/').filter((s) => s !== '');
+      const key = segs[1] === 'reels' ? 'reels:' + segs[0] : (segs[1] ?? '');
+      if (segs[1] === 'reels' && gate) await gate;
+      current = { pageId: (++n).toString(16).padStart(32, 'b'), page: pages[key] ?? { entries: [] } };
       return { method: 'location', ms: 900, totalMs: 1_500, pageId: current.pageId };
     },
     net_responses: (p: unknown) => {
@@ -203,5 +208,135 @@ describe('get_post', () => {
     expect(r.isError).toBe(true);
     expect(r.text.startsWith(ErrorCode.EXTENSION_NOT_CONNECTED)).toBe(true);
     expect(td.daemon.jobs.list()).toHaveLength(0);
+  });
+});
+
+// Sessão 2.5: views de reels -----------------------------------------------------------------------------------------------
+
+/** 1ª página da aba Reels (forma de user-clips.json) com os reels dados (id '<pk>_1000000001', play_count). */
+function reelsPage(items: { pk: string; code: string; play: number }[]): FakePostPage {
+  const j = fx('user-clips');
+  const conn = j.data.fetch__XDTUserDict.clips_connection;
+  const tpl = conn.edges[0];
+  conn.edges = items.map((it) => {
+    const e = structuredClone(tpl);
+    Object.assign(e.node.media, { id: it.pk + '_1000000001', pk: it.pk, code: it.code, play_count: it.play });
+    return e;
+  });
+  conn.page_info = { has_next_page: false, end_cursor: null };
+  return {
+    entries: [{
+      seq: 1, kind: 'fetch', method: 'POST', url: 'https://www.instagram.com/graphql/query', status: 200, friendlyName: 'PolarisProfileReelsTabContentQuery',
+      startedAt: Date.now(), endedAt: Date.now(), body: JSON.stringify(j),
+    }],
+  };
+}
+const VIDEO_ID = '3000000000000000004_1000000001';
+const VIDEO_PAGE: FakePostPage = { entries: [embedded(1, fx('media-info').data)] };
+const REELS = reelsPage([{ pk: '3000000000000000009', code: 'EXEMPLO09', play: 9 }, { pk: '3000000000000000004', code: 'EXEMPLO04', play: 4_444 }]);
+const listScrolls = (t: TestDaemon) => t.daemon.governor.limits().classes.list_scroll.hour.used;
+
+describe('get_post: views de reels (sessão 2.5)', () => {
+  /** O reel EXEMPLO04 no banco, consultado agora, sem views. */
+  function seedVideo(t: TestDaemon): void {
+    const st = t.daemon.store;
+    st.upsertPost(parseMediaInfo(fx('media-info')).value!);
+    st.recordPostLookup({ shortcode: 'EXEMPLO04', postId: VIDEO_ID, code: null, commentsRead: true, jobId: null, readBy: null });
+  }
+
+  it('sem views: nada muda (sem job, sem exigir aba visível); a dica sugere views: true; viewsReadAt na saída', async () => {
+    const tab = tabHandlers({}, { visible: false });
+    const { td, mcp } = await setup(tab.handlers);
+    seedVideo(td);
+    const out = await call(mcp, { urls: 'EXEMPLO04' });
+    expect(out.isError).toBe(false);
+    expect(out.body.posts[0]).toMatchObject({ type: 'reel', views: null, viewsReadAt: null, source: 'cache' });
+    expect(out.body.hints.join(' ')).toContain('views: true');
+    expect(td.daemon.jobs.list()).toHaveLength(0);
+    expect(tab.navs).toEqual([]);
+  });
+
+  it('views: true num reel do banco sem views: job só com views, uma visita à aba Reels, views e viewsReadAt na resposta', async () => {
+    const tab = tabHandlers({ 'reels:conta_exemplo': REELS });
+    const { td, mcp } = await setup(tab.handlers);
+    seedVideo(td);
+    const out = await call(mcp, { urls: 'EXEMPLO04', views: true, wait_s: 30 });
+    expect(out.isError).toBe(false);
+    expect(td.daemon.jobs.list().map((j) => [j.type, j.status, j.params])).toEqual([['post', 'done', { shortcodes: [], views: ['EXEMPLO04'] }]]);
+    expect(tab.navs).toEqual(['https://www.instagram.com/conta_exemplo/reels/']);
+    expect(out.body.posts[0]).toMatchObject({ shortcode: 'EXEMPLO04', views: 4_444, viewsReadAt: expect.stringMatching(/^\d{4}-/), source: 'cache' });
+    expect(out.body.hints ?? []).toEqual([]);
+    expect(pageViews(td)).toBe(1);
+    expect(listScrolls(td)).toBe(0);
+    // O outro reel da página não foi gravado.
+    expect(td.daemon.store.getPost('3000000000000000009_1000000001')).toBeNull();
+    // De novo: as views estão no banco, nada a completar.
+    const again = await call(mcp, { urls: 'EXEMPLO04', views: true });
+    expect(again.body.posts[0].views).toBe(4_444);
+    expect(td.daemon.jobs.list()).toHaveLength(1);
+  });
+
+  it('views: true num post ainda não lido: /p/ e depois a aba Reels do dono, no mesmo job', async () => {
+    const tab = tabHandlers({ EXEMPLO04: VIDEO_PAGE, 'reels:conta_exemplo': REELS });
+    const { td, mcp } = await setup(tab.handlers);
+    const out = await call(mcp, { urls: 'https://www.instagram.com/reel/EXEMPLO04/', views: true, wait_s: 60 });
+    expect(out.isError).toBe(false);
+    expect(td.daemon.jobs.list()[0]!.params).toEqual({ shortcodes: ['EXEMPLO04'], views: ['EXEMPLO04'] });
+    expect(tab.navs).toEqual(['https://www.instagram.com/p/EXEMPLO04/', 'https://www.instagram.com/conta_exemplo/reels/']);
+    expect(out.body.posts[0]).toMatchObject({ views: 4_444, source: 'read' });
+    expect(td.daemon.jobs.list()[0]!.summary).toMatchObject({ read: 1, views: { found: 1, visits: 1 } });
+  });
+
+  it('views: true com refresh: views de mais de 24 h vão de novo (viewsMaxAgeMs no job)', async () => {
+    const tab = tabHandlers({ EXEMPLO04: VIDEO_PAGE, 'reels:conta_exemplo': REELS });
+    const { td, mcp } = await setup(tab.handlers);
+    td.daemon.store.upsertPost({ ...parseMediaInfo(fx('media-info')).value!, playCount: 10 });
+    td.daemon.db.sql.prepare('UPDATE posts SET views_read_at = views_read_at - 25 * 3600000 WHERE id = ?').run(VIDEO_ID);
+    const out = await call(mcp, { urls: 'EXEMPLO04', views: true, refresh: true, wait_s: 60 });
+    expect(td.daemon.jobs.list()[0]!.params).toEqual({ shortcodes: ['EXEMPLO04'], views: ['EXEMPLO04'], viewsMaxAgeMs: 24 * 3_600_000 });
+    expect(out.body.posts[0].views).toBe(4_444);
+  });
+
+  it('aba escondida: sem a parte das views (dica TAB_HIDDEN); o resto vem e o que falta ler é lido', async () => {
+    const tab = tabHandlers({ EXEMPLO05: CAROUSEL_PAGE }, { visible: false });
+    const { td, mcp } = await setup(tab.handlers);
+    seedVideo(td);
+    const only = await call(mcp, { urls: 'EXEMPLO04', views: true });
+    expect(only.isError).toBe(false);
+    expect(only.body.posts[0]).toMatchObject({ views: null });
+    expect(only.body.hints.join(' ')).toContain('TAB_HIDDEN');
+    expect(td.daemon.jobs.list()).toHaveLength(0);
+    const both = await call(mcp, { urls: ['EXEMPLO04', 'EXEMPLO05'], views: true, wait_s: 30 });
+    expect(both.body.posts.map((p: any) => p.shortcode)).toEqual(['EXEMPLO04', 'EXEMPLO05']);
+    expect(both.body.hints.join(' ')).toContain('TAB_HIDDEN');
+    expect(td.daemon.jobs.list().map((j) => j.params)).toEqual([{ shortcodes: ['EXEMPLO05'] }]);
+    expect(tab.navs).toEqual(['https://www.instagram.com/p/EXEMPLO05/']);
+  });
+
+  it('o mesmo pedido enquanto o job anda acompanha o job (que cobre as views); a dica diz que as views continuam no job', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const tab = tabHandlers({ 'reels:conta_exemplo': REELS }, {}, gate);
+    const { td, mcp } = await setup(tab.handlers);
+    seedVideo(td);
+    const first = await call(mcp, { urls: 'EXEMPLO04', views: true, wait_s: 0 });
+    expect(first.body.posts[0]).toMatchObject({ views: null });
+    expect(first.body.job).toMatchObject({ id: expect.any(String) });
+    expect(first.body.hints.join(' ')).toContain('continuam no job ' + first.body.job.id);
+    const second = await call(mcp, { urls: 'EXEMPLO04', views: true, wait_s: 0 });
+    expect(second.body.job).toMatchObject({ id: first.body.job.id, reused: true });
+    expect(td.daemon.jobs.list()).toHaveLength(1);
+    open();
+    const third = await call(mcp, { urls: 'EXEMPLO04', views: true, wait_s: 30 });
+    expect(third.body.posts[0].views).toBe(4_444);
+    expect(td.daemon.jobs.list()).toHaveLength(1);
+  });
+
+  it('views precisa ser boolean', async () => {
+    const { mcp } = await setup();
+    const r = await call(mcp, { urls: 'EXEMPLO04', views: 'sim' });
+    // O SDK do MCP valida o tipo antes da tool (o check da tool cobre chamadas diretas ao handler).
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('views');
   });
 });

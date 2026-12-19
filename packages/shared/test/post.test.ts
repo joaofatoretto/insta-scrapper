@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ErrorCode, MCP_POST_TOOL_INPUT, POST_CACHE_MAX_AGE_MS, POST_COMMENTS_MAX, POST_MAX_URLS, postGetParamsSchema, postGetResultSchema,
-  postRefFromInput, postShortcodeFromInput, postShortcodesSchema,
+  VIEWS_MAX_AGE_MS, VIEWS_MAX_SCROLLS, postRefFromInput, postShortcodeFromInput, postShortcodesSchema,
 } from '../src/index';
 import type { NetEntry } from '../src/index';
 import { DASH_SCAN_CHARS, IG_FRIENDLY_NAMES, dashDurationOf, igKindOf, parseCommentsMedia, parseMediaInfo, parseNetEntry } from '../src/ig/index';
@@ -172,6 +172,8 @@ describe('post_get e get_post: schemas', () => {
     }
     expect(POST_MAX_URLS).toBe(30);
     expect(POST_CACHE_MAX_AGE_MS).toBe(6 * 3_600_000);
+    expect(VIEWS_MAX_AGE_MS).toBe(24 * 3_600_000);
+    expect(VIEWS_MAX_SCROLLS).toBe(100);
   });
 
   it('post_get: params estritos, comments de 0 a 10; o resultado com estados e o post sem URL de CDN', () => {
@@ -181,7 +183,7 @@ describe('post_get e get_post: schemas', () => {
     }
     const post = {
       id: '3000000000000000005_1000000001', shortcode: 'EXEMPLO05', type: 'carousel', productType: 'carousel_container', takenAt: 1765000005,
-      caption: 'Carrossel inventado', hashtags: [], mentions: [], videoDuration: null, views: null, playCount: null, viewCount: null, likes: 2,
+      caption: 'Carrossel inventado', hashtags: [], mentions: [], videoDuration: null, views: null, viewsReadAt: null, playCount: null, viewCount: null, likes: 2,
       comments: 1, shares: null, music: null, isPinned: null, isPaidPartnership: false, mediaCount: 1, childrenMissing: false,
       owner: { id: '1000000001', username: 'conta_exemplo', fullName: 'Conta Exemplo', isVerified: true }, coauthors: [], location: null,
       children: [{ position: 0, type: 'image', width: 1080, height: 1080, hasImage: true, hasVideo: false }],
@@ -195,7 +197,8 @@ describe('post_get e get_post: schemas', () => {
   });
 
   it('get_post: entrada larga (um ou uma lista; o MCP valida)', () => {
-    expect(Object.keys(MCP_POST_TOOL_INPUT)).toEqual(['urls', 'refresh', 'comments', 'wait_s']);
+    expect(Object.keys(MCP_POST_TOOL_INPUT)).toEqual(['urls', 'refresh', 'comments', 'wait_s', 'views']);
+    expect(MCP_POST_TOOL_INPUT.views.safeParse(true).success).toBe(true);
     expect(MCP_POST_TOOL_INPUT.urls.safeParse('EXEMPLO01').success).toBe(true);
     expect(MCP_POST_TOOL_INPUT.urls.safeParse(['a', 'b']).success).toBe(true);
     expect(MCP_POST_TOOL_INPUT.comments.safeParse(99).success).toBe(true);

@@ -9,7 +9,10 @@
 // Por shortcode: mídia achada = lido (code null); sem a mídia, o job pergunta à aba (ig_status): aviso "Esta página não está
 // disponível" = NOT_FOUND; senão POST_UNAVAILABLE (transitório). Sem extensão, aba ou login = o job pausa. Um código por
 // shortcode não é falha do job: ele segue. Resumo só com contagens e códigos (nenhum shortcode nem conteúdo).
-import { ErrorCode, POST_MAX_URLS, postShortcodesSchema } from '@insta/shared';
+//
+// Sessão 2.5: com params.views, depois do último shortcode vem o estágio das views (post-views.ts): uma visita à aba Reels de
+// cada dono dos reels sem views, rolando como o job posts, para gravar o play_count deles.
+import { ErrorCode, IG_SHORTCODE_PATTERN, POST_MAX_URLS } from '@insta/shared';
 import type { NetEntry } from '@insta/shared';
 import { parseNetEntry, postTypeOf } from '@insta/shared/ig';
 import type { Comment, Post } from '@insta/shared/ig';
@@ -17,6 +20,7 @@ import { z } from 'zod';
 import { POST_ID_PATTERN } from '../db/store';
 import { findInPage, findPost, missingCode, navigateTo } from './capture';
 import type { CaptureAt, FoundPost } from './capture';
+import { viewsCursorSchema, viewsDone, viewsStep, viewsSummary } from './post-views';
 import { JobInterrupt } from './types';
 import type { JobItem, JobType, PostComment, PostLookup, StepContext, StepResult } from './types';
 
@@ -27,7 +31,26 @@ export const POST = 'post';
  */
 export const POST_COMMENTS_WAIT_MS = 6_000;
 
-export const postParamsSchema = z.object({ shortcodes: postShortcodesSchema }).strict();
+/** Lista de shortcodes válidos (até POST_MAX_URLS), sem repetição, na ordem. */
+const shortcodeList = z
+  .array(z.string().max(64).regex(IG_SHORTCODE_PATTERN, 'shortcode inválido'))
+  .max(POST_MAX_URLS)
+  .transform((s) => [...new Set(s)]);
+
+/**
+ * shortcodes: os lidos por /p/ (0 a 30). views (sessão 2.5): shortcodes cujos reels precisam de views (1 a 30): depois das
+ * leituras, o estágio das views os procura na aba Reels de cada dono (post-views.ts). viewsMaxAgeMs: views mais velhas que
+ * isto (ou sem data) também contam como faltando (get_post com refresh); ausente = só os reels sem views. Ao menos um de
+ * shortcodes e views com algum shortcode.
+ */
+export const postParamsSchema = z
+  .object({
+    shortcodes: shortcodeList,
+    views: shortcodeList.refine((s) => s.length > 0, 'views vazio').optional(),
+    viewsMaxAgeMs: z.number().int().min(1).max(30 * 86_400_000).optional(),
+  })
+  .strict()
+  .refine((p) => p.shortcodes.length > 0 || (p.views?.length ?? 0) > 0, 'nenhum shortcode');
 export type PostParams = z.infer<typeof postParamsSchema>;
 
 const count = z.number().int().nonnegative();
@@ -44,6 +67,8 @@ const cursorSchema = z.object({
   embedded: count,
   network: count,
   warnings: count,
+  /** Estágio das views (sessão 2.5), depois do último shortcode; ausente = ainda não começou (ou sem params.views). */
+  v: viewsCursorSchema.optional(),
 });
 type Cursor = z.infer<typeof cursorSchema>;
 const START: Cursor = { i: 0, read: 0, notFound: 0, unavailable: 0, reels: 0, carousels: 0, images: 0, comments: 0, embedded: 0, network: 0, warnings: 0 };
@@ -122,19 +147,25 @@ async function readOne(ctx: StepContext, shortcode: string): Promise<One> {
 }
 
 /** Só contagens e códigos: nada de shortcode nem de conteúdo. Usuários e posts distintos o runner acrescenta (items, media). */
-function summaryOf(c: Cursor, shortcodes: number): Record<string, unknown> {
+function summaryOf(c: Cursor, p: PostParams): Record<string, unknown> {
   return {
-    shortcodes, read: c.read, notFound: c.notFound, unavailable: c.unavailable, reels: c.reels, carousels: c.carousels, images: c.images,
-    comments: c.comments, embedded: c.embedded, network: c.network, warnings: c.warnings,
+    shortcodes: p.shortcodes.length, read: c.read, notFound: c.notFound, unavailable: c.unavailable, reels: c.reels, carousels: c.carousels,
+    images: c.images, comments: c.comments, embedded: c.embedded, network: c.network, warnings: c.warnings,
+    ...(p.views !== undefined ? { views: viewsSummary(c.v, p.views.length) } : {}),
   };
 }
+
+/** Progresso em posts: os shortcodes lidos por /p/ e os reels do estágio das views já resolvidos. */
+const progressOf = (c: Cursor, p: PostParams) => ({ done: c.i + viewsDone(c.v), total: p.shortcodes.length + (p.views?.length ?? 0), unit: 'posts' });
 
 export const postJob: JobType<PostParams> = {
   type: POST,
   paramsSchema: postParamsSchema,
   async step(ctx, job): Promise<StepResult> {
-    const shortcodes = job.params.shortcodes;
-    if (shortcodes.length === 0 || shortcodes.length > POST_MAX_URLS) throw new JobInterrupt(ErrorCode.BAD_REQUEST);
+    const p = job.params;
+    const shortcodes = p.shortcodes;
+    const views = p.views ?? [];
+    if (shortcodes.length + views.length === 0 || shortcodes.length > POST_MAX_URLS || views.length > POST_MAX_URLS) throw new JobInterrupt(ErrorCode.BAD_REQUEST);
     let c = START;
     if (job.cursor !== null && job.cursor !== undefined) {
       const parsed = cursorSchema.safeParse(job.cursor);
@@ -142,11 +173,18 @@ export const postJob: JobType<PostParams> = {
       c = parsed.data;
     }
     const shortcode = shortcodes[c.i];
-    if (shortcode === undefined) throw new JobInterrupt(ErrorCode.INTERNAL);
+    if (shortcode === undefined) {
+      // Depois do último shortcode: o estágio das views, um passo por visita ou rolagem.
+      if (views.length === 0) throw new JobInterrupt(ErrorCode.INTERNAL);
+      const r = await viewsStep(ctx, views, p.viewsMaxAgeMs, c.v);
+      const next: Cursor = { ...c, v: r.v };
+      return { cursor: next, progress: progressOf(next, p), items: r.items, ...(r.finished ? { done: summaryOf(next, p) } : {}) };
+    }
     const r = await readOne(ctx, shortcode);
     const code = r.lookup.code;
     const type = r.found ? postTypeOf(r.found.post) : null;
     const next: Cursor = {
+      ...c,
       i: c.i + 1,
       read: c.read + (r.found ? 1 : 0),
       notFound: c.notFound + (code === ErrorCode.NOT_FOUND ? 1 : 0),
@@ -159,14 +197,14 @@ export const postJob: JobType<PostParams> = {
       network: c.network + (r.found?.source === 'network' ? 1 : 0),
       warnings: c.warnings + r.warnings,
     };
-    const last = next.i >= shortcodes.length;
+    const last = next.i >= shortcodes.length && views.length === 0;
     return {
       cursor: next,
-      progress: { done: next.i, total: shortcodes.length, unit: 'posts' },
+      progress: progressOf(next, p),
       items: r.items,
       postLookups: [r.lookup],
       ...(r.comments.length > 0 ? { comments: r.comments } : {}),
-      ...(last ? { done: summaryOf(next, shortcodes.length) } : {}),
+      ...(last ? { done: summaryOf(next, p) } : {}),
     };
   },
 };

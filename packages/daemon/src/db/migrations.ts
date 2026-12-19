@@ -285,7 +285,19 @@ const busca: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups, busca];
+/**
+ * Views de reels (sessão 2.5): posts.views_read_at, quando uma leitura trouxe play_count ou view_count (epoch ms). Sem
+ * backfill: as linhas de antes ficam com null (data desconhecida). Uma leitura sem views nunca apaga (upsertPost).
+ */
+const viewsDeReels: Migration = {
+  version: 7,
+  name: 'views de reels',
+  up(sql) {
+    sql.exec('ALTER TABLE posts ADD COLUMN views_read_at INTEGER;');
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

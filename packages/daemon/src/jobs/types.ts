@@ -139,7 +139,7 @@ export interface StepContext {
   /** rpc que devolve o result, ou lança JobInterrupt com o código do erro (o runner decide: espera, pausa ou falha). */
   call(method: string, params?: unknown): Promise<unknown>;
   /** Só leitura do banco. Os dados de um passo vão pelo StepResult (gravados na transação do commit, nunca depois do aborto). */
-  read: Readonly<Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges' | 'postsByIds' | 'jobPosts'>>;
+  read: Readonly<Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges' | 'postsByIds' | 'postsByShortcodes' | 'jobPosts'>>;
   now(): number;
 }
 

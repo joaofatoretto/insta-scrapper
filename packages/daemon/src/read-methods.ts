@@ -9,12 +9,12 @@ import type {
   PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
   SearchView,
 } from '@insta/shared';
-import type { SearchRow, Store, UserRow } from './db/store';
+import type { PostRow, SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
 import { POSTS, resultMarks } from './jobs/posts';
 import { SEARCH } from './jobs/search';
 import { parseParams } from './methods';
-import { postDetail, postListItem } from './post-rows';
+import { postDetail, postListItem, rowChildrenMissing } from './post-rows';
 import type { MethodHandler, MethodRegistry } from './methods';
 
 const b = (v: number | null): boolean | null => (v === null ? null : v !== 0);
@@ -133,7 +133,10 @@ function coauthorNames(store: Store, json: string | null): string[] {
  * post_get (sessão 2.3): para cada shortcode (sem repetição, na ordem), a última consulta (post_lookups) e o post do banco,
  * com até params.comments comentários de primeiro nível. fresh = consulta há menos de 6 h com code null ou NOT_FOUND;
  * POST_UNAVAILABLE (transitório) e as mais velhas = stale; missing = nunca consultado por get_post (o post pode estar no banco
- * por outra leitura, e vem junto). Só o banco: nunca toca no Instagram.
+ * por outra leitura, e vem junto). Sessão 2.5: sem consulta fresca, o post que outra leitura (list_posts, busca) gravou há
+ * menos de 6 h também é fresh (code null, readAt = updated_at), se está completo para valer por uma leitura de /p/: com data
+ * e sem carrossel incompleto (um reel visto só na aba Reels não tem data; um carrossel da grade pode não ter os filhos).
+ * Só o banco: nunca toca no Instagram.
  */
 const postGet: MethodHandler = (params, ctx) => {
   const p = parseParams(postGetParamsSchema, params);
@@ -142,17 +145,30 @@ const postGet: MethodHandler = (params, ctx) => {
   const limit = p.data.comments ?? 0;
   const lookups = new Map(ctx.store.postLookups(p.data.shortcodes).map((l) => [l.shortcode, l]));
   const known = new Map(ctx.store.postsByShortcodes(p.data.shortcodes).map((r) => [r.shortcode, r]));
-  const posts: PostEntry[] = p.data.shortcodes.map((shortcode) => {
+  const detail = (row: PostRow, commentsRead: boolean) => {
+    const owner = row.owner_id ? ctx.store.getUser(row.owner_id) : null;
+    return postDetail(row, owner, coauthorNames(ctx.store, row.coauthor_ids), ctx.store.getMedia(row.id), ctx.store.commentsOf(row.id, limit), commentsRead);
+  };
+  const posts: PostEntry[] = p.data.shortcodes.map((shortcode): PostEntry => {
     const l = lookups.get(shortcode);
     // Com consulta, o post dela (o shortcode pode ter passado a outro id); sem, o que o banco tiver com esse shortcode.
     const row = l ? (l.post_id !== null ? ctx.store.getPost(l.post_id) : null) : (known.get(shortcode) ?? null);
-    const owner = row?.owner_id ? ctx.store.getUser(row.owner_id) : null;
-    const post = row
-      ? postDetail(row, owner, coauthorNames(ctx.store, row.coauthor_ids), ctx.store.getMedia(row.id), ctx.store.commentsOf(row.id, limit), l?.comments_read === 1)
-      : null;
+    const cacheable = l !== undefined && (l.code === null || l.code === ErrorCode.NOT_FOUND);
+    if (l && cacheable && now - l.read_at <= POST_CACHE_MAX_AGE_MS) {
+      return { shortcode, status: 'fresh', code: l.code, readAt: l.read_at, post: row ? detail(row, l.comments_read === 1) : null };
+    }
+    // Sem consulta fresca: o post gravado há pouco por outra leitura vale, se completo (o da consulta; sem post nela, o do shortcode).
+    const recent = l?.post_id ? row : (known.get(shortcode) ?? null);
+    if (
+      recent !== null && recent.shortcode === shortcode && now - recent.updated_at <= POST_CACHE_MAX_AGE_MS && recent.taken_at !== null &&
+      !rowChildrenMissing(recent, ctx.store.getMedia(recent.id))
+    ) {
+      // Comentários de amostra: os da consulta deste mesmo post, se ela os leu (só refresh lê de novo).
+      return { shortcode, status: 'fresh', code: null, readAt: recent.updated_at, post: detail(recent, l?.post_id === recent.id && l.comments_read === 1) };
+    }
+    const post = row ? detail(row, l?.comments_read === 1) : null;
     if (!l) return { shortcode, status: 'missing', code: null, readAt: null, post };
-    const cacheable = l.code === null || l.code === ErrorCode.NOT_FOUND;
-    return { shortcode, status: cacheable && now - l.read_at <= POST_CACHE_MAX_AGE_MS ? 'fresh' : 'stale', code: l.code, readAt: l.read_at, post };
+    return { shortcode, status: 'stale', code: l.code, readAt: l.read_at, post };
   });
   const result: PostGetResult = { posts };
   return rpcOk(result);

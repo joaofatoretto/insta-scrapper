@@ -3,12 +3,14 @@
 // governador; não precisa da aba visível: nada rola). A tool espera o job até wait_s e responde do banco; se ele não terminar
 // a tempo, devolve o que já está fresco e o id do job. Resposta compacta (compact.ts): textos cortados, teto de caracteres e o
 // aviso de não confiável. URLs de CDN nunca saem (download é o épico 3).
+// Sessão 2.5: views: true manda ao job os reels sem views (ou, com refresh, com views velhas): o job visita a aba Reels de
+// cada dono uma vez (rolagem: só com a aba visível). Sem a aba visível, só essa parte fica de fora (TAB_HIDDEN na dica).
 import {
   COMPACT, ErrorCode, FINAL_JOB_STATUSES, JOB_WAIT_MAX_S, Method, POST_COMMENTS_DEFAULT, POST_COMMENTS_MAX, POST_MAX_URLS, POST_UNTRUSTED_NOTICE,
-  POST_WAIT_DEFAULT_S, POST_WAIT_MAX_S, igStatusResultSchema, jobGetResultSchema, jobListResultSchema, jobResultSchema, postGetResultSchema,
+  POST_WAIT_DEFAULT_S, POST_WAIT_MAX_S, VIEWS_MAX_AGE_MS, igStatusResultSchema, jobGetResultSchema, jobListResultSchema, jobResultSchema, postGetResultSchema,
   postShortcodeFromInput,
 } from '@insta/shared';
-import type { JobView, PostDetail, PostEntry } from '@insta/shared';
+import type { IgStatusResult, JobView, PostDetail, PostEntry } from '@insta/shared';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { DaemonError } from './client';
 import type { DaemonClient } from './client';
@@ -41,17 +43,27 @@ const ERROR_HINTS: Record<string, string> = {
   [ErrorCode.POST_UNAVAILABLE]: 'POST_UNAVAILABLE: ' + HINTS[ErrorCode.POST_UNAVAILABLE],
 };
 const REEL_VIEWS_HINT =
-  'O post aberto não traz as views de um reel: elas vêm da aba Reels do perfil. Para preencher, chame list_posts com o handle do dono e ' +
-  'kind reels (ou all); depois get_post mostra as views pelo banco.';
+  'O post aberto não traz as views de um reel: elas vêm da aba Reels do dono. Para preencher, chame get_post de novo com views: true ' +
+  '(uma visita à aba Reels de cada dono; precisa da aba do Instagram visível) ou, para muitos posts de um mesmo criador, list_posts ' +
+  'com o handle dele e kind reels (ou all).';
+const VIEWS_HIDDEN_HINT =
+  'TAB_HIDDEN: as views dos reels pedidas com views: true precisam da aba do Instagram visível (a aba Reels do dono é rolada); o resto ' +
+  'da resposta veio sem elas. Deixe a aba visível e chame get_post de novo com views: true.';
+const VIEWS_NOT_FOUND_HINT =
+  'A aba Reels do dono não trouxe as views destes reels (fora da aba, mais antigos que o teto de rolagens, ou a leitura parou: veja ' +
+  'o resumo do job com get_job).';
 
 export interface GetPostArgs {
   urls: string | string[];
   refresh?: boolean | undefined;
   comments?: number | undefined;
   wait_s?: number | undefined;
+  views?: boolean | undefined;
 }
 
-type Checked = { ok: true; shortcodes: string[]; refresh: boolean; comments: number; waitMs: number } | { ok: false; result: CallToolResult };
+type Checked =
+  | { ok: true; shortcodes: string[]; refresh: boolean; comments: number; waitMs: number; views: boolean }
+  | { ok: false; result: CallToolResult };
 
 function check(args: GetPostArgs): Checked {
   const bad = (m: string): Checked => ({ ok: false, result: badRequest(m) });
@@ -67,13 +79,16 @@ function check(args: GetPostArgs): Checked {
     );
   }
   if (args.refresh !== undefined && typeof args.refresh !== 'boolean') return bad('refresh é true ou false.');
+  if (args.views !== undefined && typeof args.views !== 'boolean') return bad('views é true ou false.');
   const comments = args.comments ?? POST_COMMENTS_DEFAULT;
   if (typeof comments !== 'number' || !Number.isInteger(comments) || comments < 0 || comments > POST_COMMENTS_MAX) {
     return bad('comments precisa ser um inteiro de 0 a ' + POST_COMMENTS_MAX + ' (padrão ' + POST_COMMENTS_DEFAULT + ').');
   }
   const w = args.wait_s ?? POST_WAIT_DEFAULT_S;
   if (typeof w !== 'number' || !(w >= 0 && w <= POST_WAIT_MAX_S)) return bad('wait_s vai de 0 a ' + POST_WAIT_MAX_S + ' segundos.');
-  return { ok: true, shortcodes: [...new Set(parsed as string[])], refresh: args.refresh === true, comments, waitMs: Math.round(w * 1_000) };
+  return {
+    ok: true, shortcodes: [...new Set(parsed as string[])], refresh: args.refresh === true, comments, waitMs: Math.round(w * 1_000), views: args.views === true,
+  };
 }
 
 async function postGet(client: DaemonClient, shortcodes: string[], comments: number): Promise<PostEntry[] | CallToolResult> {
@@ -83,35 +98,43 @@ async function postGet(client: DaemonClient, shortcodes: string[], comments: num
   return parsed.success ? parsed.data.posts : invalid();
 }
 
-/** Antes de ler: extensão, aba, login e disjuntor. Algo faltando = o erro (nada começa). A aba não precisa estar visível. */
-async function readyToRead(client: DaemonClient): Promise<CallToolResult | null> {
+/**
+ * Antes de ler: extensão, aba, login e disjuntor. Algo faltando = o erro (nada começa). A aba não precisa estar visível para
+ * ler por /p/ (nada rola); quem quer views confere s.visible (a aba Reels é rolada).
+ */
+async function readyToRead(client: DaemonClient): Promise<{ error: CallToolResult } | { status: IgStatusResult }> {
   const r = await client.rpc(Method.ig_status);
-  if (!r.ok) return failure(r.error.code, r.error.message);
+  if (!r.ok) return { error: failure(r.error.code, r.error.message) };
   const parsed = igStatusResultSchema.safeParse(r.result);
-  if (!parsed.success) return invalid();
+  if (!parsed.success) return { error: invalid() };
   const s = parsed.data;
-  if (s.breaker.open) return failure(ErrorCode.BLOCKED, 'O disjuntor está aberto: nenhuma leitura começa.', breakerOpenHint(s.breaker));
-  if (!s.extensionConnected) return failure(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
-  if (!s.tabOpen) return failure(ErrorCode.NO_IG_TAB, 'Nenhuma aba do Instagram aberta.');
-  if (!s.loggedIn) return failure(ErrorCode.NOT_LOGGED_IN, 'A aba do Instagram não está logada.');
-  return null;
+  if (s.breaker.open) return { error: failure(ErrorCode.BLOCKED, 'O disjuntor está aberto: nenhuma leitura começa.', breakerOpenHint(s.breaker)) };
+  if (!s.extensionConnected) return { error: failure(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.') };
+  if (!s.tabOpen) return { error: failure(ErrorCode.NO_IG_TAB, 'Nenhuma aba do Instagram aberta.') };
+  if (!s.loggedIn) return { error: failure(ErrorCode.NOT_LOGGED_IN, 'A aba do Instagram não está logada.') };
+  return { status: s };
 }
 
 const ACTIVE_STATUSES = ['queued', 'running', 'waiting', 'paused'] as const;
 
 /**
- * Job 'post' ativo cujos shortcodes cobrem todos os que faltam ler (o pedido repetido enquanto a leitura anda não começa outro
- * job nem repete visitas). Entre os que cobrem, um que não está pausado vem antes; senão o mais novo.
+ * Job 'post' ativo cujos shortcodes cobrem todos os que faltam ler e, quando há views a completar, cujas views cobrem as
+ * pedidas (o pedido repetido enquanto a leitura anda não começa outro job nem repete visitas). Entre os que cobrem, um que não
+ * está pausado vem antes; senão o mais novo.
  */
-async function coveringJob(client: DaemonClient, toRead: readonly string[]): Promise<{ job: JobView | null } | { error: CallToolResult }> {
+async function coveringJob(
+  client: DaemonClient, toRead: readonly string[], views: readonly string[],
+): Promise<{ job: JobView | null } | { error: CallToolResult }> {
   const r = await client.rpc(Method.job_list, { status: [...ACTIVE_STATUSES], fields: ['status', 'progress', 'params', 'times'], limit: COMPACT.maxLimit });
   if (!r.ok) return { error: failure(r.error.code, r.error.message) };
   const parsed = jobListResultSchema.safeParse(r.result);
   if (!parsed.success) return { error: invalid() };
   const covering = parsed.data.jobs.filter((j) => {
     if (j.type !== 'post') return false;
-    const scs = (j.params as { shortcodes?: unknown } | null | undefined)?.shortcodes;
-    return Array.isArray(scs) && toRead.every((s) => scs.includes(s));
+    const params = j.params as { shortcodes?: unknown; views?: unknown } | null | undefined;
+    const scs = params?.shortcodes;
+    const vs = params?.views;
+    return Array.isArray(scs) && toRead.every((s) => scs.includes(s)) && (views.length === 0 || (Array.isArray(vs) && views.every((s) => vs.includes(s))));
   });
   return { job: covering.find((j) => j.status !== 'paused') ?? covering[0] ?? null };
 }
@@ -161,6 +184,7 @@ export function postOut(e: PostEntry, p: PostDetail, source: 'cache' | 'read'): 
     mentions: list(p.mentions),
     duration: p.videoDuration,
     views: p.views,
+    viewsReadAt: iso(p.viewsReadAt),
     likes: p.likes,
     comments: p.comments,
     shares: p.shares,
@@ -198,17 +222,27 @@ function jobOut(job: JobView, reused: boolean): Record<string, unknown> {
   return o;
 }
 
+/** O que o pedido quis das views: wanted = views: true; sent = os shortcodes cujas views o job procura; hidden = ficaram de fora (TAB_HIDDEN). */
+interface ViewsAsk {
+  wanted: boolean;
+  sent: readonly string[];
+  hidden: boolean;
+}
+const NO_VIEWS: ViewsAsk = { wanted: false, sent: [], hidden: false };
+
 /**
  * Monta a resposta. before: post_get antes de ler; toRead: os shortcodes mandados ao job (vazio = tudo do banco). Um shortcode
  * lido pelo job só conta quando a consulta dele é nova (readAt mudou); com refresh, o valor velho não é devolvido.
  */
-function answer(after: PostEntry[], before: PostEntry[], toRead: readonly string[], job: JobView | null, reused = false): CallToolResult {
+function answer(
+  after: PostEntry[], before: PostEntry[], toRead: readonly string[], job: JobView | null, reused = false, views: ViewsAsk = NO_VIEWS,
+): CallToolResult {
   const prev = new Map(before.map((e) => [e.shortcode, e]));
   const reading = new Set(toRead);
   const posts: { o: Record<string, unknown>; cut: number; shortcode: string }[] = [];
   const errors: { shortcode: string; code: string }[] = [];
   const pending: string[] = [];
-  let reelWithoutViews = false;
+  const withoutViews: string[] = [];
   for (const e of after) {
     const old = prev.get(e.shortcode);
     // Lido nesta chamada: a consulta mudou, ou (job acompanhado que já leu este antes da chamada) é posterior ao início do job.
@@ -220,13 +254,29 @@ function answer(after: PostEntry[], before: PostEntry[], toRead: readonly string
     if (e.code !== null) errors.push({ shortcode: e.shortcode, code: e.code });
     else if (e.post === null) errors.push({ shortcode: e.shortcode, code: ErrorCode.POST_UNAVAILABLE });
     else {
-      if (e.post.type === 'reel' && e.post.views === null) reelWithoutViews = true;
+      if (e.post.type === 'reel' && e.post.views === null) withoutViews.push(e.shortcode);
       posts.push({ ...postOut(e, e.post, reading.has(e.shortcode) ? 'read' : 'cache'), shortcode: e.shortcode });
     }
   }
   const hints: string[] = [];
   for (const code of new Set(errors.map((x) => x.code))) hints.push(ERROR_HINTS[code] ?? code + (HINTS[code] ? ': ' + HINTS[code] : ''));
-  if (reelWithoutViews) hints.push(REEL_VIEWS_HINT);
+  const jobGoing = job !== null && job.status !== 'done' && job.status !== 'failed' && job.status !== 'cancelled';
+  if (!views.wanted) {
+    if (withoutViews.length > 0) hints.push(REEL_VIEWS_HINT);
+  } else {
+    const searching = withoutViews.filter((s) => views.sent.includes(s));
+    if (searching.length > 0 && job && jobGoing) {
+      if (pending.length === 0) {
+        const h = jobHint(job);
+        if (h) hints.push(h);
+      }
+      hints.push(
+        'As views de ' + searching.length + (searching.length === 1 ? ' reel' : ' reels') + ' continuam no job ' + job.id + ' (aba Reels do dono): ' +
+          'acompanhe com get_job e, quando ele terminar, chame get_post de novo com as mesmas URLs (vêm do banco, sem nova visita).',
+      );
+    } else if (searching.length > 0) hints.push(VIEWS_NOT_FOUND_HINT);
+    if (views.hidden) hints.push(VIEWS_HIDDEN_HINT);
+  }
   if (job && pending.length > 0) {
     const h = jobHint(job);
     if (h) hints.push(h);
@@ -260,6 +310,23 @@ function answer(after: PostEntry[], before: PostEntry[], toRead: readonly string
   return out(fitList(posts.length, build, POST_MAX_CHARS).text);
 }
 
+/**
+ * Shortcodes cujas views o job deve procurar na aba Reels (views: true): os que vão ser lidos agora e não se sabe que não são
+ * reel (o tipo só se sabe depois de ler: o job confere no banco) e os reels do banco sem views ou, com refresh, com views
+ * lidas há mais de VIEWS_MAX_AGE_MS (ou sem data). Os conhecidos como não reel ficam de fora.
+ */
+function viewsToComplete(before: readonly PostEntry[], toRead: readonly string[], refresh: boolean): string[] {
+  const reading = new Set(toRead);
+  const now = Date.now();
+  return before.flatMap((e) => {
+    const p = e.post;
+    if (p === null) return reading.has(e.shortcode) ? [e.shortcode] : [];
+    if (p.type !== 'reel') return [];
+    const old = refresh && (p.viewsReadAt === null || now - p.viewsReadAt > VIEWS_MAX_AGE_MS);
+    return p.views === null || old ? [e.shortcode] : [];
+  });
+}
+
 /** get_post: posts do banco (consultados há menos de 6 h) ou lidos agora por um job; em lote tende a devolver o id do job. */
 export async function getPostHandler(client: DaemonClient, args: GetPostArgs): Promise<CallToolResult> {
   try {
@@ -268,20 +335,38 @@ export async function getPostHandler(client: DaemonClient, args: GetPostArgs): P
     const before = await postGet(client, c.shortcodes, c.comments);
     if (!Array.isArray(before)) return before;
     const toRead = c.refresh ? c.shortcodes : before.filter((e) => e.status !== 'fresh').map((e) => e.shortcode);
-    if (toRead.length === 0) return answer(before, before, [], null);
-    // Um job ativo que já cobre estes shortcodes é acompanhado no lugar de um novo (pausado: volta na hora, com a dica).
-    const cover = await coveringJob(client, toRead);
-    if ('error' in cover) return cover.error;
-    if (cover.job) {
-      const waitedCover = await waitJob(client, cover.job, c.waitMs);
+    let views = c.views ? viewsToComplete(before, toRead, c.refresh) : [];
+    if (toRead.length === 0 && views.length === 0) return answer(before, before, [], null, false, { wanted: c.views, sent: [], hidden: false });
+    // Um job ativo que já cobre estes shortcodes (e as views) é acompanhado no lugar de um novo (pausado: volta na hora, com a dica).
+    const follow = async (job: JobView, ask: ViewsAsk): Promise<CallToolResult> => {
+      const waitedCover = await waitJob(client, job, c.waitMs);
       if (!isJob(waitedCover)) return waitedCover;
       const afterCover = await postGet(client, c.shortcodes, c.comments);
       if (!Array.isArray(afterCover)) return afterCover;
-      return answer(afterCover, before, toRead, waitedCover, true);
+      return answer(afterCover, before, toRead, waitedCover, true, ask);
+    };
+    const cover = await coveringJob(client, toRead, views);
+    if ('error' in cover) return cover.error;
+    if (cover.job) return follow(cover.job, { wanted: c.views, sent: views, hidden: false });
+    const ready = await readyToRead(client);
+    if ('error' in ready) return ready.error;
+    // As views rolam a aba Reels: sem a aba visível, só essa parte fica de fora (o resto da resposta vem).
+    let hidden = false;
+    if (views.length > 0 && ready.status.visible === false) {
+      views = [];
+      hidden = true;
+      if (toRead.length === 0) return answer(before, before, [], null, false, { wanted: true, sent: [], hidden });
+      const coverRead = await coveringJob(client, toRead, []);
+      if ('error' in coverRead) return coverRead.error;
+      if (coverRead.job) return follow(coverRead.job, { wanted: true, sent: [], hidden });
     }
-    const notReady = await readyToRead(client);
-    if (notReady) return notReady;
-    const started = await client.rpc(Method.job_start, { type: 'post', params: { shortcodes: toRead } });
+    const params: Record<string, unknown> = { shortcodes: toRead };
+    if (views.length > 0) {
+      params.views = views;
+      if (c.refresh) params.viewsMaxAgeMs = VIEWS_MAX_AGE_MS;
+    }
+    const ask: ViewsAsk = { wanted: c.views, sent: views, hidden };
+    const started = await client.rpc(Method.job_start, { type: 'post', params });
     if (!started.ok) {
       const e = started.error;
       if (e.code === ErrorCode.BLOCKED) return failure(e.code, e.message, breakerOpenHint(e.retryAt !== undefined ? { closesAt: e.retryAt } : {}));
@@ -293,7 +378,7 @@ export async function getPostHandler(client: DaemonClient, args: GetPostArgs): P
     if (!isJob(waited)) return waited;
     const after = await postGet(client, c.shortcodes, c.comments);
     if (!Array.isArray(after)) return after;
-    return answer(after, before, toRead, waited);
+    return answer(after, before, toRead, waited, false, ask);
   } catch (err) {
     if (err instanceof DaemonError) return out(err.code + ': ' + err.message, true);
     return out('INTERNAL: erro inesperado no MCP (' + (err instanceof Error ? err.name : 'desconhecido') + ').', true);

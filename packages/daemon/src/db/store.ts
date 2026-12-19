@@ -102,6 +102,9 @@ export interface PostRow {
   location: string | null;
   /** JSON array dos ids dos coautores (users.id). Só muda quando a resposta traz algum coautor. */
   coauthor_ids: string | null;
+  // Sessão 2.5 (migração 7).
+  /** Quando uma leitura trouxe play_count ou view_count (epoch ms); null = desconhecido. Leitura sem views não apaga. */
+  views_read_at: number | null;
 }
 
 /** Resultado da última consulta de um shortcode por get_post (sessão 2.3). */
@@ -431,8 +434,8 @@ export class Store {
       this.#run(
         `INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count,
            view_count, first_seen_at, updated_at, read_by, hashtags, mentions, video_duration, music, is_pinned, is_paid_partnership,
-           combined_view_count, reshare_count, carousel_count, location, coauthor_ids)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           combined_view_count, reshare_count, carousel_count, location, coauthor_ids, views_read_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            shortcode = COALESCE(excluded.shortcode, posts.shortcode),
            owner_id = COALESCE(excluded.owner_id, posts.owner_id),
@@ -456,13 +459,16 @@ export class Store {
            reshare_count = COALESCE(excluded.reshare_count, posts.reshare_count),
            carousel_count = COALESCE(excluded.carousel_count, posts.carousel_count),
            location = COALESCE(excluded.location, posts.location),
-           coauthor_ids = COALESCE(excluded.coauthor_ids, posts.coauthor_ids)`,
+           coauthor_ids = COALESCE(excluded.coauthor_ids, posts.coauthor_ids),
+           views_read_at = COALESCE(excluded.views_read_at, posts.views_read_at)`,
         id, shortcode, ownerId, str(p.media.kind), str(p.productType), str(p.caption), int(p.takenAt), int(p.likeCount),
         int(p.commentCount), int(p.playCount), int(p.viewCount), now, now, readBy,
         // Listas da legenda só quando a legenda veio: a aba de reels (sem legenda) não apaga as que já se sabia.
         captionList(p.caption, p.hashtags), captionList(p.caption, p.mentions),
         real(p.videoDuration), musicJson(p.music), bool(p.isPinned), bool(p.isPaidPartnership), int(p.combinedViewCount),
         int(p.reshareCount), int(p.carouselCount), locationJson(p.location), coauthorIds.length > 0 ? JSON.stringify([...new Set(coauthorIds)]) : null,
+        // Data das views (sessão 2.5): só quando esta leitura trouxe play_count ou view_count (combined_view_count não conta).
+        (int(p.playCount) ?? -1) >= 0 || (int(p.viewCount) ?? -1) >= 0 ? now : null,
       );
       const rows = mediaRowsOf(p);
       for (const m of rows) {

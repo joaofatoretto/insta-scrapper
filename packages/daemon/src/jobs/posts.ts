@@ -45,8 +45,8 @@ const MAX_SCAN_BATCHES = 20;
 /** Fixados pulados guardados no cursor (para não contar duas vezes; são poucos por aba). */
 const MAX_SKIPPED_IDS = 50;
 
-type Tab = 'grid' | 'reels';
-interface TabSpec {
+export type Tab = 'grid' | 'reels';
+export interface TabSpec {
   /** Consulta da 1ª página (ao abrir a aba) e das seguintes (uma por rolagem). */
   first: string;
   next: string;
@@ -56,7 +56,8 @@ interface TabSpec {
   path: string;
   firstWaitMs: number;
 }
-const TABS: Record<Tab, TabSpec> = {
+/** As listas do perfil (também usadas pelo estágio das views do job post, sessão 2.5). */
+export const TABS: Record<Tab, TabSpec> = {
   grid: {
     first: 'PolarisProfilePostsQuery', next: 'PolarisProfilePostsTabContentQuery_connection', parse: 'timeline', target: 'profile_grid', path: '',
     firstWaitMs: PROFILE_POSTS_WAIT_MS,
@@ -309,45 +310,55 @@ function consumeEntry(r: Run, e: NetEntry): void {
   consume(r, page.posts ?? [], page.hasMore, page.warnings);
 }
 
-/** Abre a aba do estágio (navegação) e lê a 1ª página: do buffer da página (cache do Relay) ou a que chegar. */
-async function enter(r: Run): Promise<void> {
-  const tab = tabOf(r);
-  const spec = TABS[tab];
-  let at;
-  try {
-    at = await navigateFresh(r.ctx, urlOf(r.p.handle, tab));
-  } catch (err) {
-    // No complemento, recusa por orçamento termina com o que tem.
-    if (role(r) === 'complement' && budgetEnd(err, r.ctx.now())) {
-      endByBudget(r, err);
-      return;
-    }
-    throw err;
-  }
-  const owned = ownedBy(r, tab);
-  let e = await latestInBuffer(r.ctx, at.pageId, spec.first, owned);
-  if (e === null) {
-    const w = await waitFor(r.ctx, spec.first, at, spec.firstWaitMs);
-    e = w !== null && owned(w) ? w : null;
-  }
-  r.c.pageId = at.pageId;
-  r.c.entered = true;
-  r.c.afterSeq = 0;
-  r.c.empty = 0;
-  if (e === null) {
-    r.ended = 'stalled';
-    return;
-  }
-  consumeEntry(r, e);
+// Rolagem de uma lista do perfil (grade ou aba Reels), comum ao job posts e ao estágio das views do job post (sessão 2.5) --
+
+/** Estado da rolagem de uma lista, no cursor do job (o chamador o guarda e o reinicia ao abrir a lista). */
+export interface ListState {
+  pageId: string | null;
+  /** Última resposta lida da página (as páginas seguintes vêm depois dela). */
+  afterSeq: number;
+  /** Rolagens seguidas sem página nova. */
+  empty: number;
+  /** Rolagens feitas (o teto é do chamador). */
+  scrolls: number;
+  /** scroll recusado com WRONG_PAGE desde a última página lida. */
+  wrongPage?: number | undefined;
 }
 
-/** Página do estágio que já chegou depois de afterSeq (uma rolagem pode trazer mais de uma; a retomada acha as do buffer). */
-async function pending(r: Run, owned: (e: NetEntry) => boolean): Promise<{ pageId: string; nextSeq: number; entry: NetEntry | null }> {
-  const pageId = r.c.pageId!;
-  const name = TABS[tabOf(r)].next;
-  let afterSeq = r.c.afterSeq;
+/**
+ * O que uma rolagem deu: page = uma página da lista (já marcada como lida em s; o chamador a consome); reenter = abrir a
+ * lista de novo (a página mudou, ou WRONG_PAGE pela 1ª vez); ceiling = o teto de rolagens do chamador; budget = recusa por
+ * orçamento que termina (budgetEnd); stalled = a lista parou (3 rolagens vazias com a aba visível, ou WRONG_PAGE de novo logo
+ * depois de abrir); none = nada neste passo (rolagem vazia, ou a página trocou durante a rolagem).
+ */
+export type ScrollOutcome =
+  | { kind: 'page'; entry: NetEntry }
+  | { kind: 'reenter' }
+  | { kind: 'ceiling' }
+  | { kind: 'budget'; err: JobInterrupt }
+  | { kind: 'stalled' }
+  | { kind: 'none' };
+
+/**
+ * Abre uma lista (navegação: um page_view pelo governador) e acha a 1ª página: do buffer da página (cache do Relay) ou a que
+ * chegar. As recusas da navegação sobem para o chamador.
+ */
+export async function openList(ctx: StepContext, url: string, spec: TabSpec, owned: (e: NetEntry) => boolean): Promise<{ pageId: string; entry: NetEntry | null }> {
+  const at = await navigateFresh(ctx, url);
+  let e = await latestInBuffer(ctx, at.pageId, spec.first, owned);
+  if (e === null) {
+    const w = await waitFor(ctx, spec.first, at, spec.firstWaitMs);
+    e = w !== null && owned(w) ? w : null;
+  }
+  return { pageId: at.pageId, entry: e };
+}
+
+/** Página da lista que já chegou depois de afterSeq (uma rolagem pode trazer mais de uma; a retomada acha as do buffer). */
+async function pending(ctx: StepContext, s: ListState, name: string, owned: (e: NetEntry) => boolean): Promise<{ pageId: string; nextSeq: number; entry: NetEntry | null }> {
+  const pageId = s.pageId!;
+  let afterSeq = s.afterSeq;
   for (let i = 0; i < MAX_SCAN_BATCHES; i++) {
-    const res = netResponsesResultSchema.safeParse(await r.ctx.call('net_responses', { afterSeq, pageId, limit: 200 }));
+    const res = netResponsesResultSchema.safeParse(await ctx.call('net_responses', { afterSeq, pageId, limit: 200 }));
     if (!res.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
     if (res.data.pageId !== pageId) return { pageId: res.data.pageId, nextSeq: res.data.nextSeq, entry: null };
     for (const e of res.data.entries) if (e.friendlyName === name && owned(e)) return { pageId, nextSeq: res.data.nextSeq, entry: e };
@@ -357,57 +368,92 @@ async function pending(r: Run, owned: (e: NetEntry) => boolean): Promise<{ pageI
   return { pageId, nextSeq: afterSeq, entry: null };
 }
 
-/** Rola a aba do estágio e lê a página que a rolagem traz. */
-async function scrollOnce(r: Run): Promise<void> {
-  const tab = tabOf(r);
-  const owned = ownedBy(r, tab);
-  const scan = await pending(r, owned);
-  // A página mudou (aba recarregada, retomada depois de uma pausa): abre a aba de novo e segue deduplicando.
-  if (scan.pageId !== r.c.pageId) return enter(r);
+/**
+ * Uma rolagem da lista aberta (s.pageId), como pessoa: primeiro as páginas que já chegaram; depois, abaixo do teto, scroll
+ * (um list_scroll pelo governador) e a espera pela página seguinte. Atualiza s (afterSeq, empty, scrolls, wrongPage).
+ */
+export async function scrollList(
+  ctx: StepContext, s: ListState, spec: TabSpec, owned: (e: NetEntry) => boolean, maxScrolls: number,
+): Promise<ScrollOutcome> {
+  const page = (e: NetEntry): ScrollOutcome => {
+    s.afterSeq = Math.max(s.afterSeq, e.seq);
+    s.empty = 0;
+    return { kind: 'page', entry: e };
+  };
+  const scan = await pending(ctx, s, spec.next, owned);
+  // A página mudou (aba recarregada, retomada depois de uma pausa): abre a lista de novo e segue deduplicando.
+  if (scan.pageId !== s.pageId) return { kind: 'reenter' };
   if (scan.entry !== null) {
-    r.c.wrongPage = 0;
-    return consumeEntry(r, scan.entry);
+    s.wrongPage = 0;
+    return page(scan.entry);
   }
-  if (r.c.scrolls >= r.maxScrolls) {
-    r.ended = 'budget';
-    return;
-  }
+  if (s.scrolls >= maxScrolls) return { kind: 'ceiling' };
   let raw: unknown;
   try {
-    raw = await r.ctx.call('scroll', { target: TABS[tab].target });
+    raw = await ctx.call('scroll', { target: spec.target });
   } catch (err) {
-    if (budgetEnd(err, r.ctx.now())) {
-      endByBudget(r, err);
-      return;
-    }
-    // A aba não está na lista do estágio (um post aberto, outra aba): abre a aba do estágio de novo, como numa página nova.
-    // Recusado de novo logo depois de abrir a aba: a lista não está onde se espera; o estágio para em vez de navegar em laço.
+    if (budgetEnd(err, ctx.now())) return { kind: 'budget', err };
+    // A aba não está na lista (um post aberto, outra aba): abre a lista de novo, como numa página nova. Recusado de novo logo
+    // depois de abrir: a lista não está onde se espera; para em vez de navegar em laço.
     if (err instanceof JobInterrupt && err.code === ErrorCode.WRONG_PAGE) {
-      r.c.wrongPage = (r.c.wrongPage ?? 0) + 1;
-      if (r.c.wrongPage >= 2) {
-        r.ended = 'stalled';
-        return;
-      }
-      return enter(r);
+      s.wrongPage = (s.wrongPage ?? 0) + 1;
+      return s.wrongPage >= 2 ? { kind: 'stalled' } : { kind: 'reenter' };
     }
     throw err;
   }
   const sr = scrollResultSchema.safeParse(raw);
   if (!sr.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
-  r.c.scrolls++;
+  s.scrolls++;
   // Aba em segundo plano: a página não redesenha nem pede a próxima (visto ao vivo). Pausa na hora.
   if (!sr.data.visible && sr.data.moved <= 0) throw new JobInterrupt(ErrorCode.TAB_HIDDEN);
-  // A página trocou durante a rolagem: o próximo passo abre a aba de novo.
-  if (sr.data.pageId !== scan.pageId) return;
-  const e = await waitFor(r.ctx, TABS[tab].next, { pageId: scan.pageId, afterSeq: scan.nextSeq }, POSTS_PAGE_WAIT_MS);
-  r.c.wrongPage = 0;
-  if (e !== null && owned(e)) return consumeEntry(r, e);
-  if (e !== null) r.c.afterSeq = Math.max(r.c.afterSeq, e.seq);
-  r.c.empty++;
-  if (r.c.empty >= POSTS_MAX_EMPTY_SCROLLS) {
-    await checkVisible(r.ctx);
-    r.ended = 'stalled';
+  // A página trocou durante a rolagem: o próximo passo abre a lista de novo.
+  if (sr.data.pageId !== scan.pageId) return { kind: 'none' };
+  const e = await waitFor(ctx, spec.next, { pageId: scan.pageId, afterSeq: scan.nextSeq }, POSTS_PAGE_WAIT_MS);
+  s.wrongPage = 0;
+  if (e !== null && owned(e)) return page(e);
+  if (e !== null) s.afterSeq = Math.max(s.afterSeq, e.seq);
+  s.empty++;
+  if (s.empty >= POSTS_MAX_EMPTY_SCROLLS) {
+    await checkVisible(ctx);
+    return { kind: 'stalled' };
   }
+  return { kind: 'none' };
+}
+
+/** Abre a aba do estágio (navegação) e lê a 1ª página: do buffer da página (cache do Relay) ou a que chegar. */
+async function enter(r: Run): Promise<void> {
+  const tab = tabOf(r);
+  let opened;
+  try {
+    opened = await openList(r.ctx, urlOf(r.p.handle, tab), TABS[tab], ownedBy(r, tab));
+  } catch (err) {
+    // No complemento, recusa por orçamento termina com o que tem.
+    if (role(r) === 'complement' && budgetEnd(err, r.ctx.now())) {
+      endByBudget(r, err);
+      return;
+    }
+    throw err;
+  }
+  r.c.pageId = opened.pageId;
+  r.c.entered = true;
+  r.c.afterSeq = 0;
+  r.c.empty = 0;
+  if (opened.entry === null) {
+    r.ended = 'stalled';
+    return;
+  }
+  consumeEntry(r, opened.entry);
+}
+
+/** Rola a aba do estágio e lê a página que a rolagem traz. */
+async function scrollOnce(r: Run): Promise<void> {
+  const tab = tabOf(r);
+  const out = await scrollList(r.ctx, r.c, TABS[tab], ownedBy(r, tab), r.maxScrolls);
+  if (out.kind === 'page') return consumeEntry(r, out.entry);
+  if (out.kind === 'reenter') return enter(r);
+  if (out.kind === 'ceiling') r.ended = 'budget';
+  else if (out.kind === 'budget') endByBudget(r, out.err);
+  else if (out.kind === 'stalled') r.ended = 'stalled';
 }
 
 /** Primeiro passo: o perfil (como o job profile) e a 1ª página da grade. */

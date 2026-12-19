@@ -12,6 +12,13 @@ export const POST_CACHE_MAX_AGE_MS = 6 * 3_600_000;
 /** Comentários de amostra por post (primeiro nível): teto e padrão. */
 export const POST_COMMENTS_MAX = 10;
 export const POST_COMMENTS_DEFAULT = 10;
+/**
+ * get_post views: true com refresh (sessão 2.5): views lidas há mais que isto (ou sem data) contam como velhas e o reel vai à
+ * aba Reels do dono de novo. Sem refresh, só os reels sem views vão.
+ */
+export const VIEWS_MAX_AGE_MS = 24 * 3_600_000;
+/** Job post, estágio das views (sessão 2.5): teto absoluto de rolagens do job, somando todos os donos. */
+export const VIEWS_MAX_SCROLLS = 100;
 /** get_post: quanto a tool espera pelo job de leitura antes de devolver o id dele (s). */
 export const POST_WAIT_DEFAULT_S = 50;
 export const POST_WAIT_MAX_S = 120;
@@ -81,8 +88,10 @@ export const postDetailSchema = z.object({
   mentions: z.array(z.string()).nullable(),
   /** Segundos. */
   videoDuration: z.number().nullable(),
-  /** play_count, senão view_count, senão combined_view_count (o post aberto não traz nenhum: vem de leituras de list_posts). */
+  /** play_count, senão view_count, senão combined_view_count (o post aberto não traz nenhum: vem da aba Reels do dono). */
   views: count.nullable(),
+  /** Quando uma leitura trouxe play_count ou view_count (epoch ms; sessão 2.5); null = desconhecido (views de antes da 2.5 ou nenhuma). */
+  viewsReadAt: time.nullable(),
   playCount: count.nullable(),
   viewCount: count.nullable(),
   likes: count.nullable(),
@@ -111,13 +120,15 @@ export type PostDetail = z.infer<typeof postDetailSchema>;
 export const postEntrySchema = z.object({
   shortcode: z.string(),
   /**
-   * fresh = consulta há menos de POST_CACHE_MAX_AGE_MS com code null ou NOT_FOUND; stale = mais velha, ou POST_UNAVAILABLE
-   * (transitório); missing = nunca consultado por get_post.
+   * fresh = consulta há menos de POST_CACHE_MAX_AGE_MS com code null ou NOT_FOUND, ou (sessão 2.5) o post gravado no banco
+   * por outra leitura (list_posts, busca) há menos de POST_CACHE_MAX_AGE_MS e completo (com data e, no carrossel, os filhos):
+   * code null e readAt = quando foi gravado; stale = mais velha, ou POST_UNAVAILABLE (transitório); missing = nunca consultado
+   * por get_post e sem post fresco no banco.
    */
   status: z.enum(['fresh', 'stale', 'missing']),
   /** null = lido; NOT_FOUND ou POST_UNAVAILABLE. */
   code: z.string().nullable(),
-  /** Quando a consulta foi feita (epoch ms); null = missing. */
+  /** Quando a consulta foi feita (epoch ms; fresco pelo banco: quando o post foi gravado); null = missing. */
   readAt: time.nullable(),
   /** O post no banco (o da consulta; sem consulta, o que list_posts ou outra leitura gravou), ou null. */
   post: postDetailSchema.nullable(),
@@ -142,7 +153,10 @@ export const MCP_POST_TOOL_INPUT = {
       'Um ou uma lista (até ' + POST_MAX_URLS + ') de URLs de post ou reel (https://www.instagram.com/p/<shortcode>/, /reel/<shortcode>/, ' +
         '/reels/<shortcode>/, /<handle>/p/<shortcode>/) ou o shortcode puro.',
     ),
-  refresh: z.boolean().optional().describe('Lê de novo no Instagram mesmo o que foi lido há menos de 6 h.'),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe('Lê de novo no Instagram mesmo o que foi lido há menos de 6 h (com views: true, também as views lidas há mais de 24 h).'),
   comments: z
     .number()
     .optional()
@@ -151,4 +165,11 @@ export const MCP_POST_TOOL_INPUT = {
     .number()
     .optional()
     .describe('Quanto esperar pela leitura antes de devolver o id do job, em segundos (0 a ' + POST_WAIT_MAX_S + ', padrão ' + POST_WAIT_DEFAULT_S + ').'),
+  views: z
+    .boolean()
+    .optional()
+    .describe(
+      'Completa as views dos reels que não as têm no banco (padrão false: nada muda no custo): uma visita à aba Reels de cada dono, ' +
+        'rolando até achar os reels pedidos (pelo governador; precisa da aba do Instagram visível).',
+    ),
 };

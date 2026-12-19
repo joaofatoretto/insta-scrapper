@@ -307,6 +307,8 @@ describe('post_get', () => {
     st.upsertPost({ ...reel, playCount: 4_321 });
     st.recordPostLookup({ shortcode: reel.shortcode!, postId: reel.id, code: null, commentsRead: false, jobId: null, readBy: null });
     td.daemon.db.sql.prepare('UPDATE post_lookups SET read_at = read_at - 7 * 3600000 WHERE shortcode = ?').run(reel.shortcode!);
+    // Gravado há mais de 6 h também (senão o post do banco vale como fresco: sessão 2.5, post-views.test.ts).
+    td.daemon.db.sql.prepare('UPDATE posts SET updated_at = updated_at - 7 * 3600000 WHERE id = ?').run(reel.id!);
     st.recordPostLookup({ shortcode: 'APAGADO01', postId: null, code: ErrorCode.NOT_FOUND, commentsRead: false, jobId: null, readBy: null });
     st.recordPostLookup({ shortcode: 'SUMIDO01', postId: null, code: ErrorCode.POST_UNAVAILABLE, commentsRead: false, jobId: null, readBy: null });
     st.upsertPost(videoPost());
@@ -319,7 +321,8 @@ describe('post_get', () => {
       [reel.shortcode, 'stale', null, false],
       ['APAGADO01', 'fresh', ErrorCode.NOT_FOUND, true],
       ['SUMIDO01', 'stale', ErrorCode.POST_UNAVAILABLE, true],
-      ['EXEMPLO04', 'missing', null, false],
+      // Nunca consultado, mas gravado agora por outra leitura e completo (com data): fresco pelo banco (sessão 2.5).
+      ['EXEMPLO04', 'fresh', null, false],
       ['NUNCA01', 'missing', null, true],
     ]);
     const car = posts[0].post;
