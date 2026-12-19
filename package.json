@@ -13,7 +13,8 @@
     "test": "pnpm -r test",
     "daemon": "node packages/daemon/dist/cli.js",
     "net-probe": "node packages/daemon/dist/net-probe.js",
-    "breaker": "node packages/daemon/dist/breaker-cli.js"
+    "breaker": "node packages/daemon/dist/breaker-cli.js",
+    "chrome": "node scripts/insta-chrome.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
