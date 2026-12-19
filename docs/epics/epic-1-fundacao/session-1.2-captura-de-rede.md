@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P0
 estimate: M
 depends_on: [session-1.1]
+done_at: 2026-12-19T01:02:03-03:00
 ---
 # Sessão 1.2 — Captura de rede
 

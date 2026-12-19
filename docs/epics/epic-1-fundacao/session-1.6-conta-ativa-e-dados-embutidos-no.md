@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: M
 depends_on: [session-1.5]
+done_at: 2026-12-19T01:02:03-03:00
 ---
 # Sessão 1.6 — Conta ativa e dados embutidos no HTML
 
