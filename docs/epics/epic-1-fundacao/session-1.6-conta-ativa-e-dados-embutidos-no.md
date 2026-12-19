@@ -17,7 +17,7 @@ Duas decisões do usuário em 18/12/2026, depois da 1.5. (1) O Chrome do usuári
 - [x] **T2 — Conta no daemon e nos jobs.** ig_status mostra a conta ativa; jobs e dados guardados registram a conta (migração nova); job pausa com código próprio se a conta mudar; o handle só fica no banco local, nunca em log nem no repo.
 - [x] **T3 — JSON embutido no HTML.** Na carga da página o content script lê os script type=application/json com dados do Instagram (teto de tamanho) e põe no buffer como entrada de tipo embedded, sem rede extra e sem tocar a página.
 - [x] **T4 — Parsers e jobs com o embutido.** registry/parseEmbedded reconhecem a entrada embedded; waitForResponse e os jobs a aceitam; testes com fixtures inventadas.
-- [ ] **T5 — Checagem ao vivo.** Abrir um post e um reel pela URL e ver a mídia lida pelo embutido; ig_status mostrando a conta ativa; trocar de conta pelo menu (sem senha) e ver um job pausar. Só leitura, pelo governador.
+- [x] **T5 — Checagem ao vivo.** Abrir um post e um reel pela URL e ver a mídia lida pelo embutido; ig_status mostrando a conta ativa; trocar de conta pelo menu (sem senha) e ver um job pausar. Só leitura, pelo governador.
 
 ## Detalhes
 ### T1 — Conta ativa na tela
@@ -89,3 +89,30 @@ Subcoordenador da sessão (execução autônoma). Contratos em `packages/shared`
 - Sem logs com conta ou handle no daemon e na extensão; nenhum handle do usuário nos pacotes e docs; nenhum daemon ficou no ar.
 - T5 fica aberta: a leitura pela URL e o `ig_status` com a conta passaram ao vivo, mas a troca de conta não foi possível sem senha (a segunda conta não está salva neste Chrome). O usuário autorizou trocar pelo Playwright; as três entradas levaram ao formulário de login ou à tela de informações da conta. Depende do usuário: entrar uma vez na outra conta com "Salvar informações de login" e depois rodar `resume_job` no job pausado indicado acima.
 - Aceita por mim para esta execução com a T5 pendente; continua em `review`. Commit local.
+
+### 2026-12-19 — Claude
+
+Conclusão da T5 (troca de conta ao vivo), depois que o usuário entrou na segunda conta salvando o login e deixou o Instagram em "sempre manter ativo" no Chrome. Só leitura, navegação pelo governador; nada digitado.
+
+#### O que foi visto
+- **Antes:** `ig_status` mostrava a conta com que o job `1f6ede51-c6e4-40eb-b7be-3d32c74fcb9e` foi criado (o job estava pausado por `restart`, 1 de 4 URLs).
+- **Troca pelo menu:** "Mais" (ícone "Configurações") > "Trocar de conta" agora lista as duas contas e "Entrar em uma conta já existente"; cliquei só na outra conta listada. Nenhum campo de senha apareceu.
+- **Depois:** `ig_status` passou na hora para o outro id (o cookie `ds_user_id` é o mesmo nas duas abas).
+- **`resume_job`:** o job pausou com `ACCOUNT_CHANGED` na checagem antes do passo, sem navegar e sem gravar nada (progresso continuou 1/4); o `get_job` do MCP deu a dica de voltar à conta do job e retomar, ou cancelar.
+- **Volta pela mesma lista:** `ig_status` voltou para o id do job; `resume_job` levou o job até o fim: 4 de 4 URLs, todas lidas pelo JSON embutido, 0 avisos de formato. Auditoria do job: `job_paused` com só o código `ACCOUNT_CHANGED`; banco com 2 contas em `accounts`; auditoria e log do daemon sem nenhum id ou handle.
+- **Handle null na página inicial:** na aba que a extensão usava (a do próprio usuário, na página inicial `/`), o `ig_status` trouxe o id com `handle: null` e `accountReason: no_profile_link`; depois que o job levou essa aba a um post, o handle voltou. A barra lateral da página inicial (layout dela, ou a aba sem desenhar) não deu o link Perfil. Como a comparação dos jobs é pelo id, nada quebrou.
+
+#### Achados e follow-ups
+- **Duas abas do Instagram:** a extensão escolhe a aba da frente (a do usuário), e o Playwright só alcança a aba do grupo dele. A troca de conta numa aba vale para as duas (mesmos cookies), mas a barra lateral da aba que não recarregou continua com a conta velha até recarregar: o handle lido ali pode ficar velho com o id novo. Follow-up: conferir o handle com o id (pela tabela `accounts` ou pelo `data.viewer`), ou devolver `handle: null` quando o link e o cookie não combinarem.
+- **Menu que não abre:** numa aba aberta há horas (e, antes do "sempre manter ativo", sem desenhar frames), o menu "Mais" não abria; uma recarga da aba do Playwright (uma carga de página fora do governador, autorizada pelo coordenador) resolveu.
+- Página inicial sem link Perfil: registrar em `docs/dom-map.md` quando a sessão de leitura da home for feita.
+
+#### Fim
+- A aba ficou na conta com que o job foi criado (conferido por `ig_status`). Daemon desta sessão parado. Saídas redigidas no scratchpad.
+
+### 2026-12-19 — Claude (coordenador da execução 2)
+
+#### Revisão do coordenador (T5)
+- Conferi no banco local e na auditoria, só leitura: o job de teste da troca de conta está `done` com 4 de 4 URLs; a auditoria tem `job_paused` com `ACCOUNT_CHANGED` às 03:57 UTC e `job_done` às 03:58, sem id nem handle de conta; a tabela `accounts` tem 2 contas. O daemon não ficou no ar.
+- O usuário salvou o login da segunda conta e pôs o Instagram em "sempre manter ativo" no Chrome; a troca foi feita pelo menu, clicando na conta listada, sem digitar nada, e a aba voltou à conta inicial.
+- Sessão completa (5 de 5); continua em `review`. Commit local.
