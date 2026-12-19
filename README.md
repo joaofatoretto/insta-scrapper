@@ -186,20 +186,20 @@ sed "s|<caminho-do-projeto>|$PWD|" .mcp.example.json > .mcp.json
 </details>
 
 <details open>
-<summary><b>3. Set up a dedicated Chrome profile and load the extension</b></summary>
+<summary><b>3. Open insta-scrapper's own Chrome and load the extension</b></summary>
 
-The extension runs in a Chrome profile used only for Instagram, apart from your personal browsing. Keep the Instagram tab in its own window, not minimised: in the background Chrome stretches timers and stops painting the page.
+The extension runs in **its own Chrome**: a separate profile (`--user-data-dir` in `%LOCALAPPDATA%\Insta\Chrome`) with nothing but Instagram and this extension, started with `--disable-backgrounding-occluded-windows` so a window covered by other windows still counts as visible. Your everyday Chrome (and Zap's Chrome, if you use it) is untouched. Keep the Instagram tab alone in its window and **not minimised**: a minimised window or a tab that isn't the active one still stretches timers and stops painting the page.
 
-1. **Create the profile.** In Chrome on Windows, click the profile icon (top right) > *Add* > *Continue without an account*, give it a name (for example `Instagram`) and, if you like, a desktop shortcut.
+1. **Open it.** From WSL, `pnpm chrome` (runs `scripts/insta-chrome.ps1` on Windows; it doesn't open a second tab when `ig_status` already shows one, `--force` opens it anyway). `pnpm chrome -Shortcut` puts an "Insta Scrapper (Instagram)" shortcut on the desktop.
 2. **Copy the extension to Windows** (from WSL, with the daemon running):
    ```bash
    pnpm --filter @insta/extension deploy:win   # copies to %USERPROFILE%\insta-extension
    ```
    Use another destination with `INSTA_WIN_DEST`. The first time, the extension is not loaded yet, so the script tells you to load it in `chrome://extensions`: that is the next step.
-3. **Load it in the dedicated profile.** Open `chrome://extensions`, turn on *Developer mode* and click *Load unpacked* on the `%USERPROFILE%\insta-extension` folder (type that path in the folder picker's address bar).
+3. **Load it in insta-scrapper's Chrome.** Type `chrome://extensions` in the address bar (Chrome won't open `chrome://` pages from the command line), turn on *Developer mode* and click *Load unpacked* on the `%USERPROFILE%\insta-extension` folder (type that path in the folder picker's address bar).
 4. **Check the id.** The *Insta Scrapper* card must show the id `kkekjinibhggehkenfabpplmfnimogon` (fixed by the public key in the manifest). Any other id and the daemon refuses the connection.
-5. **Paste the token and port.** On the extension card: *Details* > *Extension options*. Show the token in WSL with `cat ~/.config/insta/token`, paste it into *Token do daemon*, check the port (`47822`, or your `INSTA_PORT`) and click *Salvar*. The status should change to *conectado ao daemon*.
-6. **Open Instagram in its own window.** In the dedicated profile, open a new window on https://www.instagram.com, maximised or at least not minimised, with the Instagram tab active.
+5. **Paste the token and port.** On the extension card: *Details* > *Extension options*. Show the token in WSL with `cat ~/.config/insta/token` (or copy it to the Windows clipboard with `clip.exe < ~/.config/insta/token`), paste it into *Token do daemon*, check the port (`47822`, or your `INSTA_PORT`) and click *Salvar*. The status should change to *conectado ao daemon*.
+6. **Keep the extension only here.** Remove it from any profile of your everyday Chrome, and other extensions from this one (Windows may add some to every profile): the daemon takes one extension at a time. Never drive this Chrome with Playwright, Claude in Chrome or other debugger-based tools.
 7. **Log in** with the account you choose. Which account is up to you.
 
 After changing extension code, run `pnpm --filter @insta/extension deploy:win` again: it copies the files and asks the extension to reload itself (open Instagram tabs get the new content script without a page reload). If the daemon is down or the extension is not connected, the reload stays pending and happens on its own when the extension connects to the daemon. An extension built for an older protocol version is reloaded by the daemon too (at most once every 10 minutes, or right away after a new deploy). Only the first install needs `chrome://extensions`.
@@ -242,7 +242,7 @@ The default is `INSTA_PROBE_DIR` or the system temp folder (`/tmp/insta-net-prob
 - **`NO_TOKEN`**: the daemon never ran on this machine. Run `pnpm daemon` once.
 - **`extensionConnected: false`**: the extension is not loaded in the profile, the token was not saved in its options, or the port differs. Check the status on the extension's options page.
 - **Options say "token recusado"** (token refused): the pasted token is not the one in `~/.config/insta/token` (or the folder changed). Paste it again and save: with a refused token the extension stops retrying until you save the options.
-- **Options say "outra instância assumiu a conexão"** (another instance took over): the extension is loaded in two profiles (or two Chromes). Keep it only in the dedicated profile; it retries in 5 minutes or when you save the options.
+- **Options say "outra instância assumiu a conexão"** (another instance took over): the extension is loaded in two profiles (or two Chromes). Keep it only in insta-scrapper's Chrome; it retries in 5 minutes or when you save the options.
 - **`NO_IG_TAB`**: no https://www.instagram.com tab is open in the profile where the extension lives.
 - **`CONTENT_SCRIPT_UNAVAILABLE`**: the tab did not answer (opened before the extension, or frozen). Reload the tab (F5).
 - **`visible: false`**: the Instagram tab is not the active one, the window is minimised or the page is in the background. Keep it in its own window, in view.

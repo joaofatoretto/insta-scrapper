@@ -8,7 +8,7 @@ Claude Code ⇄ (stdio) packages/mcp ⇄ (HTTP 127.0.0.1:47822) packages/daemon 
                                           └─ página de revisão (127.0.0.1)
 ```
 
-- O Chrome roda no **Windows**, num **perfil dedicado** só para o Instagram, com a aba numa janela própria e não minimizada (aba em segundo plano tem timers esticados e não redesenha). O daemon e o MCP rodam no **WSL2**, alcançados por `127.0.0.1` (localhost forwarding).
+- O Chrome roda no **Windows**, num **Chrome próprio** só para o Instagram (sessão 1.8: `--user-data-dir` em `%LOCALAPPDATA%\Insta\Chrome`, aberto por `pnpm chrome` com `--disable-backgrounding-occluded-windows`), com a aba sozinha numa janela não minimizada. Coberta por outras janelas ela segue visível; minimizada, ou numa aba que não é a ativa, tem timers esticados e não redesenha. O daemon e o MCP rodam no **WSL2**, alcançados por `127.0.0.1` (localhost forwarding).
 - Node 24, pnpm, TypeScript strict, ESM, vitest, esbuild. Mesma segurança de ponte do Zap: só 127.0.0.1, token de 32 bytes em `~/.config/insta/token` (600), WebSocket só da origem da extensão (id fixo pela `key` do manifest), `/rpc` recusa header `Origin`, confere `Host`, compara o token em tempo constante.
 
 ## Pacotes
@@ -23,7 +23,7 @@ Claude Code ⇄ (stdio) packages/mcp ⇄ (HTTP 127.0.0.1:47822) packages/daemon 
 3. **Daemon com estado em vez de bridge fina.** Raspar 500 curtidas ou enviar uma campanha leva de minutos a dias, além do timeout de uma chamada. O daemon roda **jobs** (a tool começa e devolve um id; `get_job` mostra progresso e resumo), guarda tudo em SQLite e agenda os envios.
 4. **Respostas compactas.** As tools devolvem contagens, amostras e ids; a lista completa fica no banco e em arquivo. Parâmetro `fields` escolhe os campos. A convenção (padrões, tetos, aviso de não confiável) e todas as tools: [tools.md](tools.md).
 5. **Revisão numa página local**, não no painel da extensão: aprovar dezenas de mensagens precisa de espaço e da ficha de cada lead ao lado.
-6. **Perfil dedicado do Chrome**, separado do Zap e do uso pessoal.
+6. **Chrome próprio** (outro `--user-data-dir`), separado do Chrome do Zap e do uso pessoal: o Chrome do Zap usa a mesma opção de janela coberta.
 
 ## Ritmo e proteção (valores iniciais, em `config.json`)
 Meta não publica limites; os números abaixo são conservadores e serão ajustados pelo uso real (registrar em `docs/aprendizados.md`).

@@ -187,20 +187,20 @@ Sem o daemon no ar, a tool responde `DAEMON_DOWN` (rode `pnpm -r build` e `pnpm 
 </details>
 
 <details open>
-<summary><b>3. Crie um perfil dedicado do Chrome e carregue a extensão</b></summary>
+<summary><b>3. Abra o Chrome do insta-scrapper e carregue a extensão</b></summary>
 
-A extensão roda num perfil do Chrome só para o Instagram, separado do seu uso pessoal. A aba do Instagram fica numa janela própria e não minimizada: em segundo plano o Chrome estica os timers e não redesenha a página.
+A extensão roda num **Chrome só dela**: um perfil separado (`--user-data-dir` em `%LOCALAPPDATA%\Insta\Chrome`) só com o Instagram e esta extensão, aberto com `--disable-backgrounding-occluded-windows` para uma janela coberta por outras continuar contando como visível. O seu Chrome de todo dia (e o Chrome do Zap, se você usa) não muda. Deixe a aba do Instagram sozinha na janela e **sem minimizar**: janela minimizada, ou uma aba que não é a ativa, ainda estica os timers e não redesenha a página.
 
-1. **Crie o perfil.** No Chrome do Windows, clique no ícone de perfil (canto superior direito) > *Adicionar* > *Continuar sem uma conta*, dê um nome (por exemplo `Instagram`) e, se quiser, um atalho na área de trabalho. Use esse perfil só para o Instagram.
+1. **Abra.** No WSL, `pnpm chrome` (roda o `scripts/insta-chrome.ps1` no Windows; não abre uma segunda aba quando o `ig_status` já mostra uma, `--force` abre mesmo assim). `pnpm chrome -Shortcut` põe o atalho "Insta Scrapper (Instagram)" na área de trabalho.
 2. **Copie a extensão para o Windows** (outro terminal do WSL, com o daemon no ar):
    ```bash
    pnpm --filter @insta/extension deploy:win   # copia para %USERPROFILE%\insta-extension
    ```
    Outro destino com `INSTA_WIN_DEST`. Na primeira vez a extensão ainda não está carregada, então o script avisa para carregá-la em `chrome://extensions`: é o passo seguinte.
-3. **Carregue a extensão no perfil dedicado.** Nesse perfil, abra `chrome://extensions`, ligue o *Modo do desenvolvedor* (canto superior direito), clique em *Carregar sem compactação* e escolha a pasta `%USERPROFILE%\insta-extension` (digite esse caminho na barra de endereço do seletor de pasta).
+3. **Carregue a extensão no Chrome do insta-scrapper.** Digite `chrome://extensions` na barra de endereço (o Chrome não abre páginas `chrome://` pela linha de comando), ligue o *Modo do desenvolvedor* (canto superior direito), clique em *Carregar sem compactação* e escolha a pasta `%USERPROFILE%\insta-extension` (digite esse caminho na barra de endereço do seletor de pasta).
 4. **Confira o id.** O cartão da extensão *Insta Scrapper* deve mostrar o id `kkekjinibhggehkenfabpplmfnimogon` (fixo pela chave pública do manifest). Outro id = o daemon recusa a conexão.
-5. **Cole o token e a porta.** No cartão da extensão: *Detalhes* > *Opções da extensão*. Mostre o token no WSL com `cat ~/.config/insta/token`, copie-o, cole no campo *Token do daemon*, confira a porta (`47822`, ou a do `INSTA_PORT`) e clique em *Salvar*. O status da página deve mudar para *conectado ao daemon*.
-6. **Abra o Instagram numa janela própria.** No perfil dedicado, abra uma janela nova com https://www.instagram.com, maximizada ou ao menos não minimizada, com a aba do Instagram como aba ativa.
+5. **Cole o token e a porta.** No cartão da extensão: *Detalhes* > *Opções da extensão*. Mostre o token no WSL com `cat ~/.config/insta/token` (ou copie-o para a área de transferência do Windows com `clip.exe < ~/.config/insta/token`), cole no campo *Token do daemon*, confira a porta (`47822`, ou a do `INSTA_PORT`) e clique em *Salvar*. O status da página deve mudar para *conectado ao daemon*.
+6. **Deixe a extensão só aqui.** Tire-a de qualquer perfil do seu Chrome de todo dia, e tire as outras extensões deste (o Windows pode pôr algumas em todos os perfis): o daemon aceita uma extensão por vez. Nunca controle este Chrome com Playwright, Claude in Chrome ou outras ferramentas que usam o depurador.
 7. **Faça login** com a conta que você escolher. A escolha da conta é sua.
 
 Depois de mudar o código da extensão: `pnpm --filter @insta/extension deploy:win` copia e pede à extensão que se recarregue sozinha (as abas do Instagram abertas recebem o content script novo sem recarregar a página). Com o daemon parado ou a extensão desconectada, a recarga fica pendente e acontece sozinha quando ela conectar ao daemon. Uma extensão de protocolo mais velho também é recarregada pelo daemon (no máximo uma vez a cada 10 minutos, ou na hora depois de um deploy novo). Só a primeira instalação precisa de `chrome://extensions`.
@@ -243,7 +243,7 @@ O padrão é `INSTA_PROBE_DIR` ou a pasta temporária do sistema (`/tmp/insta-ne
 - **`NO_TOKEN`**: o daemon nunca rodou nesta máquina. Rode `pnpm daemon` uma vez.
 - **`extensionConnected: false`**: a extensão não está carregada no perfil, o token não foi salvo nas opções, ou a porta é outra. Veja o status na página de opções da extensão.
 - **Opções dizem "token recusado"**: o token colado não é o de `~/.config/insta/token` (ou a pasta mudou). Cole de novo e salve: com token recusado a extensão para de tentar até você salvar as opções.
-- **Opções dizem "outra instância assumiu a conexão"**: a extensão está carregada em dois perfis (ou dois Chromes). Deixe só no perfil dedicado; ela tenta de novo em 5 minutos ou ao salvar as opções.
+- **Opções dizem "outra instância assumiu a conexão"**: a extensão está carregada em dois perfis (ou dois Chromes). Deixe só no Chrome do insta-scrapper; ela tenta de novo em 5 minutos ou ao salvar as opções.
 - **`NO_IG_TAB`**: não há aba de https://www.instagram.com aberta no perfil onde a extensão está.
 - **`CONTENT_SCRIPT_UNAVAILABLE`**: a aba não respondeu (aberta antes da extensão, ou congelada). Recarregue a aba (F5).
 - **`visible: false`**: a aba do Instagram não é a ativa, a janela está minimizada ou a página está em segundo plano. Deixe-a numa janela própria, à vista.
