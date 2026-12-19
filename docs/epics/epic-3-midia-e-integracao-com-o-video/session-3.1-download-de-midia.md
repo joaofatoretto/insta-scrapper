@@ -23,7 +23,8 @@ O video-script precisa do vídeo com áudio, das imagens do carrossel e da capa.
 - ffmpeg no WSL; registrar quando faltar áudio.
 ### T2 — Downloader
 - 2 downloads simultâneos no máximo; o CDN não recebe cookie nem cabeçalho da conta (não conta no governador nem arrisca a conta).
-- URLs do CDN expiram (parâmetro `oe`, hexa, epoch em s): conferir antes de baixar. Expirada (ou 403) num lote de um criador = reler o criador inteiro com um job `posts` (uma visita ao perfil e rolagens, atualiza todas as URLs de uma vez), **nunca** um `get_post` por post; `get_post` só para posts avulsos.
+- URLs do CDN expiram (parâmetro `oe`, hexa, epoch em s; visto no banco em 19/12/2026: vídeo ~32–36 h depois da leitura, imagem ~4,4 dias): conferir antes de baixar. Por isso o download vem **logo depois** da leitura do criador (no mesmo pedido), e a releitura é exceção.
+- Releitura só do que venceu e ainda não foi baixado (o que já está na pasta nunca precisa de URL de novo): um job `posts` do criador que para ao passar do mais velho vencido (pk), não a lista inteira; no máximo uma releitura por criador por pedido; se ainda falhar, o post vai para os falhos com o motivo. **Nunca** um `get_post` por post; `get_post` só para posts avulsos.
 - Caso principal (decisão do usuário em 19/12/2026): ~200 posts de vários criadores. Fluxo: `list_posts` de cada criador (metadados e URLs no banco, ~6 a 8 min por criador pelo governador) → `download_media` por criador ou pelo job do `list_posts` (só o CDN, sem a conta) → reler só os criadores com URLs vencidas.
 ### T3 — Pasta e dedupe
 - Pasta configurável (padrão fora do repo).
