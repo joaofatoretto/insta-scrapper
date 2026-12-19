@@ -68,6 +68,17 @@ export const ErrorCode = {
    * restrição de idade, a página demorou ou outro motivo: não observado). Transitório: get_post tenta de novo no próximo pedido.
    */
   POST_UNAVAILABLE: 'POST_UNAVAILABLE',
+  // Chamada direta (sessão 2.6)
+  /**
+   * A página não fez, neste documento e há menos de DIRECT_TEMPLATE_MAX_AGE_MS, o pedido que a chamada direta refaria (o
+   * modelo): nada foi chamado e nenhuma licença foi gasta. Quem chama volta para a leitura pela tela.
+   */
+  NO_TEMPLATE: 'NO_TEMPLATE',
+  /**
+   * A chamada direta voltou inútil mas sem sinal de bloqueio (400, 404, 5xx, JSON de erro, formato inesperado, corpo grande
+   * demais): nenhuma nova tentativa automática; quem chama volta para a leitura pela tela.
+   */
+  DIRECT_CALL_FAILED: 'DIRECT_CALL_FAILED',
   // Ponte daemon ⇄ extensão
   TIMEOUT: 'TIMEOUT',
   EXTENSION_NOT_CONNECTED: 'EXTENSION_NOT_CONNECTED',

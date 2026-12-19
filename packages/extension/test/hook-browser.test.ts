@@ -182,6 +182,62 @@ const SPY = String.raw`(() => {
   };
 })();`;
 
+// Chamada direta (sessão 2.6): a página faz os pedidos que viram modelo (um XHR assíncrono de GraphQL e o dos comentários) e um
+// XHR síncrono com um cabeçalho a mais (não pode virar modelo). Antes disso põe wrappers em open/setRequestHeader/send (depois
+// do hook, como qualquer script da página) e espiões em intrínsecos e Object.prototype para tentar ler valores de cabeçalho,
+// o corpo do pedido ou o nonce. Tokens inventados.
+const DIRECT_PAGE = String.raw`
+(() => {
+  const log = { calls: [], leaked: [] };
+  let busy = false;
+  let done = false;
+  const note = (v) => {
+    if (busy || done) return;
+    busy = true;
+    try { log.leaked.push(typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) {} finally { busy = false; }
+  };
+  for (const k of ['open', 'setRequestHeader', 'send']) {
+    const f = XMLHttpRequest.prototype[k];
+    XMLHttpRequest.prototype[k] = function (...a) { if (!done) log.calls.push(k); return f.apply(this, a); };
+  }
+  const exec0 = RegExp.prototype.exec;
+  RegExp.prototype.exec = function (s) { note(String(s)); return exec0.call(this, s); };
+  const json0 = { parse: JSON.parse, stringify: JSON.stringify };
+  JSON.parse = function (s, r) { note(s); return json0.parse(s, r); };
+  JSON.stringify = function (v, r, sp) { const out = json0.stringify(v, r, sp); note(out); return out; };
+  for (const k of ['startsWith', 'endsWith', 'toLowerCase', 'toUpperCase', 'trimStart', 'indexOf', 'slice', 'split']) {
+    const f = String.prototype[k];
+    String.prototype[k] = function (...a) { note(String(this)); for (const x of a) if (typeof x === 'string') note(x); return f.apply(this, a); };
+  }
+  const iter0 = Array.prototype[Symbol.iterator];
+  Array.prototype[Symbol.iterator] = function () { note(this); return iter0.call(this); };
+  for (const k of ['detail', 'toJSON', 'nonce', 'target', 'kind', 'op', 'ready', 'once', 'headers', 'body']) {
+    Object.defineProperty(Object.prototype, k, { configurable: true, get() { note(this); return undefined; } });
+  }
+  const H = [['X-FB-Friendly-Name', 'PolarisPostActionLoadPostQueryShortcodeQuery'], ['X-CSRFToken', 'SEGREDO_CSRF_INVENTADO'],
+    ['X-IG-App-ID', '1000000000000001'], ['X-FB-LSD', 'SEGREDO_LSD_INVENTADO'], ['Content-Type', 'application/x-www-form-urlencoded']];
+  const body = 'av=17841400000000001&__req=1a&fb_dtsg=SEGREDO_DTSG_INVENTADO&lsd=SEGREDO_LSD_INVENTADO'
+    + '&fb_api_req_friendly_name=PolarisPostActionLoadPostQueryShortcodeQuery'
+    + '&variables=' + encodeURIComponent(json0.stringify({ shortcode: 'EXEMPLO01', fetch_tagged_user_count: null })) + '&doc_id=1000000000000002';
+  const xhr = (method, url, headers, b, sync) => new Promise((resolve) => {
+    const x = new XMLHttpRequest();
+    x.addEventListener('loadend', () => resolve(x.status));
+    x.open(method, url, !sync);
+    for (const [k, v] of headers) x.setRequestHeader(k, v);
+    x.send(b);
+    if (sync) resolve(x.status);
+  });
+  window.__setupDirect = async () => {
+    const a = await xhr('POST', '/api/graphql', H, body, false);
+    const s = await xhr('POST', '/api/graphql', [...H, ['X-Sincrono', 'SEGREDO_SINCRONO']], body.replace('EXEMPLO01', 'SINCRONO1'), true);
+    const c = await xhr('GET', '/api/v1/media/3000000000000000001_1000000001/comments/?can_support_threading=true&permalink_enabled=false',
+      [['X-CSRFToken', 'SEGREDO_CSRF_INVENTADO'], ['X-IG-WWW-Claim', 'SEGREDO_CLAIM_INVENTADO']], null, false);
+    return { statuses: [a, s, c], calls: log.calls.length };
+  };
+  window.__reportDirect = () => { done = true; return { calls: log.calls.length, leaked: log.leaked.map(String), resources: performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname) }; };
+})();
+`;
+
 /** Cliente CDP mínimo sobre o WebSocket do Node. */
 class Cdp {
   #id = 0;
@@ -225,6 +281,7 @@ let chrome: ChildProcess | undefined;
 let profile = '';
 let cdp: Cdp | undefined;
 let hookSrc = '';
+const directSeen: { method: string; url: string; headers: [string, string][]; body: string }[] = [];
 let contentSrc = '';
 
 async function bundle(contents: string): Promise<string> {
@@ -262,6 +319,18 @@ describe.skipIf(!CHROME)('hook num Chromium de verdade (página local em 127.0.0
         if (path === '/api/v1/missing') return send(404, 'application/json', '{"erro":"inventado"}');
         if (path === '/api/v1/big') return send(200, 'application/json', 'a'.repeat(5_000));
         if (path === '/api/v1/fail') return void req.socket.destroy();
+        if (path === '/direct.html') return send(200, 'text/html; charset=utf-8', '<!doctype html><html><head><script src="/direct.js"></script></head><body>página inventada</body></html>');
+        if (path === '/direct.js') return send(200, 'text/javascript; charset=utf-8', DIRECT_PAGE);
+        if (path !== undefined && (path === '/api/graphql' || path.startsWith('/api/v1/media/'))) {
+          const pairs: [string, string][] = [];
+          for (let i = 0; i < req.rawHeaders.length; i += 2) pairs.push([req.rawHeaders[i]!.toLowerCase(), req.rawHeaders[i + 1]!]);
+          directSeen.push({ method: req.method ?? '', url: req.url ?? '', headers: pairs, body });
+          if (path === '/api/graphql') {
+            const sc = (JSON.parse(new URLSearchParams(body).get('variables') ?? '{}') as { shortcode?: string }).shortcode ?? '';
+            return send(200, 'application/json; charset=utf-8', JSON.stringify({ data: { item: { code: sc } }, status: 'ok' }));
+          }
+          return send(200, 'application/json', JSON.stringify({ comments: [], media: path.split('/')[4], status: 'ok' }));
+        }
         if (path === '/favicon.ico') return send(404, 'text/plain', '');
         return send(404, 'text/plain', 'não');
       });
@@ -273,14 +342,20 @@ describe.skipIf(!CHROME)('hook num Chromium de verdade (página local em 127.0.0
       "import { startHookChannel } from './src/net-channel';\n" +
         "import { installNetHook } from './src/net-hook';\n" +
         'const ch = startHookChannel(window);\n' +
-        'installNetHook(window, { origin: location.origin, onResponse: ch.send, onSkipped: ch.skipped, maxBodyChars: 3000 });\n',
+        'const h = installNetHook(window, { origin: location.origin, onResponse: ch.send, onSkipped: ch.skipped, maxBodyChars: 3000 });\n' +
+        'ch.setDirect(h.direct);\n',
     );
     contentSrc = await bundle(
       "import { startContentChannel } from './src/net-channel';\n" +
+        "import { DirectClient } from './src/content-direct';\n" +
         'const got = []; const stats = { skipped: 0, invalid: 0, tooLarge: 0 };\n' +
-        "startContentChannel(window, { nonce: '" + NONCE + "', origin: location.origin, onResponse: (r) => got.push(r)," +
-        ' onSkipped: (n) => (stats.skipped += n), onInvalid: () => stats.invalid++, onTooLarge: () => stats.tooLarge++ });\n' +
-        'globalThis.__probeContent = { got, stats };\n',
+        'let channel;\n' +
+        'const direct = new DirectClient((req) => channel.sendDirect(req));\n' +
+        "channel = startContentChannel(window, { nonce: '" + NONCE + "', origin: location.origin, onResponse: (r) => got.push(r)," +
+        ' onSkipped: (n) => (stats.skipped += n), onInvalid: () => stats.invalid++, onTooLarge: () => stats.tooLarge++,' +
+        ' onDirect: (r) => direct.onReply(r) });\n' +
+        'globalThis.__probeContent = { got, stats };\n' +
+        'globalThis.__direct = direct;\n',
     );
 
     profile = mkdtempSync(join(tmpdir(), 'insta-chrome-test-'));
@@ -450,5 +525,71 @@ describe.skipIf(!CHROME)('hook num Chromium de verdade (página local em 127.0.0
     );
     expect(got.every((g) => g.body === DATA)).toBe(true);
     expect(out.content!.stats).toEqual({ skipped: 0, invalid: 0, tooLarge: 0 });
+  }, 60_000);
+
+  it('chamada direta: o pedido refeito é o da página com só o alvo trocado; a página não vê valores, nonce nem o pedido nos wrappers dela', async () => {
+    const c = cdp!;
+    directSeen.length = 0;
+    const { targetId } = await c.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
+    const contexts: { id: number; name: string }[] = [];
+    let loaded!: () => void;
+    const load = new Promise<void>((r) => (loaded = r));
+    const off = c.on((m) => {
+      if (m.sessionId !== sessionId) return;
+      if (m.method === 'Runtime.executionContextCreated') contexts.push(m.params.context);
+      if (m.method === 'Page.loadEventFired') loaded();
+    });
+    try {
+      await c.send('Page.enable', {}, sessionId);
+      await c.send('Runtime.enable', {}, sessionId);
+      await c.send('Page.addScriptToEvaluateOnNewDocument', { source: hookSrc }, sessionId);
+      await c.send('Page.addScriptToEvaluateOnNewDocument', { source: contentSrc, worldName: WORLD }, sessionId);
+      await c.send('Page.navigate', { url: base + '/direct.html' }, sessionId);
+      await load;
+      const evalIn = async (expression: string, contextId?: number) => {
+        const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) }, sessionId);
+        if (r.exceptionDetails) throw new Error('lançou: ' + JSON.stringify(r.exceptionDetails).slice(0, 800));
+        return r.result.value;
+      };
+      const setup = await evalIn('window.__setupDirect()');
+      expect(setup.statuses).toEqual([200, 200, 200]);
+      const ctx = contexts.filter((x) => x.name === WORLD).at(-1)!.id;
+      const post = await evalIn("globalThis.__direct.go('post_shortcode', 'OUTRO_02-x')", ctx);
+      const comments = await evalIn("globalThis.__direct.go('media_comments', '3000000000000000009_1000000009')", ctx);
+      const report = await evalIn('window.__reportDirect()');
+
+      expect(post).toEqual({
+        status: 200, finalPath: '/api/graphql', sameOrigin: true, contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({ data: { item: { code: 'OUTRO_02-x' } }, status: 'ok' }),
+      });
+      expect(comments).toMatchObject({ status: 200, finalPath: '/api/v1/media/3000000000000000009_1000000009/comments/', sameOrigin: true });
+      // Servidor: 3 pedidos da página e 2 refeitos.
+      expect(directSeen).toHaveLength(5);
+      const [tpl, sync, ctpl, replay, creplay] = directSeen as Required<typeof directSeen>;
+      const noLen = (h: [string, string][]) => h.filter(([k]) => k !== 'content-length');
+      expect(noLen(replay!.headers)).toEqual(noLen(tpl!.headers));
+      expect(sync!.headers.some(([k]) => k === 'x-sincrono')).toBe(true);
+      // O XHR síncrono (com um cabeçalho a mais) não virou modelo.
+      expect(replay!.headers.some(([k]) => k === 'x-sincrono')).toBe(false);
+      expect(replay!.url).toBe(tpl!.url);
+      expect(replay!.body).toBe(tpl!.body.replace('EXEMPLO01', 'OUTRO_02-x'));
+      expect(creplay!.url).toBe('/api/v1/media/3000000000000000009_1000000009/comments/?can_support_threading=true&permalink_enabled=false');
+      expect(creplay!.headers).toEqual(ctpl!.headers);
+      // Os wrappers da página (postos depois do hook) não viram os pedidos refeitos.
+      expect(report.calls).toBe(setup.calls);
+      // O que a página leu pelos intrínsecos e getters trocados: nunca o alvo da chamada nem o nonce (os valores dos pedidos
+      // dela ela mesma escreveu, mas o hook não os passa por nada dela).
+      expect(report.leaked.length).toBeGreaterThan(0);
+      const leaked = (report.leaked as string[]).join('\n');
+      expect(leaked).not.toContain('OUTRO_02-x');
+      expect(leaked).not.toContain('3000000000000000009');
+      expect(leaked).not.toContain(NONCE);
+      // Limite conhecido (documentado no net-hook.ts): a Resource Timing da página lista o pedido refeito.
+      expect((report.resources as string[]).filter((p) => p === '/api/graphql').length).toBe(3);
+    } finally {
+      off();
+      await c.send('Target.closeTarget', { targetId });
+    }
   }, 60_000);
 });

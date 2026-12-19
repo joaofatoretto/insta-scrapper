@@ -1,4 +1,6 @@
 import {
+  DIRECT_CALL_MARGIN_MS, DIRECT_CALL_MAX_PACING_MS, DIRECT_CALL_TIMEOUT_MS, classifyDirectResponse, directCallParamsSchema,
+  directCallResultSchema, directStatusResultSchema,
   ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_MAX_PACING_MS, breakerResetParamsSchema, detectBlockInResponse,
   detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
   navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
@@ -7,6 +9,7 @@ import {
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
 import type {
+  BlockCode, DirectCallParams, DirectCallResult,
   BreakerResetResult, BreakerStatusResult, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
 } from '@insta/shared';
 import type { z } from 'zod';
@@ -32,7 +35,7 @@ export interface MethodContext {
   jobs: JobQueue;
   /**
    * Só nas chamadas de um job: aborta quando o job é cancelado ou pausado. O navigate e o scroll o passam ao governor.acquire, para
-   * soltar a espera da pausa humana. Pelo /rpc não há signal (nada muda).
+   * soltar a espera da pausa humana (também search_type e direct_call). Pelo /rpc não há signal (nada muda).
    */
   signal?: AbortSignal;
   /** Só nas chamadas de um job: o id dele, para a auditoria ligar as ações ao job. */
@@ -257,6 +260,120 @@ const searchType: MethodHandler = async (params, ctx) => {
   }
 };
 
+/** Prazo de direct_status (não toca no Instagram: a extensão só pergunta ao hook da página se há modelo). */
+export const DIRECT_STATUS_TIMEOUT_MS = 10_000;
+
+/** Resultado ok de direct_call para quem chama (o job 'post'): o corpo é conteúdo do Instagram e nunca vai para log. */
+export interface DirectCallOk {
+  kind: DirectCallParams['kind'];
+  status: 200;
+  body: string;
+}
+
+/**
+ * Há modelo vivo para o kind? Pergunta direct_status à extensão; erro (extensão anterior à 2.6 = UNKNOWN_METHOD, TIMEOUT,
+ * desconexão) ou resposta fora do formato contam como não.
+ */
+async function directReady(ctx: MethodContext, kind: DirectCallParams['kind']): Promise<boolean> {
+  try {
+    const res = await ctx.extension.request(Method.direct_status, {}, DIRECT_STATUS_TIMEOUT_MS);
+    if (!res.ok) return false;
+    const r = directStatusResultSchema.safeParse(res.result);
+    return r.success && r.data.ready[kind] === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Sinal de bloqueio numa chamada direta: abre o disjuntor na hora (origem network) e responde BLOCKED, sem nova tentativa. */
+function directBlocked(ctx: MethodContext, code: BlockCode): RpcResponse {
+  let closesAt: number | null = null;
+  try {
+    closesAt = ctx.breaker.trip({ code, source: 'network' }).closesAt;
+  } catch {
+    // Breaker.trip não lança; por garantia, a resposta é BLOCKED de qualquer jeito.
+  }
+  return rpcErr(ErrorCode.BLOCKED, 'Sinal de bloqueio na chamada direta (' + code + '): disjuntor aberto, nenhuma nova tentativa.', closesAt !== null ? { retryAt: closesAt } : {});
+}
+
+/**
+ * direct_call (sessão 2.6): a aba refaz, de dentro da página, um pedido que a página mesma fez (o modelo); só o alvo muda.
+ * Sem método MCP: quem usa é o job 'post'. Nesta ordem:
+ * 1) params (kind e alvo); sem extensão = EXTENSION_NOT_CONNECTED; disjuntor aberto = BLOCKED sem tocar na extensão;
+ * 2) direct_status: sem modelo vivo para o kind (ou extensão anterior à 2.6, ou erro) = NO_TEMPLATE, sem gastar licença (o
+ *    modelo ainda pode vencer durante a pausa humana: aí a licença fica gasta e a extensão responde NO_TEMPLATE sem chamar);
+ * 3) licença direct_call do governador (o alvo auditado é o kind, nunca o shortcode nem o id; espera a pausa humana até
+ *    DIRECT_CALL_MAX_PACING_MS; page_view e direct_call somam nos tetos de page_view);
+ * 4) encaminha com prazo DIRECT_CALL_TIMEOUT_MS + 4 x DIRECT_CALL_MARGIN_MS e valida o resultado;
+ * 5) blocked = disjuntor aberto na hora e BLOCKED; ok = o corpo é conferido de novo aqui (classifyDirectResponse) e, com sinal,
+ *    também abre o disjuntor; failed com status 0 (o pedido saiu e não voltou) = TIMEOUT; outro failed = DIRECT_CALL_FAILED.
+ *    Nunca uma nova tentativa automática;
+ * 6) a licença é sempre completada (auditoria), com o resultado.
+ * O corpo devolvido (ok) é conteúdo do Instagram: nunca vai para log nem auditoria.
+ */
+const directCall: MethodHandler = async (params, ctx) => {
+  const p = parseParams(directCallParamsSchema, params);
+  if (!p.ok) return p.error;
+  if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  const b = ctx.breaker.status();
+  if (b.open) return rpcErr(ErrorCode.BLOCKED, 'Disjuntor aberto (' + b.code + '): nenhuma chamada direta até ' + new Date(b.closesAt).toISOString() + '.', { retryAt: b.closesAt });
+  const { kind } = p.data;
+  if (!(await directReady(ctx, kind))) {
+    return rpcErr(ErrorCode.NO_TEMPLATE, 'A página ainda não fez o pedido que a chamada direta refaria: nada foi chamado.');
+  }
+  const grant = await ctx.governor.acquire('direct_call', {
+    target: kind,
+    maxWaitMs: DIRECT_CALL_MAX_PACING_MS,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
+  });
+  if (!grant.ok) return denialResponse(grant);
+  let res: RpcResponse | undefined;
+  try {
+    // Folga maior que o pior caso da extensão (escolha da aba, status, prazo do hook, guarda local): o daemon não desiste antes de
+    // a página responder (revisão da sessão 2.6).
+    const fwd = await ctx.extension.request(Method.direct_call, p.data, DIRECT_CALL_TIMEOUT_MS + 4 * DIRECT_CALL_MARGIN_MS);
+    if (!fwd.ok) {
+      res = fwd;
+      return res;
+    }
+    const r = directCallResultSchema.safeParse(fwd.result);
+    if (!r.success || r.data.kind !== kind) {
+      res = rpcErr(ErrorCode.INVALID_RESPONSE, 'A extensão respondeu fora do formato.');
+      return res;
+    }
+    const out: DirectCallResult = r.data;
+    if (out.outcome === 'blocked') {
+      res = directBlocked(ctx, out.block);
+      return res;
+    }
+    if (out.outcome === 'failed' && out.status === 0) {
+      // O pedido saiu e não voltou (rede, redirecionamento para outra origem): resultado desconhecido. Quem chama não insiste.
+      res = rpcErr(ErrorCode.TIMEOUT, 'A chamada direta saiu e não teve resposta legível (status 0): resultado desconhecido, nenhuma nova tentativa.');
+      return res;
+    }
+    if (out.outcome === 'failed') {
+      res = rpcErr(ErrorCode.DIRECT_CALL_FAILED, 'A chamada direta voltou sem dados úteis (status ' + out.status + ', ' + out.reason + '): volte para a leitura pela tela.');
+      return res;
+    }
+    // Conferência do daemon: o mesmo classificador sobre o corpo (lado seguro mesmo se a extensão errar).
+    const verdict = classifyDirectResponse({ status: 200, finalPath: null, sameOrigin: true, contentType: 'application/json', body: out.body });
+    if (verdict.outcome === 'blocked') {
+      res = directBlocked(ctx, verdict.block);
+      return res;
+    }
+    if (verdict.outcome === 'failed') {
+      res = rpcErr(ErrorCode.DIRECT_CALL_FAILED, 'A chamada direta voltou sem dados úteis (' + verdict.reason + '): volte para a leitura pela tela.');
+      return res;
+    }
+    const result: DirectCallOk = { kind, status: 200, body: out.body };
+    res = rpcOk(result);
+    return res;
+  } finally {
+    ctx.governor.complete(grant, res ? outcomeOf(res) : ErrorCode.INTERNAL);
+  }
+};
+
 /** limits: uso e o que falta de cada orçamento, horário ativo, descanso e disjuntor (tool ig_limits). Só números e códigos. */
 const limits: MethodHandler = (params, ctx) => {
   const p = parseParams(noParamsSchema, params);
@@ -310,6 +427,13 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     .register(Method.scroll, scroll)
     // Digitação na busca (sessão 2.4): sem tool MCP; quem usa é o job de busca.
     .register(Method.search_type, searchType)
+    // Chamada direta (sessão 2.6): sem tool MCP; quem usa é o job 'post'. direct_status só pergunta (nada toca no Instagram).
+    .register(Method.direct_status, forwardToExtension(Method.direct_status, {
+      paramsSchema: noParamsSchema,
+      resultSchema: directStatusResultSchema,
+      timeoutMs: DIRECT_STATUS_TIMEOUT_MS,
+    }))
+    .register(Method.direct_call, directCall)
     // Governador e disjuntor (sessão 1.4): limits alimenta a tool ig_limits; breaker_reset é só da CLI do usuário.
     .register(Method.limits, limits)
     .register(Method.breaker_status, breakerStatus)

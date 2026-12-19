@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DIRECT_CALL_KINDS, DIRECT_MEDIA_ID_PATTERN, IG_SHORTCODE_PATTERN, NET_FIELD_NAME_PATTERN, NET_HEADER_NAME_PATTERN, NET_REQUEST_NAMES_MAX,
   NAVIGATE_MAX_TIMEOUT_MS, SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_TARGETS, SEARCH_QUERY_FORBIDDEN, SEARCH_QUERY_MAX_CHARS,
   SEARCH_TYPE_MAX_TIMEOUT_MS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
@@ -35,6 +36,17 @@ export const Method = {
    * abrir resultado; a página busca sozinha a cada tecla (sem tool MCP; sessão 2.4).
    */
   search_type: 'search_type',
+  /**
+   * Quais pedidos a chamada direta pode refazer agora (há modelo vivo da página neste documento); não toca no Instagram nem
+   * gasta licença (encaminhado; sem tool MCP; sessão 2.6).
+   */
+  direct_status: 'direct_status',
+  /**
+   * Chamada direta (sessão 2.6): a aba refaz, de dentro da página, um pedido que a página mesma fez (mesmos cabeçalhos e
+   * corpo; só o alvo muda). Licença direct_call do governador e da guarda local; resposta suspeita abre o disjuntor na hora.
+   * Sem tool MCP: quem usa é o job 'post'.
+   */
+  direct_call: 'direct_call',
   /** Estado do disjuntor (resolvido pelo daemon; usado pela CLI pnpm breaker). */
   breaker_status: 'breaker_status',
   /**
@@ -164,6 +176,17 @@ export const netKindSchema = z.enum(NET_ENTRY_KINDS);
 const pageIdSchema = z.string().regex(PAGE_ID_PATTERN);
 const seqSchema = z.number().int().nonnegative();
 
+/**
+ * Só os NOMES do que a página pôs no pedido (sessão 2.6, T1): cabeçalhos (minúsculas, ordenados), campos do corpo urlencoded e
+ * chaves de primeiro nível de variables (GraphQL), na ordem em que vieram. Nunca valores.
+ */
+export const netRequestNamesSchema = z.object({
+  headers: z.array(z.string().regex(NET_HEADER_NAME_PATTERN)).max(NET_REQUEST_NAMES_MAX),
+  fields: z.array(z.string().regex(NET_FIELD_NAME_PATTERN)).max(NET_REQUEST_NAMES_MAX).optional(),
+  variables: z.array(z.string().regex(NET_FIELD_NAME_PATTERN)).max(NET_REQUEST_NAMES_MAX).optional(),
+}).strict();
+export type NetRequestNames = z.infer<typeof netRequestNamesSchema>;
+
 /** Uma resposta capturada. seq cresce a cada entrada guardada na página (pageId); body é o texto da resposta. */
 export const netEntrySchema = z.object({
   seq: z.number().int().positive(),
@@ -177,6 +200,8 @@ export const netEntrySchema = z.object({
   startedAt: z.number().int().nonnegative(),
   endedAt: z.number().int().nonnegative(),
   body: z.string().max(CAPTURE_MAX_BODY_CHARS),
+  /** Nomes do pedido (sessão 2.6; só rede: fetch e xhr). Ausente = entrada embutida ou extensão anterior à 2.6. */
+  request: netRequestNamesSchema.optional(),
 }).refine((e) => e.endedAt >= e.startedAt, 'endedAt antes de startedAt');
 export type NetEntry = z.infer<typeof netEntrySchema>;
 
@@ -390,6 +415,41 @@ export const searchTypeResultSchema = z.object({
   diag: searchTypeDiagSchema.optional(),
 });
 export type SearchTypeResult = z.infer<typeof searchTypeResultSchema>;
+
+// Chamada direta (sessão 2.6) -----------------------------------------------------------------------------------------
+
+export const directCallKindSchema = z.enum(DIRECT_CALL_KINDS);
+
+/**
+ * direct_status: quais pedidos têm modelo vivo agora. reasons (opcional, só códigos: ok, none, expired, nonce_varies,
+ * nonce_unseen, rejected_<motivo>, no_hook, not_logged_in, blocked): por que cada um está ou não pronto, para diagnóstico.
+ */
+export const directStatusResultSchema = z.object({
+  ready: z.object(Object.fromEntries(DIRECT_CALL_KINDS.map((k) => [k, z.boolean()])) as Record<(typeof DIRECT_CALL_KINDS)[number], z.ZodBoolean>),
+  reasons: z.record(z.string().regex(/^[a-z_]{1,32}$/), z.string().regex(/^[a-z_]{1,48}$/)).optional().catch(undefined),
+});
+export type DirectStatusResult = z.infer<typeof directStatusResultSchema>;
+
+/** direct_call: o pedido e o alvo (post_shortcode: shortcode; media_comments: id do post <pk>_<dono> ou pk). */
+export const directCallParamsSchema = z
+  .object({ kind: directCallKindSchema, target: z.string().max(80) })
+  .strict()
+  .refine((p) => (p.kind === 'post_shortcode' ? IG_SHORTCODE_PATTERN : DIRECT_MEDIA_ID_PATTERN).test(p.target), 'alvo inválido para o kind');
+export type DirectCallParams = z.infer<typeof directCallParamsSchema>;
+
+/**
+ * direct_call, resultado da extensão: outcome ok (status 200 e o corpo JSON: conteúdo do Instagram, nunca para log), blocked
+ * (o sinal; a extensão já ligou o bloqueio local e o daemon abre o disjuntor) ou failed (motivo, sem corpo). Recusas antes de
+ * chamar (NO_TEMPLATE, BUSY, TIMEOUT, LOCAL_CAP, BLOCKED da guarda local) vêm como erro do protocolo.
+ */
+export const directCallResultSchema = z.discriminatedUnion('outcome', [
+  z.object({ outcome: z.literal('ok'), kind: directCallKindSchema, status: z.literal(200), body: z.string().max(CAPTURE_MAX_BODY_CHARS) }).strict(),
+  z.object({ outcome: z.literal('blocked'), kind: directCallKindSchema, status: z.number().int().min(0).max(999), block: z.enum(BLOCK_CODES) }).strict(),
+  z.object({
+    outcome: z.literal('failed'), kind: directCallKindSchema, status: z.number().int().min(0).max(999), reason: z.enum(['status', 'shape', 'too_large']),
+  }).strict(),
+]);
+export type DirectCallResult = z.infer<typeof directCallResultSchema>;
 
 // Disjuntor e guarda local -------------------------------------------------------------------------------------------
 

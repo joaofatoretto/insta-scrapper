@@ -1,5 +1,6 @@
 // Sonda net_probe (sessão 1.2, T4): grava a FORMA das respostas que a aba do Instagram capturou (chaves, tipos, tamanhos),
-// nunca valores, num arquivo fora do repositório. Não é tool MCP: é uma CLI que fala com o daemon pelo /rpc (net_responses e,
+// nunca valores, num arquivo fora do repositório. Sessão 2.6 (T1): também os NOMES do que a página pôs no pedido (cabeçalhos,
+// campos do corpo, chaves de variables), quando a extensão os manda; nunca os valores. Não é tool MCP: é uma CLI que fala com o daemon pelo /rpc (net_responses e,
 // com --navigate, navigate). Na saída padrão só contagens e o caminho do arquivo.
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -9,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   bodyShape, endpointOf, mergeShapes, navigableUrl, navigateResultSchema, netResponsesResultSchema,
 } from '@insta/shared';
-import type { NetEntry, RpcResponse, Shape, SizeRange } from '@insta/shared';
+import type { NetEntry, NetRequestNames, RpcResponse, Shape, SizeRange } from '@insta/shared';
 import { canonicalPath, isPathWithin, readToken, resolveConfigDir, resolvePort } from '@insta/shared/node';
 
 export const USAGE = [
@@ -75,6 +76,17 @@ export interface ProbeRecord {
   format: 'json' | 'ndjson' | 'unparsable';
   prefixed: boolean;
   shape?: Shape;
+  /** Nomes do pedido (sessão 2.6): cabeçalhos, campos do corpo e chaves de variables. Ausente = a extensão não mandou. */
+  request?: NetRequestNames;
+}
+
+/** Cópia dos nomes do pedido (só os campos conhecidos; o schema já validou cada nome). */
+function requestNames(r: NetRequestNames): NetRequestNames {
+  return {
+    headers: [...r.headers],
+    ...(r.fields !== undefined ? { fields: [...r.fields] } : {}),
+    ...(r.variables !== undefined ? { variables: [...r.variables] } : {}),
+  };
 }
 
 export function probeRecord(entry: NetEntry, page: number): ProbeRecord {
@@ -93,6 +105,7 @@ export function probeRecord(entry: NetEntry, page: number): ProbeRecord {
     format: b.format,
     prefixed: b.prefixed,
     ...(b.shape ? { shape: b.shape } : {}),
+    ...(entry.request !== undefined ? { request: requestNames(entry.request) } : {}),
   };
 }
 
@@ -107,6 +120,10 @@ export interface ProbeGroup {
   formats: string[];
   bodyLength: SizeRange;
   shape?: Shape;
+  /** União dos nomes do pedido nas respostas do grupo (sessão 2.6): cabeçalhos em ordem alfabética; campos e chaves de variables na ordem em que apareceram. */
+  requestHeaders?: string[];
+  requestFields?: string[];
+  requestVariables?: string[];
 }
 
 /** Resumo agrupado por endpoint, docId e friendlyName, com a forma mesclada. */
@@ -136,6 +153,16 @@ export function summarize(records: ProbeRecord[]): ProbeGroup[] {
     const hi = Math.max(typeof g.bodyLength === 'number' ? g.bodyLength : g.bodyLength.max, r.bodyLength);
     g.bodyLength = lo === hi ? lo : { min: lo, max: hi };
     if (r.shape) g.shape = g.shape ? mergeShapes(g.shape, r.shape) : r.shape;
+    if (r.request) {
+      const union = (list: string[] | undefined, names: readonly string[]): string[] => {
+        const out = list ?? [];
+        for (const n of names) add(out, n);
+        return out;
+      };
+      g.requestHeaders = union(g.requestHeaders, r.request.headers).sort();
+      if (r.request.fields) g.requestFields = union(g.requestFields, r.request.fields);
+      if (r.request.variables) g.requestVariables = union(g.requestVariables, r.request.variables);
+    }
   }
   return [...groups.values()].sort((a, b) => b.count - a.count || a.endpoint.localeCompare(b.endpoint));
 }

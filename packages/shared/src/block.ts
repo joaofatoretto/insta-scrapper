@@ -23,6 +23,15 @@ export const BLOCK_CODES = [
   'SCREEN_TRY_AGAIN_LATER',
   /** Aviso de restrição de atividade na tela. */
   'SCREEN_RESTRICTED',
+  // Chamada direta (sessão 2.6): respostas suspeitas a um pedido refeito pela página.
+  /** Resposta HTTP 401 (sessão expirada ou recusada). */
+  'HTTP_401',
+  /** Resposta HTTP 403. */
+  'HTTP_403',
+  /** message login_required ou require_login: true no primeiro nível, ou o pedido terminou na tela de login. */
+  'LOGIN_REQUIRED',
+  /** Corpo que não é JSON (HTML no lugar de JSON, vazio) ou resposta de outra origem. */
+  'NOT_JSON',
 ] as const;
 export type BlockCode = (typeof BLOCK_CODES)[number];
 
@@ -117,6 +126,84 @@ export function detectBlockInUrl(url: string): boolean {
     return detectBlockInPath(new URL(url).pathname);
   } catch {
     return false;
+  }
+}
+
+/** Resultado de uma chamada direta como a página a recebeu (sem a URL: só o caminho final e se ficou na mesma origem). */
+export interface DirectAnswer {
+  status: number;
+  /** Caminho final do pedido (depois de redirecionamentos), já sem query; null = desconhecido. */
+  finalPath: string | null;
+  /** O pedido terminou na mesma origem (https://www.instagram.com). */
+  sameOrigin: boolean;
+  /** content-type da resposta, em minúsculas; null = sem cabeçalho. */
+  contentType: string | null;
+  body: string;
+}
+
+/**
+ * Como uma chamada direta acabou: ok (JSON, 200, sem sinal), blocked (sinal de bloqueio: abre o disjuntor na hora) ou failed
+ * (resposta inútil mas não suspeita: 400, 404, 5xx, JSON de erro desconhecido; o job para de chamar e volta para a tela).
+ */
+export type DirectVerdict =
+  | { outcome: 'ok' }
+  | { outcome: 'blocked'; block: BlockCode }
+  | { outcome: 'failed'; reason: 'status' | 'shape' };
+
+/** Mensagem de espera do Instagram (limite de ritmo sem 429), no primeiro nível de um JSON com status "fail". */
+const WAIT_MESSAGE = /wait a few minutes|try again later|tente novamente mais tarde|aguarde alguns minutos/i;
+
+/** JSON de primeiro nível do corpo (com ou sem o prefixo for (;;);), ou undefined se não for JSON. */
+function parseBody(body: string): unknown {
+  let text = body.trimStart();
+  if (text.startsWith(JSON_PREFIX)) text = text.slice(JSON_PREFIX.length);
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Classifica a resposta de uma chamada direta (sessão 2.6). Mais estrita que a captura passiva, porque o pedido é nosso:
+ * - 401, 403 e 429 = sinal (HTTP_401, HTTP_403, HTTP_429), qualquer corpo;
+ * - terminou fora da origem = NOT_JSON; em /challenge = CHALLENGE_URL; em /accounts/login = LOGIN_REQUIRED;
+ * - JSON com sinal no primeiro nível (detectBlockInResponse, message login_required, require_login: true) = o sinal;
+ * - JSON com status "fail" e a mensagem de espera do Instagram ("Please wait a few minutes", "try again later") = HTTP_429;
+ * - corpo que não é um objeto JSON (HTML, vazio, lista) ou content-type text/html, em QUALQUER status = NOT_JSON (o lado
+ *   seguro: HTML no lugar de JSON abre o disjuntor, mesmo num 5xx);
+ * - outro status (400, 404, 5xx) com JSON sem sinal = failed (status); 200 JSON com status "fail" ou errors[] sem sinal
+ *   conhecido = failed (shape).
+ * Nunca lança: na dúvida (erro inesperado aqui dentro) = NOT_JSON, o lado seguro.
+ */
+export function classifyDirectResponse(a: DirectAnswer): DirectVerdict {
+  try {
+    if (a.status === 429) return { outcome: 'blocked', block: 'HTTP_429' };
+    if (a.status === 401) return { outcome: 'blocked', block: 'HTTP_401' };
+    if (a.status === 403) return { outcome: 'blocked', block: 'HTTP_403' };
+    if (!a.sameOrigin) return { outcome: 'blocked', block: 'NOT_JSON' };
+    if (a.finalPath !== null) {
+      if (detectBlockInPath(a.finalPath)) return { outcome: 'blocked', block: 'CHALLENGE_URL' };
+      const p = normalizedPath(a.finalPath);
+      if (p !== null && (p === '/accounts/login' || p.startsWith('/accounts/login/'))) return { outcome: 'blocked', block: 'LOGIN_REQUIRED' };
+    }
+    const body = typeof a.body === 'string' ? a.body : '';
+    const code = detectBlockInResponse({ status: a.status, url: '', body });
+    if (code) return { outcome: 'blocked', block: code };
+    const json = body.length <= BLOCK_SCAN_MAX_CHARS || a.status === 200 ? parseBody(body) : undefined;
+    if (isPlainObject(json) && (json.message === 'login_required' || json.require_login === true)) {
+      return { outcome: 'blocked', block: 'LOGIN_REQUIRED' };
+    }
+    if (isPlainObject(json) && json.status === 'fail' && typeof json.message === 'string' && WAIT_MESSAGE.test(json.message)) {
+      return { outcome: 'blocked', block: 'HTTP_429' };
+    }
+    const html = a.contentType !== null && a.contentType.includes('text/html');
+    if (html || !isPlainObject(json)) return { outcome: 'blocked', block: 'NOT_JSON' };
+    if (a.status !== 200) return { outcome: 'failed', reason: 'status' };
+    if (json.status === 'fail' || (Array.isArray(json.errors) && json.errors.length > 0)) return { outcome: 'failed', reason: 'shape' };
+    return { outcome: 'ok' };
+  } catch {
+    return { outcome: 'blocked', block: 'NOT_JSON' };
   }
 }
 

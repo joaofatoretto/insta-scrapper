@@ -181,6 +181,7 @@ describe('fetch com o hook (fetch real do Node contra 127.0.0.1)', () => {
       startedAt: expect.any(Number),
       endedAt: expect.any(Number),
       body: DATA,
+      request: { headers: ['x-fb-friendly-name'] },
     });
     expect(captured[0]!.endedAt).toBeGreaterThanOrEqual(captured[0]!.startedAt);
   });

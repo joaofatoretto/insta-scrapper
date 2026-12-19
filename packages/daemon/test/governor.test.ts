@@ -484,3 +484,90 @@ describe('complete', () => {
     expect(calls).toEqual([['page_view', 'ok', TEST_EPOCH + 5 * SEC]]);
   });
 });
+
+describe('orçamento compartilhado page_view + direct_call (sessão 2.6)', () => {
+  // Tetos próprios folgados; o de page_view (por hora 3, por dia 5) é o da soma.
+  const over = { classes: { page_view: { perHour: 3, perDay: 5 }, direct_call: { perHour: 10, perDay: 20 } } };
+
+  it('por hora: page_view e direct_call somam contra o teto de page_view; recusa BUDGET_EXHAUSTED com retryAt da soma', async () => {
+    const { gov, clock } = rig(over);
+    const t0 = clock.now();
+    granted(await gov.acquire('direct_call', { target: 'post_shortcode' }));
+    clock.setNow(t0 + MIN);
+    granted(await gov.acquire('page_view'));
+    clock.setNow(t0 + 2 * MIN);
+    granted(await gov.acquire('direct_call'));
+    clock.setNow(t0 + 3 * MIN);
+    // 3 na hora (2 chamadas diretas + 1 página): as duas classes param, cada uma com o próprio teto ainda livre.
+    for (const cls of ['page_view', 'direct_call'] as const) {
+      const d = denied(await gov.acquire(cls));
+      expect(d.code).toBe(ErrorCode.BUDGET_EXHAUSTED);
+      expect(d.cls).toBe(cls);
+      expect(d.retryAt).toBe(t0 + HOUR_MS);
+      expect(d.message).toContain('por hora');
+      expect(d.message).toContain('page_view + direct_call');
+    }
+    // Outras classes não entram na soma.
+    granted(await gov.acquire('list_scroll'));
+    clock.setNow(t0 + HOUR_MS);
+    granted(await gov.acquire('page_view'));
+  });
+
+  it('por dia: a soma contra o teto diário de page_view; retryAt quando a janela de 24 h libera', async () => {
+    const { gov, clock } = rig(over);
+    const t0 = clock.now();
+    const order = ['page_view', 'direct_call', 'direct_call', 'page_view', 'direct_call'] as const;
+    for (let i = 0; i < order.length; i++) {
+      clock.setNow(t0 + i * 2 * HOUR_MS);
+      granted(await gov.acquire(order[i]!));
+    }
+    clock.setNow(t0 + 10 * HOUR_MS);
+    const d = denied(await gov.acquire('direct_call'));
+    expect(d.code).toBe(ErrorCode.BUDGET_EXHAUSTED);
+    expect(d.message).toContain('por dia');
+    expect(d.retryAt).toBe(t0 + DAY_MS);
+    expect(denied(await gov.acquire('page_view')).retryAt).toBe(t0 + DAY_MS);
+    clock.setNow(t0 + DAY_MS);
+    granted(await gov.acquire('direct_call'));
+  });
+
+  it('o teto próprio de direct_call continua valendo; recusado pelos dois, vale o retryAt mais tarde', async () => {
+    const { gov, clock } = rig({ classes: { page_view: { perHour: 2, perDay: 100 }, direct_call: { perHour: 1, perDay: 1 } } });
+    const t0 = clock.now();
+    granted(await gov.acquire('direct_call'));
+    clock.setNow(t0 + 30 * MIN);
+    // O próprio teto do dia de direct_call (1) já foi; a soma ainda tem lugar para uma página.
+    let d = denied(await gov.acquire('direct_call'));
+    expect(d.retryAt).toBe(t0 + DAY_MS);
+    expect(d.message).toContain('Orçamento por dia de direct_call');
+    granted(await gov.acquire('page_view'));
+    clock.setNow(t0 + 31 * MIN);
+    // Agora a soma da hora também esgotou (retryAt t0 + 1 h), mas o teto do dia de direct_call só libera em t0 + 24 h.
+    d = denied(await gov.acquire('direct_call'));
+    expect(d.retryAt).toBe(t0 + DAY_MS);
+    const pv = denied(await gov.acquire('page_view'));
+    expect(pv.retryAt).toBe(t0 + HOUR_MS);
+    expect(pv.message).toContain('page_view + direct_call');
+  });
+
+  it('teto 0 de page_view na config desliga também direct_call (recusa sem retryAt)', async () => {
+    const { gov } = rig({ classes: { page_view: { perHour: 0, perDay: 0 } } });
+    const d = denied(await gov.acquire('direct_call'));
+    expect(d.code).toBe(ErrorCode.BUDGET_EXHAUSTED);
+    expect(d.retryAt).toBeNull();
+  });
+
+  it('limits(): used por classe; remaining já desconta a soma do grupo', async () => {
+    const { gov, clock } = rig(over);
+    const t0 = clock.now();
+    granted(await gov.acquire('direct_call'));
+    clock.setNow(t0 + MIN);
+    granted(await gov.acquire('direct_call'));
+    const l = gov.limits().classes;
+    expect(l.page_view.hour).toEqual({ used: 0, limit: 3, remaining: 1 });
+    expect(l.page_view.day).toEqual({ used: 0, limit: 5, cap: 5, remaining: 3 });
+    expect(l.direct_call.hour).toEqual({ used: 2, limit: 10, remaining: 1 });
+    expect(l.direct_call.day).toMatchObject({ used: 2, cap: 20, remaining: 3 });
+    expect(l.list_scroll.hour.used).toBe(0);
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { netEntrySchema, netFilterSchema } from '@insta/shared';
-import { compileFilter, parseNetFilter, validateCapturedResponse } from '../src/net-validate';
+import { compileFilter, parseNetFilter, validateCapturedResponse, validateDirectReply } from '../src/net-validate';
 import { parseNetListRequest, parseNetWaitRequest, NET_LIST, NET_WAIT } from '../src/messages';
 
 const ORIGIN = 'https://www.instagram.com';
@@ -49,9 +49,30 @@ describe('validateCapturedResponse (validador estrito do content script)', () =>
     ['sem corpo', { ...GOOD, body: undefined }],
     // O main world nunca pode criar uma entrada embedded (só o content script lê o HTML).
     ['kind embedded vindo do main world', { ...GOOD, kind: 'embedded' }],
+    // Nomes do pedido (sessão 2.6): só nomes no formato, só as chaves conhecidas, com teto.
+    ['request sem headers', { ...GOOD, request: { fields: ['a'] } }],
+    ['request não objeto', { ...GOOD, request: ['content-type'] }],
+    ['request com chave desconhecida', { ...GOOD, request: { headers: [], values: ['x'] } }],
+    ['cabeçalho em maiúsculas', { ...GOOD, request: { headers: ['X-Upper'] } }],
+    ['cabeçalho com valor', { ...GOOD, request: { headers: ['content-type: text/plain'] } }],
+    ['campo com espaço', { ...GOOD, request: { headers: [], fields: ['a b'] } }],
+    ['variável que começa com dígito', { ...GOOD, request: { headers: [], variables: ['1x'] } }],
+    ['nome não texto', { ...GOOD, request: { headers: [1] } }],
+    ['nomes demais', { ...GOOD, request: { headers: Array.from({ length: 65 }, (_, i) => 'h' + i) } }],
   ];
   it.each(bad)('recusa: %s', (_name, raw) => {
     expect(validateCapturedResponse(raw, ORIGIN)).toBeNull();
+  });
+
+  it('nomes do pedido: aceita e devolve uma cópia só com as listas', () => {
+    const request = { headers: ['content-type', 'x-csrftoken'], fields: ['av', '__req', 'variables'], variables: ['shortcode'] };
+    const out = validateCapturedResponse({ ...GOOD, request }, ORIGIN);
+    expect(out).toEqual({ ...GOOD, request });
+    expect(out!.request).not.toBe(request);
+    expect(validateCapturedResponse({ ...GOOD, request: { headers: [] } }, ORIGIN)).toEqual({ ...GOOD, request: { headers: [] } });
+    expect(netEntrySchema.safeParse({ seq: 1, ...GOOD, request }).success).toBe(true);
+    expect(netEntrySchema.safeParse({ seq: 1, ...GOOD, request: { headers: Array.from({ length: 64 }, (_, i) => 'h' + i) } }).success).toBe(true);
+    expect(validateCapturedResponse({ ...GOOD, request: { headers: Array.from({ length: 64 }, (_, i) => 'h' + i) } }, ORIGIN)).not.toBeNull();
   });
 
   it('concorda com o netEntrySchema do protocolo (o que o daemon confere)', () => {
@@ -133,5 +154,44 @@ describe('pedidos do service worker ao content script', () => {
     expect(parseNetWaitRequest({ type: NET_WAIT, filter: {}, timeoutMs: 0 })).toBeNull();
     expect(parseNetWaitRequest({ type: NET_WAIT, filter: {}, timeoutMs: 100, afterSeq: 1.5 })).toBeNull();
     expect(parseNetWaitRequest({ type: NET_WAIT, timeoutMs: 100 })).toBeNull();
+  });
+});
+
+describe('validateDirectReply (resposta do hook à chamada direta)', () => {
+  const page = { status: 200, finalPath: '/api/graphql', sameOrigin: true, contentType: 'application/json' };
+  it('as quatro formas', () => {
+    const ready = { id: 'd1', ready: { post_shortcode: true, media_comments: false }, reasons: { post_shortcode: 'ok', media_comments: 'nonce_varies' } };
+    expect(validateDirectReply(ready)).toEqual(ready);
+    for (const error of ['NO_TEMPLATE', 'BUSY', 'TIMEOUT', 'FAILED', 'BAD_REQUEST']) expect(validateDirectReply({ id: 'd1', error })).toEqual({ id: 'd1', error });
+    expect(validateDirectReply({ id: 'd1', error: 'TOO_LARGE', ...page })).toEqual({ id: 'd1', error: 'TOO_LARGE', ...page });
+    expect(validateDirectReply({ id: 'd1', ...page, body: '{}' })).toEqual({ id: 'd1', ...page, body: '{}' });
+    expect(validateDirectReply({ id: 'd1', ...page, finalPath: null, contentType: null, body: '' })).toEqual({ id: 'd1', ...page, finalPath: null, contentType: null, body: '' });
+  });
+  it.each([
+    ['sem id', { error: 'BUSY' }],
+    ['id fora do padrão', { id: 'd-1', error: 'BUSY' }],
+    ['erro desconhecido', { id: 'd1', error: 'OUTRO' }],
+    ['TOO_LARGE sem status', { id: 'd1', error: 'TOO_LARGE' }],
+    ['TOO_LARGE com corpo', { id: 'd1', error: 'TOO_LARGE', ...page, body: '{}' }],
+    ['resposta sem corpo', { id: 'd1', ...page }],
+    ['com URL', { id: 'd1', ...page, body: '{}', url: 'https://www.instagram.com/api/graphql' }],
+    ['com cabeçalhos', { id: 'd1', ...page, body: '{}', requestHeaders: [] }],
+    ['caminho relativo', { id: 'd1', ...page, finalPath: 'api/graphql', body: '{}' }],
+    ['caminho longo', { id: 'd1', ...page, finalPath: '/' + 'a'.repeat(3_000), body: '{}' }],
+    ['status texto', { id: 'd1', ...page, status: '200', body: '{}' }],
+    ['status fora', { id: 'd1', ...page, status: 1_000, body: '{}' }],
+    ['sameOrigin texto', { id: 'd1', ...page, sameOrigin: 'true', body: '{}' }],
+    ['content-type longo', { id: 'd1', ...page, contentType: 'x'.repeat(300), body: '{}' }],
+    ['corpo grande', { id: 'd1', ...page, body: 'x'.repeat(2 * 1024 * 1024 + 1) }],
+    ['ready incompleto', { id: 'd1', ready: { post_shortcode: true }, reasons: { post_shortcode: 'ok', media_comments: 'ok' } }],
+    ['ready sem reasons', { id: 'd1', ready: { post_shortcode: true, media_comments: true } }],
+    ['motivo desconhecido', { id: 'd1', ready: { post_shortcode: false, media_comments: true }, reasons: { post_shortcode: 'valor', media_comments: 'ok' } }],
+    ['ready sem ok', { id: 'd1', ready: { post_shortcode: true, media_comments: true }, reasons: { post_shortcode: 'expired', media_comments: 'ok' } }],
+    ['ok sem ready', { id: 'd1', ready: { post_shortcode: false, media_comments: true }, reasons: { post_shortcode: 'ok', media_comments: 'ok' } }],
+    ['ready com extra', { id: 'd1', ready: { post_shortcode: true, media_comments: true, media_info: true } }],
+    ['ready e erro', { id: 'd1', ready: { post_shortcode: true, media_comments: true }, error: 'BUSY' }],
+    ['array', [{ id: 'd1', error: 'BUSY' }]],
+  ])('recusa: %s', (_name, raw) => {
+    expect(validateDirectReply(raw)).toBeNull();
   });
 });

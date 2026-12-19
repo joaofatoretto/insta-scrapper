@@ -25,18 +25,28 @@ export interface ClassLimits {
 /**
  * Orçamentos e pausas padrão do governador, por classe. Leitura (page_view, list_scroll) no nível de um usuário pesado
  * (decisão do usuário em 19/12/2026: 200 posts de vários criadores por dia; 200 posts de um criador ≈ 80 rolagens, uns 6 a 8
- * min). Ações e chamada direta seguem conservadoras.
+ * min). Ações seguem conservadoras. Chamada direta (sessão 2.6): teto mínimo da rampa (poucas por hora, 20 por dia) e pausa
+ * mais longa que a de uma pessoa; subir só por decisão do usuário (config.json), depois de dias sem nenhum sinal de bloqueio.
  */
 export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLimits>>> = {
   page_view: { perHour: 80, perDay: 800, pause: pause(8 * S, 3 * S, 30 * S) },
   list_scroll: { perHour: 150, perDay: 1_500, pause: pause(4 * S, 1.5 * S, 15 * S) },
-  direct_call: { perHour: 20, perDay: 100, pause: pause(10 * S, 4 * S, 40 * S) },
+  direct_call: { perHour: 5, perDay: 20, pause: pause(15 * S, 6 * S, 60 * S) },
   follow: { perHour: 8, perDay: 40, ramp: { initial: 10, stepPerDay: 2 }, pause: pause(20 * S, 8 * S, 90 * S) },
   like: { perHour: 15, perDay: 100, ramp: { initial: 20, stepPerDay: 5 }, pause: pause(20 * S, 8 * S, 90 * S) },
   comment: { perHour: 4, perDay: 15, ramp: { initial: 3, stepPerDay: 1 }, pause: pause(60 * S, 25 * S, 240 * S) },
   dm_new: { perHour: 5, perDay: 35, ramp: { initial: 10, stepPerDay: 1 }, pause: pause(90 * S, 40 * S, 360 * S) },
   dm_reply: { perHour: 15, perDay: 80, pause: pause(90 * S, 30 * S, 360 * S) },
 };
+
+/**
+ * Classes que somam num orçamento só (sessão 2.6): o governador conta as licenças de todas as classes do grupo contra os tetos
+ * (por hora e o do dia, com a rampa) da classe capsOf. page_view e direct_call juntos nunca passam do que uma pessoa faria
+ * abrindo páginas.
+ */
+export const SHARED_BUDGETS: readonly Readonly<{ classes: readonly Classes[]; capsOf: Classes }>[] = [
+  { classes: ['page_view', 'direct_call'], capsOf: 'page_view' },
+];
 
 /** Pausa longa ocasional, somada ao intervalo humano: com esta probabilidade por ação. Curta, para lotes grandes não demorarem. */
 export const LONG_PAUSE: Readonly<{ probability: number; spec: DelaySpec }> = { probability: 0.02, spec: pause(40 * S, 15 * S, 2 * MIN) };

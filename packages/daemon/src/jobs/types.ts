@@ -124,7 +124,11 @@ export interface ProfileLookup {
 }
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
-export const JOB_RPC_METHODS: readonly string[] = ['navigate', 'scroll', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping'];
+export const JOB_RPC_METHODS: readonly string[] = [
+  'navigate', 'scroll', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
+  // Chamada direta (sessão 2.6): o método do daemon pergunta direct_status sozinho antes de pedir a licença.
+  'direct_call',
+];
 
 export interface StepContext {
   /** Id do job (para quem precisa marcar a origem, ex.: arestas). */

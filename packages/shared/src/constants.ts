@@ -215,3 +215,51 @@ export const SEARCH_BOX_TARGET = 'search_box';
  * conta, trocar a senha e o desafio de segurança (o disjuntor cuida dele; nunca entrar de propósito).
  */
 export const NAVIGATE_BLOCKED_PATHS: readonly string[] = ['/accounts/logout', '/accounts/remove', '/accounts/password', '/challenge'];
+
+// Nomes dos pedidos da página (sessão 2.6, T1) ------------------------------------------------------------------------
+// O hook registra, em cada resposta capturada, só os NOMES dos cabeçalhos que a página pôs no pedido, dos campos do corpo
+// (urlencoded) e das chaves de primeiro nível de variables (GraphQL). Nunca valores: os valores ficam só no main world.
+/** Nome de cabeçalho de pedido (em minúsculas). */
+export const NET_HEADER_NAME_PATTERN = /^[a-z0-9-]{1,64}$/;
+/** Nome de campo do corpo ou de chave de variables. */
+export const NET_FIELD_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** Teto de nomes por lista (cabeçalhos, campos, variáveis) numa entrada. */
+export const NET_REQUEST_NAMES_MAX = 64;
+
+// Chamada direta (sessão 2.6) ---------------------------------------------------------------------------------------
+// A página refaz, de dentro dela, um pedido que ela mesma fez neste documento (o "modelo"): mesmos cabeçalhos (nomes e
+// valores), mesmo corpo e mesma query; só o alvo muda. Sem modelo vivo = NO_TEMPLATE (nada é chamado). Um pedido por vez.
+/**
+ * Pedidos que a chamada direta sabe refazer (só os que a página foi vista fazendo; docs/endpoints.md, "Chamada direta"):
+ * post_shortcode = a consulta GraphQL DIRECT_POST_QUERY (abrir um post da grade), alvo = o shortcode;
+ * media_comments = o REST da 1ª página de comentários (GET /api/v1/media/<id>/comments/ com os mesmos parâmetros da página),
+ * alvo = o id do post (<pk>_<dono>).
+ */
+export const DIRECT_CALL_KINDS = ['post_shortcode', 'media_comments'] as const;
+export type DirectCallKind = (typeof DIRECT_CALL_KINDS)[number];
+/** Friendly name da consulta que post_shortcode refaz. */
+export const DIRECT_POST_QUERY = 'PolarisPostActionLoadPostQueryShortcodeQuery';
+/** Caminhos GraphQL aceitos para o modelo de post_shortcode. */
+export const DIRECT_GRAPHQL_PATHS: readonly string[] = ['/api/graphql', '/graphql/query'];
+/** Caminho do modelo de media_comments: o grupo 1 é o segmento da mídia (pk ou pk_dono). */
+export const DIRECT_COMMENTS_PATH = /^\/api\/v1\/media\/([0-9]{1,32}(?:_[0-9]{1,32})?)\/comments\/$/;
+/** Nomes (exatos, em qualquer ordem) dos parâmetros da query do modelo de media_comments: a 1ª página que a página pede. */
+export const DIRECT_COMMENTS_PARAMS: readonly string[] = ['can_support_threading', 'permalink_enabled'];
+/** Id de post como alvo de media_comments: <pk>_<dono> (ou só o pk). */
+export const DIRECT_MEDIA_ID_PATTERN = /^[0-9]{1,32}(?:_[0-9]{1,32})?$/;
+/**
+ * Um modelo mais velho que isto não vale: NO_TEMPLATE. Curto de propósito (revisão da sessão 2.6): alguns valores da página
+ * mudam durante a sessão (ex.: X-IG-WWW-Claim) e o modelo repete os de quando foi feito.
+ */
+export const DIRECT_TEMPLATE_MAX_AGE_MS = 5 * 60_000;
+/** Corpo máximo de um modelo GraphQL guardado (caracteres). */
+export const DIRECT_TEMPLATE_MAX_BODY_CHARS = 64 * 1024;
+/** Prazo da chamada na página: o hook aborta o pedido e responde TIMEOUT. */
+export const DIRECT_CALL_TIMEOUT_MS = 20_000;
+/** O service worker espera o content script por DIRECT_CALL_TIMEOUT_MS mais esta folga; o daemon, mais o dobro. */
+export const DIRECT_CALL_MARGIN_MS = 5_000;
+/**
+ * Quanto direct_call espera pela pausa humana do governador antes de responder PACING com retryAt (um job vira waiting e
+ * volta sozinho). Cobre a pausa máxima da classe (60 s).
+ */
+export const DIRECT_CALL_MAX_PACING_MS = 70_000;

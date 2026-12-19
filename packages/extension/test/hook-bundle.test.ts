@@ -14,7 +14,8 @@ describe('bundle do hook (src/hook.ts, como no build.mjs)', () => {
       logLevel: 'silent',
     });
     const code = out.outputFiles[0]!.text;
-    expect(code.length).toBeLessThan(40_000);
+    // Desde a sessão 2.6 leva também os nomes do pedido e a chamada direta (modelos, canal de pedidos): ~46 KB sem minificar.
+    expect(code.length).toBeLessThan(60_000);
     expect(code).not.toMatch(/zod|ZodError|\$ZodType/);
     expect(code).not.toMatch(/chrome\.(runtime|tabs|scripting|storage)/);
     expect(code).not.toMatch(/\bimport\s*\(/);

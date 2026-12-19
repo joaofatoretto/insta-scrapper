@@ -30,6 +30,8 @@ const endsWithFn = SP.endsWith;
 const toLowerCaseFn = SP.toLowerCase;
 const toUpperCaseFn = SP.toUpperCase;
 const trimStartFn = SP.trimStart;
+const indexOfFn = SP.indexOf;
+const sliceFn = SP.slice;
 const hasInstance = Function.prototype[Symbol.hasInstance] as AnyFn;
 const urlProto = URL.prototype;
 const getter = (key: string): AnyFn => getOwnPropertyDescriptor(urlProto, key)!.get as AnyFn;
@@ -43,6 +45,12 @@ const wmDelete = WeakMap.prototype.delete;
 
 /** RegExp.prototype.exec capturado (test/match da página não entram). */
 export const reTest = (re: RegExp, s: string): boolean => apply(exec, re, [s]) !== null;
+/** exec capturado: o resultado (array do motor) só é lido por índice próprio. */
+export const reExec = (re: RegExp, s: string): RegExpExecArray | null => apply(exec, re, [s]) as RegExpExecArray | null;
+/** indexOf e slice de String.prototype capturados (nada de split: ele procura Symbol.split, que a página pode pôr). */
+export const indexOf = (s: string, sub: string, from = 0): number => apply(indexOfFn, s, [sub, from]) as number;
+export const slice = (s: string, start: number, end?: number): string =>
+  (end === undefined ? apply(sliceFn, s, [start]) : apply(sliceFn, s, [start, end])) as string;
 export const startsWith = (s: string, prefix: string): boolean => apply(startsWithFn, s, [prefix]) as boolean;
 export const endsWith = (s: string, suffix: string): boolean => apply(endsWithFn, s, [suffix]) as boolean;
 export const lower = (s: string): string => apply(toLowerCaseFn, s, []) as string;

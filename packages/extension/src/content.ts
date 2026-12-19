@@ -6,9 +6,12 @@
 // foco e uma tecla por vez; nunca Enter nem clique num resultado). Nenhuma outra ação na página.
 // Sessão 1.6: uma vez por carga, põe no buffer o JSON embutido no HTML (kind 'embedded') e lê a conta ativa a cada
 // CONTENT_STATUS (cookie ds_user_id, link Perfil e o último data.viewer desta página). Id e handle nunca vão para log.
+// Sessão 2.6: repassa DIRECT_STATUS e DIRECT_GO ao hook do main world (chamada direta: a página refaz um pedido que ela mesma
+// fez, só com o alvo trocado; content-direct.ts) e devolve só o que a página recebeu.
 import { INSTAGRAM_ORIGIN } from '@insta/shared/constants';
 import { viewerIdOfBody, viewerIdOfData } from '@insta/shared/ig/viewer';
 import { CaptureBuffer, randomHex128 } from './capture-buffer';
+import { DirectClient, answerDirect } from './content-direct';
 import { answerNet } from './content-net';
 import { navigationEntryUrl, startEmbeddedRead } from './embedded-page';
 import { createBlockWatch, startPageWatch } from './block-watch';
@@ -17,6 +20,7 @@ import { createNavigator, domNavigatePage, parseNavigateRequest } from './naviga
 import { createScroller, domScrollPage, parseScrollRequest } from './scroll-page';
 import { createSearchTyper, domSearchPage, parseSearchTypeRequest } from './search-type-page';
 import { startContentChannel } from './net-channel';
+import type { ContentChannel } from './net-channel';
 import { ViewerTracker, answerStatus, cookieAccountId, shouldRegister } from './page';
 
 // O service worker reinjeta este script quando a aba não responde a tempo; se a primeira cópia só estava lenta,
@@ -31,7 +35,10 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
   const noteViewer = (viewerId: string | null): void => {
     if (viewerId !== null) viewers.note(viewerId, cookieAccountId(document.cookie));
   };
-  startContentChannel(window, {
+  // Chamada direta: pedidos ao hook pelo canal (o canal é criado logo abaixo, antes de qualquer pedido).
+  let channel: ContentChannel | undefined;
+  const direct = new DirectClient((req) => channel?.sendDirect(req));
+  channel = startContentChannel(window, {
     nonce: randomHex128(crypto),
     origin: INSTAGRAM_ORIGIN,
     onResponse: (r) => {
@@ -42,6 +49,7 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
     onSkipped: (n) => buffer.noteSkipped(n),
     onInvalid: () => buffer.noteInvalid(),
     onTooLarge: () => buffer.noteRejected(),
+    onDirect: (r) => direct.onReply(r),
   });
 
   // JSON embutido no HTML: uma vez por carga, no DOMContentLoaded (ou na hora, se reinjetado depois da carga).
@@ -109,6 +117,11 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
         (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
         () => sendResponse({ error: 'INTERNAL' }),
       );
+      return true;
+    }
+    const d = answerDirect(direct, message);
+    if (d) {
+      void d.then(sendResponse, () => sendResponse({ error: 'FAILED' }));
       return true;
     }
     const net = answerNet(buffer, message);

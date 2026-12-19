@@ -3,6 +3,7 @@ import {
   ErrorCode, INSTAGRAM_ORIGIN, INSTAGRAM_URL_PATTERN, Method, RECONNECT_MAX_MS, RECONNECT_MIN_MS, detectBlockInUrl, igTabStatusSchema,
 } from '@insta/shared';
 import type { BlockCode, BlockSource, IgTabStatus, LocalGuardResetResult, RequestMessage, ResponseMessage } from '@insta/shared';
+import { directCall, directStatus } from './direct';
 import type { LocalGuard } from './local-guard';
 import { HELLO } from './messages';
 import { navigateTab } from './navigate';
@@ -111,6 +112,10 @@ export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: S
   }
   if (req.method === Method.search_type) {
     return respond(req.id, await searchTypeTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
+  }
+  if (req.method === Method.direct_status) return respond(req.id, await directStatus(api));
+  if (req.method === Method.direct_call) {
+    return respond(req.id, await directCall(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   }
   if (req.method === Method.local_guard_reset) {
     // Só o breaker_reset do daemon (pedido pelo usuário na CLI) manda isto.

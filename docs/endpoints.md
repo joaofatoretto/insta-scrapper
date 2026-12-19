@@ -31,10 +31,11 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 20. [Dados embutidos no HTML](#dados-embutidos-no-html)
 21. [Limites observados](#limites-observados)
 22. [Logado e deslogado](#logado-e-deslogado)
-23. [Sinais de bloqueio](#sinais-de-bloqueio)
-24. [Parsers](#parsers)
-25. [Como atualizar](#como-atualizar)
-26. [Não observado](#não-observado)
+23. [Chamada direta (sessão 2.6)](#chamada-direta-sessão-26)
+24. [Sinais de bloqueio](#sinais-de-bloqueio)
+25. [Parsers](#parsers)
+26. [Como atualizar](#como-atualizar)
+27. [Não observado](#não-observado)
 
 ## Transporte e convenções
 - **GraphQL:** `POST /api/graphql` (quase tudo) ou `POST /graphql/query` (feed `PolarisFeedTimelineRootV2Query`, anúncios de reels `PolarisClipsAdsPoolQuery`). Corpo `application/x-www-form-urlencoded` com `av, dpr, fb_api_caller_class, fb_api_req_friendly_name, server_timestamps, variables` (JSON), `doc_id` e tokens de sessão (`fb_dtsg`, `lsd`, `jazoest`, campos `__*`). O hook lê o doc_id e o friendly name (header `x-fb-friendly-name` e corpo).
@@ -152,7 +153,7 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 - **Atenção:** nas respostas vistas, `view_count` veio `null`, não houve `play_count` nem `video_duration`, e o item sondado era um carrossel. Contagem de visualização de um **reel** por esta consulta: não observada.
 - **Visto ao vivo em 2026-12-19 (sessão 2.3, carga do zero de `/p/<sc>/` de uma imagem, um carrossel e um reel, e `/reels/<sc>/` do mesmo reel):** os três por `/p/<sc>/` trazem a mídia embutida (`PolarisPostRootQuery`), o reel também, **sem redirecionar**; nenhum comentário pela rede (a primeira página vem embutida, ver [Comentários](#comentários)). Reel por `/p/`: **sem `play_count` e sem `video_duration`**, `view_count` e `combined_view_count` `null`; traz `video_dash_manifest` (MPD, ~18 KB), `clips_metadata` e `reshare_count`. Por `/reels/<sc>/`: `view_count` `null` em todos os itens. **As views de um reel só vêm da aba Reels do perfil** (`play_count`). Carrossel: `carousel_media[]` completo (7 filhos no visto) e `carousel_media_count`; `reshare_count` `null`.
 - **Duração pelo manifesto:** sem `video_duration`, o parser lê a duração de um vídeo do atributo `mediaPresentationDuration="PT…H…M…S"` do elemento `MPD` de `video_dash_manifest` (`dashDurationOf` em `packages/shared/src/ig/dash.ts`, só os primeiros 4 KB). **Conferido ao vivo em 2026-12-19** num reel aberto por `/p/<sc>/`: `mediaPresentationDuration="PT30.037333S"` deu 30.037 s, igual ao `video_duration` que a grade do perfil tinha gravado.
-- **Logado/deslogado:** observado só logado (`has_liked` e `friendship_status` dependem de quem está logado). Chamada direta deste endpoint dentro do orçamento `direct_call`: não testada nesta sessão.
+- **Logado/deslogado:** observado só logado (`has_liked` e `friendship_status` dependem de quem está logado). Chamada direta: ver [Chamada direta (sessão 2.6)](#chamada-direta-sessão-26).
 
 ## Feed de reels (`/reels/<shortcode>/`)
 - **Tela:** `goto` ou F5 em `/reel/<shortcode>/` **redireciona para `/reels/<shortcode>/`** (feed vertical de reels, o reel pedido primeiro).
@@ -381,7 +382,7 @@ Em **carga do zero** (`goto`, F5 ou abrir o link em aba nova) alguns dados **nã
 
 - No JSON embutido os números são do JS (inteiro ou decimal): trate `number` sem supor inteiro.
 - **Navegação pela SPA** (clicar num link) **sempre** usa a rede: perfil, grade, modal de post, comentários.
-- Consequência para captura: para ler um post ou reel por shortcode, ou se **navega pela SPA** (clicando num link da grade ou da busca) e captura `PolarisPostActionLoadPostQueryShortcodeQuery`, ou se **lê o HTML** da carga do zero. Chamada direta ao endpoint (orçamento `direct_call`) não foi testada nesta sessão.
+- Consequência para captura: para ler um post ou reel por shortcode, ou se **navega pela SPA** (clicando num link da grade ou da busca) e captura `PolarisPostActionLoadPostQueryShortcodeQuery`, ou se **lê o HTML** da carga do zero. A chamada direta (sessão 2.6) refaz a consulta da SPA quando a página a fez no mesmo documento: ver [Chamada direta](#chamada-direta-sessão-26).
 
 ### Captura do embutido (sessão 1.6)
 Desde a 1.6 o content script lê esses blocos e põe no **buffer da captura** uma entrada por dado reconhecível, com `kind: 'embedded'`, na mesma forma das respostas de rede: `net_responses`, `net_wait` (filtro `{ kind: 'embedded' }`, combinável com `friendlyName` e `path`) e a sonda tratam igual.
@@ -419,6 +420,26 @@ Fim real das listas (`has_next_page: false`) e profundidade máxima de paginaç�
 - Conta privada, conta que bloqueou o usuário logado, mídia removida e post com comentários desligados: **não observados**.
 - **Perfil inexistente** (logado, 2026-12-19): sem `PolarisProfilePageContentQuery` e sem perfil embutido; só as consultas de fundo (notificações, DMs, stories, feed inicial). O aviso de página indisponível foi detectado na tela pela extensão (ver [Perfil](#perfil-user)).
 
+## Chamada direta (sessão 2.6)
+Sondagem só de forma (nomes, nunca valores), em 2026-12-19, com a extensão registrando os nomes do pedido em cada captura (`request` da entrada; a sonda `net-probe` agrupa em `requestHeaders`, `requestFields`, `requestVariables`). Nenhum pedido novo na sondagem: só navegação pelo governador.
+
+**O que a página pede para um post:**
+| Fluxo | Pedidos da página |
+|---|---|
+| Carga do zero de `/p/<sc>/` | nenhum: mídia e 1ª página de comentários embutidas no HTML |
+| Abrir uma **imagem** da grade do perfil (clique, SPA, modal) | só `GET /api/v1/media/<id>/comments/?can_support_threading&permalink_enabled` (XHR); a mídia vem do cache do Relay (a grade já a trouxe) |
+| Abrir um **carrossel** da grade (clique, SPA, modal) | `POST /api/graphql` `PolarisPostActionLoadPostQueryShortcodeQuery` (XHR) e o mesmo GET de comentários (XHR) |
+
+- **`/api/v1/media/<pk>/info/` não apareceu** em nenhum desses fluxos: fica fora da lista branca (`DIRECT_CALL_KINDS`). Só entra se um dia for visto a página usar.
+- Todos os pedidos de interesse da página saem por **XMLHttpRequest** (nenhum `fetch`); as consultas Polaris vão a `/api/graphql`, o feed a `/graphql/query`.
+- **Cabeçalhos da página nas consultas GraphQL** (todas, inclusive a do post): `content-type`, `x-asbd-id`, `x-csrftoken`, `x-fb-entry-nonce`, `x-fb-friendly-name`, `x-fb-lsd`, `x-ig-app-id`, `x-ig-max-touch-points` (o feed soma `x-bloks-version-id` e `x-root-field-name`).
+- **Campos do corpo** da consulta do post (urlencoded, nesta ordem): `av, __d, __user, __a, __req, __hs, dpr, __ccg, __rev, __s, __hsi, __dyn, __csr, __hsdp, __hblp, __sjsp, __comet_req, fb_dtsg, jazoest, lsd, __spin_r, __spin_b, __spin_t, __crn, fb_api_caller_class, fb_api_req_friendly_name, server_timestamps, variables, doc_id`. **`variables`:** `shortcode` e quatro `__relay_internal__pv__Polaris…relayprovider` (booleanos de recurso).
+- **Cabeçalhos do REST de comentários:** `accept`, `x-asbd-id`, `x-csrftoken`, `x-ig-app-id`, `x-ig-max-touch-points`, `x-ig-www-claim`, `x-requested-with`, `x-web-session-id`; query `can_support_threading`, `permalink_enabled` (1ª página). A resposta traz `comment_count` e a 1ª página, **sem curtidas nem views**.
+- **Como a chamada direta usa isso:** refaz o último pedido da página daquele tipo neste documento (modelo de até 5 min, só depois de um 200), com os mesmos cabeçalhos e corpo, trocando só o alvo (o `shortcode` dentro de `variables`, ou o segmento da mídia no caminho). Ver [arquitetura](arquitetura.md#chamada-direta-sessão-26). Repete `__req` e os demais campos do modelo como estavam (é o pedido da página, de novo).
+- **`x-fb-entry-nonce`:** vai em todo pedido GraphQL da página. Se o valor fosse por pedido, refazer o modelo repetiria um nonce usado; por isso o hook só aceita um modelo com cabeçalho cujo nome tem `nonce` se pelo menos dois pedidos da página neste documento trouxeram o mesmo valor e ele nunca variou (valor conferido só no main world, nunca registrado).
+- **Visto ao vivo em 2026-12-19 (teto mínimo, 5/20):** depois de abrir um carrossel da grade de um perfil (o que cria o modelo), `direct_status` deu `post_shortcode` pronto (`ok`: o `x-fb-entry-nonce` teve o mesmo valor em todos os pedidos GraphQL do documento, então é da página, não do pedido) e `media_comments` **não pronto** (`rejected_user`: a página abre o XHR dos comentários com os argumentos de usuário/senha do `open` preenchidos de algum jeito, e o hook não aceita esse modelo). `get_post` com `refresh` em 3 posts já no banco (1 carrossel, 2 imagens): os 3 lidos pela chamada direta (`direct` 3, `directFallbacks` 0), 3 licenças `direct_call`, todas `ok`, ~0,3–0,4 s cada, com 20–32 s entre elas; nenhum `page_view` para esses posts, nenhum sinal de bloqueio, disjuntor fechado. Sem o modelo de comentários, a amostra veio vazia (`commentsRead` falso), como previsto.
+- **Ainda não visto:** a forma de qualquer resposta suspeita a uma chamada direta (as regras estão em [Sinais de bloqueio](#sinais-de-bloqueio)); o que acontece com o modelo depois de horas (o teto de 5 min evita depender disso).
+
 ## Sinais de bloqueio
 **Não observados** (não dá para provocar com segurança): o que segue é o formato que a arquitetura e as APIs web documentam, sem confirmação nesta sondagem. Detector único: `detectBlockInResponse` e `detectBlockInPath` em `packages/shared/src/block.ts` (sem zod; o content script usa). Um sinal é só `{ code, source, at }`: nunca conteúdo, nunca a URL. Qualquer um abre o disjuntor.
 
@@ -430,6 +451,9 @@ Fim real das listas (`has_next_page: false`) e profundidade máxima de paginaç�
 | `CHECKPOINT_REQUIRED` | `message: "checkpoint_required"`; ou `checkpoint_url` não vazio no primeiro nível; ou `error_type` `checkpoint_required`/`checkpoint_challenge_required` | hipótese |
 | `CHALLENGE_REQUIRED` | `message: "challenge_required"`; ou um objeto `challenge` no primeiro nível; ou `error_type: "challenge_required"` | hipótese |
 | `CHALLENGE_URL` | a URL da **aba** em `/challenge` ou `/challenge/...` (origem `url`): é isso que pega o desafio, conferido no content script, no service worker (`ig_status`, `navigate`) e no daemon (`ig_status`). O detector de respostas também olha a URL da entrada, mas ela é a URL do **pedido** e o hook só captura caminhos de API/GraphQL, então na prática esse caso quase nunca dispara | hipótese |
+| `HTTP_401`, `HTTP_403` | só na chamada direta (sessão 2.6): status 401 ou 403, qualquer corpo | hipótese |
+| `LOGIN_REQUIRED` | só na chamada direta: `message: "login_required"` ou `require_login: true` no primeiro nível, ou o pedido terminou em `/accounts/login/` | hipótese |
+| `NOT_JSON` | só na chamada direta: corpo que não é objeto JSON (HTML, vazio) ou `content-type` `text/html`, em qualquer status, ou resposta de outra origem | hipótese |
 | `SCREEN_TRY_AGAIN_LATER`, `SCREEN_RESTRICTED` | avisos na tela: ver `docs/dom-map.md`, "Avisos de bloqueio e checkpoint" | hipótese |
 
 - **Só o primeiro nível do JSON** (e o primeiro nível de cada item de `errors[]`): uma legenda, bio, comentário ou DM com essas palavras, aninhada em qualquer profundidade, nunca dispara.
@@ -485,5 +509,5 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **Conta privada, perfil restrito por idade, mídia removida, comentários desligados, perfil que bloqueou o usuário.** (Perfil inexistente foi visto em 2026-12-19: ver [Perfil](#perfil-user).)
 - **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
 - **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).
-- **Chamada direta** (`direct_call`) a qualquer endpoint; esta sessão só capturou o que a página baixou.
+- **Resposta suspeita a uma chamada direta** (sessão 2.6): nenhuma vista; ver [Chamada direta](#chamada-direta-sessão-26).
 - **Forma embutida** dos comentários e da grade relacionada em `/p/<shortcode>/` (existem, não foram digeridas; a captura do embutido as pula).

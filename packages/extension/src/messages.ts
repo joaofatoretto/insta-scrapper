@@ -1,10 +1,10 @@
 // Mensagens internas da extensão (service worker, content script e página de opções).
 // Sem zod: este arquivo entra no content script.
 import {
-  ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_BATCH_MAX_BYTES, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS,
-  PAGE_ID_PATTERN, PAGE_NOTICES,
+  ACCOUNT_REASONS, DIRECT_MEDIA_ID_PATTERN, IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, IG_USER_ID_PATTERN, NET_BATCH_MAX_BYTES,
+  NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN, PAGE_NOTICES,
 } from '@insta/shared/constants';
-import type { AccountReason, PageNotice } from '@insta/shared/constants';
+import type { AccountReason, DirectCallKind, PageNotice } from '@insta/shared/constants';
 import type { ActiveAccount, NetFilter } from '@insta/shared';
 import { isBlockCode, isBlockSource } from '@insta/shared/block';
 import type { BlockCode, BlockSource } from '@insta/shared/block';
@@ -28,6 +28,10 @@ export const NAV_GO = 'insta:navigate';
 export const SCROLL_GO = 'insta:scroll';
 /** service worker -> content script: digitar um texto na caixa de busca como pessoa (sessão 2.4). */
 export const SEARCH_TYPE_GO = 'insta:searchType';
+/** service worker -> content script: quais pedidos da chamada direta têm modelo vivo na página (sessão 2.6). */
+export const DIRECT_STATUS = 'insta:directStatus';
+/** service worker -> content script: a página refaz o modelo do kind com outro alvo (chamada direta, sessão 2.6). */
+export const DIRECT_GO = 'insta:directGo';
 /** content script -> service worker: sinal de bloqueio visto na página (só código e origem). */
 export const BLOCK_SIGNAL = 'insta:blockSignal';
 /** Alarme que acorda o service worker para reconectar (setTimeout não acorda um worker parado). */
@@ -179,4 +183,22 @@ export function parseNetWaitRequest(raw: unknown): NetWaitRequest | null {
   const cursor = cursorFields(r);
   if (!cursor) return null;
   return { type: NET_WAIT, filter, timeoutMs: r.timeoutMs, ...cursor };
+}
+
+export interface DirectGoRequest {
+  type: typeof DIRECT_GO;
+  kind: DirectCallKind;
+  target: string;
+}
+
+/** Valida o pedido de chamada direta (só type, kind e target; alvo no formato do kind); null se fora do formato. */
+export function parseDirectGoRequest(raw: unknown): DirectGoRequest | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.type !== DIRECT_GO || Object.keys(r).some((k) => k !== 'type' && k !== 'kind' && k !== 'target')) return null;
+  const { kind, target } = r;
+  if (typeof target !== 'string') return null;
+  if (kind === 'post_shortcode' && IG_SHORTCODE_PATTERN.test(target)) return { type: DIRECT_GO, kind, target };
+  if (kind === 'media_comments' && DIRECT_MEDIA_ID_PATTERN.test(target)) return { type: DIRECT_GO, kind, target };
+  return null;
 }

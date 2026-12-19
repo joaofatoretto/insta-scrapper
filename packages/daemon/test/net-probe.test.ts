@@ -194,4 +194,34 @@ describe('net-probe (CLI)', () => {
     const json = JSON.stringify(rep);
     for (const m of [...MARKERS, 'https://']) expect(json, m).not.toContain(m);
   });
+
+  it('nomes do pedido (sessão 2.6): cada registro leva request como veio; o grupo junta cabeçalhos (ordem alfabética), campos e variáveis', () => {
+    seq = 0;
+    const gql = (request: NetEntry['request']) =>
+      entry(IG + '/api/graphql', JSON.stringify({ data: { a: 'VALOR_x' } }), {
+        kind: 'xhr', method: 'POST', friendlyName: 'InventadaQuery', ...(request ? { request } : {}),
+      });
+    const a = gql({ headers: ['content-type', 'x-csrftoken', 'x-fb-friendly-name'], fields: ['av', 'fb_dtsg', 'variables', 'doc_id'], variables: ['shortcode'] });
+    const b = gql({ headers: ['content-type', 'x-asbd-id'], fields: ['av', 'lsd', 'variables'], variables: ['shortcode', 'child_comment_count'] });
+    const c = gql(undefined);
+    const rest = entry(IG + '/api/v1/media/31415926535/comments/?can_support_threading=true', JSON.stringify({ comments: [] }), {
+      kind: 'xhr', request: { headers: ['x-ig-app-id', 'x-csrftoken'] },
+    });
+    const rep = buildReport([a, b, c, rest].map((entry) => ({ pageId: PAGE_A, entry })), { createdAt: new Date(0), navigated: false });
+    expect(rep.records.map((r) => r.request)).toEqual([a.request, b.request, undefined, rest.request]);
+    const g = rep.summary.find((x) => x.friendlyName === 'InventadaQuery')!;
+    expect(g.count).toBe(3);
+    expect(g.requestHeaders).toEqual(['content-type', 'x-asbd-id', 'x-csrftoken', 'x-fb-friendly-name']);
+    expect(g.requestFields).toEqual(['av', 'fb_dtsg', 'variables', 'doc_id', 'lsd']);
+    expect(g.requestVariables).toEqual(['shortcode', 'child_comment_count']);
+    const r = rep.summary.find((x) => x.endpoint.includes('comments'))!;
+    expect(r.requestHeaders).toEqual(['x-csrftoken', 'x-ig-app-id']);
+    expect(r).not.toHaveProperty('requestFields');
+    expect(r).not.toHaveProperty('requestVariables');
+    // Sem nomes em nenhuma resposta do grupo: nenhum campo request*.
+    const plain = buildReport([{ pageId: PAGE_A, entry: c }], { createdAt: new Date(0), navigated: false });
+    expect(Object.keys(plain.summary[0]!).filter((k) => k.startsWith('request'))).toEqual([]);
+    const text = JSON.stringify(rep);
+    for (const m of MARKERS) expect(text).not.toContain(m);
+  });
 });

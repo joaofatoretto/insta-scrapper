@@ -1,11 +1,13 @@
 // Governador de ritmo: toda ação na conta pede licença aqui (acquire) e recebe uma Grant ou uma Denial. Fonte única no
 // daemon; a extensão tem só um teto local de reserva. Aplica, nesta ordem: disjuntor, horário ativo, descanso entre blocos
 // de uso, orçamentos por hora e por dia (janelas móveis, com rampa de aquecimento) e o intervalo humano desde a última ação.
+// Orçamentos compartilhados (SHARED_BUDGETS, sessão 2.6): page_view e direct_call, além do teto de cada classe, somam as
+// licenças contra os tetos de page_view (uma chamada direta conta como uma página aberta).
 // Os pedidos passam um de cada vez (fila). O estado (contagens, bloco de uso, primeira execução) persiste em
 // <dataDir>/state/governor.json e sobrevive a um reinício. Nada de conteúdo: o alvo é um id ou um tipo de página.
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { ACTION_CLASSES, ErrorCode, isActionClass, randomDelay } from '@insta/shared';
+import { ACTION_CLASSES, ErrorCode, SHARED_BUDGETS, isActionClass, randomDelay } from '@insta/shared';
 import type { ActionClass, ErrorCodeValue } from '@insta/shared';
 import { z } from 'zod';
 import { readJsonState, stateDir, StateFileError, writeJsonAtomic } from '../state-file';
@@ -196,9 +198,20 @@ export class Governor {
       const c = this.#caps(cls, now);
       const dayUsed = this.#window(cls, now, DAY_MS).length;
       const hourUsed = this.#window(cls, now, HOUR_MS).length;
+      let hourLeft = Math.min(c.hourCap - hourUsed, c.dayCap - dayUsed);
+      let dayLeft = c.dayCap - dayUsed;
+      // Orçamento compartilhado: o que sobra é também limitado pela soma do grupo contra os tetos da classe capsOf.
+      for (const g of sharedBudgetsOf(cls)) {
+        const sc = this.#caps(g.capsOf, now);
+        const times = this.#sharedTimes(g.classes);
+        const sDay = times.filter((t) => t > now - DAY_MS).length;
+        const sHour = times.filter((t) => t > now - HOUR_MS).length;
+        dayLeft = Math.min(dayLeft, sc.dayCap - sDay);
+        hourLeft = Math.min(hourLeft, sc.hourCap - sHour, sc.dayCap - sDay);
+      }
       classes[cls] = {
-        hour: { used: hourUsed, limit: c.hourCap, remaining: Math.max(0, Math.min(c.hourCap - hourUsed, c.dayCap - dayUsed)) },
-        day: { used: dayUsed, limit: this.#config.classes[cls].perDay, cap: c.dayCap, remaining: Math.max(0, c.dayCap - dayUsed) },
+        hour: { used: hourUsed, limit: c.hourCap, remaining: Math.max(0, hourLeft) },
+        day: { used: dayUsed, limit: this.#config.classes[cls].perDay, cap: c.dayCap, remaining: Math.max(0, dayLeft) },
         rampDay: c.rampDay,
       };
     }
@@ -273,17 +286,37 @@ export class Governor {
     return this.#budget(cls, now);
   }
 
+  /**
+   * Orçamentos: primeiro os tetos da própria classe; depois, em cada orçamento compartilhado do qual a classe faz parte, a soma
+   * das licenças do grupo contra os tetos da classe capsOf. Recusado pelos dois: vale a recusa de retryAt mais tarde (antes
+   * dele a outra ainda recusaria); sem retryAt (teto 0 na config) vence sempre.
+   */
   #budget(cls: ActionClass, now: number): Denial | null {
-    const c = this.#caps(cls, now);
-    const day = this.#window(cls, now, DAY_MS);
-    const hour = this.#window(cls, now, HOUR_MS);
+    let denial = this.#capDenial(cls, cls, this.#state.grants[cls], now);
+    for (const g of sharedBudgetsOf(cls)) {
+      const d = this.#capDenial(cls, g.capsOf, this.#sharedTimes(g.classes), now, g.classes.join(' + '));
+      if (d === null) continue;
+      if (denial === null || (denial.retryAt !== null && (d.retryAt === null || d.retryAt > denial.retryAt))) denial = d;
+    }
+    return denial;
+  }
+
+  /**
+   * Recusa por orçamento de cls, contando as licenças times (em ordem) contra os tetos de capsOf (dia, com a rampa, e hora).
+   * shared = nome do grupo na mensagem (orçamento compartilhado); ausente = orçamento da própria classe.
+   */
+  #capDenial(cls: ActionClass, capsOf: ActionClass, times: readonly number[], now: number, shared?: string): Denial | null {
+    const c = this.#caps(capsOf, now);
+    const day = times.filter((t) => t > now - DAY_MS);
+    const hour = times.filter((t) => t > now - HOUR_MS);
+    const name = shared === undefined ? cls : shared + ' (soma, tetos de ' + capsOf + ')';
     if (day.length >= c.dayCap) {
       const candidates: number[] = [];
       if (c.dayCap > 0) candidates.push(day[day.length - c.dayCap]! + DAY_MS);
       // A rampa sobe no próximo dia sem bloqueio: o teto maior pode abrir espaço antes de a janela andar.
-      const ramp = this.#config.classes[cls].ramp;
-      if (ramp && ramp.stepPerDay > 0 && c.dayCap < this.#config.classes[cls].perDay) {
-        const nextCap = Math.min(this.#config.classes[cls].perDay, c.dayCap + ramp.stepPerDay);
+      const ramp = this.#config.classes[capsOf].ramp;
+      if (ramp && ramp.stepPerDay > 0 && c.dayCap < this.#config.classes[capsOf].perDay) {
+        const nextCap = Math.min(this.#config.classes[capsOf].perDay, c.dayCap + ramp.stepPerDay);
         if (nextCap > day.length) candidates.push(c.rampBase + (c.rampDay + 1) * DAY_MS);
       }
       const retryAt = candidates.length > 0 ? Math.min(...candidates) : null;
@@ -292,8 +325,8 @@ export class Governor {
         cls,
         ErrorCode.BUDGET_EXHAUSTED,
         retryAt === null
-          ? 'Classe ' + cls + ' desligada na config (teto diário 0).'
-          : 'Orçamento por dia de ' + cls + ' esgotado (' + used + '): tente de novo a partir de ' + iso(retryAt) + '.',
+          ? 'Classe ' + capsOf + ' desligada na config (teto diário 0).'
+          : 'Orçamento por dia de ' + name + ' esgotado (' + used + '): tente de novo a partir de ' + iso(retryAt) + '.',
         retryAt,
       );
     }
@@ -303,12 +336,17 @@ export class Governor {
         cls,
         ErrorCode.BUDGET_EXHAUSTED,
         retryAt === null
-          ? 'Classe ' + cls + ' desligada na config (teto por hora 0).'
-          : 'Orçamento por hora de ' + cls + ' esgotado (' + hour.length + '/' + c.hourCap + '): tente de novo a partir de ' + iso(retryAt) + '.',
+          ? 'Classe ' + capsOf + ' desligada na config (teto por hora 0).'
+          : 'Orçamento por hora de ' + name + ' esgotado (' + hour.length + '/' + c.hourCap + '): tente de novo a partir de ' + iso(retryAt) + '.',
         retryAt,
       );
     }
     return null;
+  }
+
+  /** Licenças de todas as classes do grupo, em ordem (as de cada classe já estão em ordem). */
+  #sharedTimes(classes: readonly ActionClass[]): number[] {
+    return classes.flatMap((k) => this.#state.grants[k]).sort((a, b) => a - b);
   }
 
   /** Tetos efetivos: dia = min(perDay, inicial + passo x dias sem bloqueio); hora = min(perHour, teto do dia). */
@@ -387,6 +425,11 @@ export class Governor {
     const out: PersistedState = { version: 1, firstRunAt: s.firstRunAt, lastActionAt: s.lastActionAt, grants: s.grants, block: s.block, restUntil: s.restUntil };
     writeJsonAtomic(this.#path, out);
   }
+}
+
+/** Orçamentos compartilhados (SHARED_BUDGETS) dos quais a classe faz parte. */
+function sharedBudgetsOf(cls: ActionClass): readonly Readonly<{ classes: readonly ActionClass[]; capsOf: ActionClass }>[] {
+  return SHARED_BUDGETS.filter((g) => g.classes.includes(cls));
 }
 
 function emptyGrants(): Record<ActionClass, number[]> {
