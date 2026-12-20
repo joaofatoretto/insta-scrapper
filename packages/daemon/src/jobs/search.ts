@@ -81,6 +81,11 @@ const URL_FALLBACK_CODES: readonly string[] = [ErrorCode.NO_RESULTS_LINK, ErrorC
  * usada; vai direto pela URL, sem gastar /explore/ nem a digitação).
  */
 export const VIA_QUERY_TOO_LONG = 'QUERY_TOO_LONG';
+/**
+ * viaCode da palavra-chave: a caixa não oferece gesto para a página de resultados de uma palavra (sessão 2.7, ao vivo), então
+ * digitar só gastaria dois page_view antes da mesma URL. A palavra-chave vai direto pela URL (decisão do usuário, 20/12/2026).
+ */
+export const VIA_KEYWORD_DIRECT = 'KEYWORD_DIRECT';
 
 export const searchParamsSchema = searchJobParamsSchema;
 export type SearchParams = SearchJobParams;
@@ -377,6 +382,7 @@ async function openThroughBox(r: Run): Promise<Opened> {
   const type = p.type as 'hashtag' | 'keyword';
   const text = type === 'hashtag' ? '#' + p.query : p.query;
   const byUrl = async (viaCode: string): Promise<Opened> => ({ at: await navigateTo(ctx, searchPageUrl(type, p.query)), via: 'url', viaCode });
+  if (type === 'keyword') return byUrl(VIA_KEYWORD_DIRECT);
   if (Array.from(text).length > SEARCH_QUERY_MAX_CHARS) return byUrl(VIA_QUERY_TOO_LONG);
   let navigated = false;
   if (!onExplore(await tabUrl(ctx))) {

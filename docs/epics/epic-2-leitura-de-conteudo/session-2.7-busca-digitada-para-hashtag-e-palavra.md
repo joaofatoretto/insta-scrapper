@@ -93,3 +93,10 @@ Sessão concluída: T1 a T4 marcadas, status review. **Nada commitado** (o coord
 - Banco real (só contagens): as 3 buscas da conferência ao vivo terminaram no limit (hashtag 20/20 e 40/40, keyword 20/20).
 - Procurei no diff e nos arquivos novos os textos buscados, shortcodes, ids e handles do banco real: nenhum aparece (só uma palavra comum que já estava nos docs).
 - Para o usuário: a palavra-chave hoje é digitada e depois aberta pela URL (a caixa não oferece gesto), o que custa até 3 page_view em vez de 1; se preferir, uma mudança pequena faz a palavra-chave ir direto pela URL.
+
+### 2026-12-20 — Claude (coordenador da execução)
+
+#### Decisão do usuário e mudança (20/12/2026)
+- A palavra-chave vai direto pela URL de resultados (via url, viaCode KEYWORD_DIRECT), sem abrir /explore/ nem digitar: a caixa não oferece gesto para uma palavra, e digitar só gastava dois page_view antes da mesma URL. A hashtag continua pelo caminho digitado.
+- Arquivos: packages/daemon/src/jobs/search.ts (VIA_KEYWORD_DIRECT), packages/daemon/test/search.test.ts (4 testes ajustados), docs/tools.md.
+- Checado: pnpm -r build e pnpm -r typecheck limpos; pnpm -r test verde (shared 216, extensão 589, daemon 362, mcp 82). Sem conferência ao vivo nova: o caminho pela URL é o mesmo que a 2.4 e a 2.7 já usaram ao vivo.

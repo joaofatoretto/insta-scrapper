@@ -10,7 +10,7 @@ import {
 } from '../src/index';
 import { JobInterrupt } from '../src/jobs';
 import type { StepContext } from '../src/jobs/types';
-import { SEARCH_SUGGEST_SETTLE_MS, VIA_QUERY_TOO_LONG } from '../src/jobs/search';
+import { SEARCH_SUGGEST_SETTLE_MS, VIA_KEYWORD_DIRECT, VIA_QUERY_TOO_LONG } from '../src/jobs/search';
 import type { JobRecord, JobStatus } from '../src/index';
 import { FakeClock, connectFakeExtension, rpcCall, startTestDaemon, testGovernorConfig } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
@@ -256,7 +256,7 @@ describe('job search: accounts (caixa de busca)', () => {
 });
 
 describe('job search: hashtag e keyword (página de resultados)', () => {
-  it('keyword reels: digita na caixa; sem sugestão dos resultados abre pela URL (via url, NO_RESULTS_LINK); filtra por kind sem repetir mídia, rola (search_results, 2 passos) até o limit', async () => {
+  it('keyword reels: direto pela URL, sem digitar (via url, KEYWORD_DIRECT); filtra por kind sem repetir mídia, rola (search_results, 2 passos) até o limit', async () => {
     const tab = new FakeSearchTab({
       pages: [
         keywordBody([...kw(range(1, 5)), { n: 6, type: 'image' }, { n: 7, type: 'carousel' }, { n: 8, type: 'video' }, { n: 9, noProductType: true, type: 'video' }], true),
@@ -267,13 +267,11 @@ describe('job search: hashtag e keyword (página de resultados)', () => {
     const s = setup(tab);
     const job = startSearch(s.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 9 });
     const done = await finished(s, job);
-    expect(navs(tab)).toEqual([EXPLORE, searchPageUrl('keyword', QUERY)]);
-    expect(navs(tab)[1]).toBe('https://www.instagram.com/explore/search/keyword/?q=palavra%20inventada');
-    // Pela caixa primeiro: digita o texto, conta as sugestões (de novo depois da espera curta) e, sem alvo, vai pela URL.
-    expect(gestures(tab)).toEqual(['navigate', 'search_type', 'search_open:inspect', 'search_open:inspect', 'navigate']);
-    expect(tab.calls.find((c) => c.method === 'search_type')!.params).toEqual({ query: QUERY });
-    expect(tab.calls.find((c) => c.method === 'net_wait' && c.params.timeoutMs === SEARCH_SUGGEST_SETTLE_MS)).toBeDefined();
-    expect(done.summary).toMatchObject({ via: 'url', viaCode: ErrorCode.NO_RESULTS_LINK });
+    expect(navs(tab)).toEqual([searchPageUrl('keyword', QUERY)]);
+    expect(navs(tab)[0]).toBe('https://www.instagram.com/explore/search/keyword/?q=palavra%20inventada');
+    // A caixa não oferece gesto para uma palavra: nada de /explore/, digitação nem contagem de sugestões.
+    expect(gestures(tab)).toEqual(['navigate']);
+    expect(done.summary).toMatchObject({ via: 'url', viaCode: VIA_KEYWORD_DIRECT });
     expect(tab.calls.filter((c) => c.method === 'scroll').map((c) => c.params)).toEqual([
       { target: 'search_results', steps: 2 }, { target: 'search_results', steps: 2 },
     ]);
@@ -386,9 +384,9 @@ describe('job search: hashtag e keyword (página de resultados)', () => {
     };
     const s = setup(tab);
     const a = await finished(s, startSearch(s.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 10 }));
-    // Reabre pela caixa de novo (/explore/, digita, conta) e, sem sugestão, pela URL.
-    expect(navs(tab)).toEqual([EXPLORE, searchPageUrl('keyword', QUERY), EXPLORE, searchPageUrl('keyword', QUERY)]);
-    expect(tab.count('search_type')).toBe(2);
+    // Palavra-chave: reabre direto pela URL.
+    expect(navs(tab)).toEqual([searchPageUrl('keyword', QUERY), searchPageUrl('keyword', QUERY)]);
+    expect(tab.count('search_type')).toBe(0);
     expect(a.summary).toMatchObject({ results: 6, stop: 'end' });
     expect(resultRows(s, a.id).map((r) => r.post_id)).toEqual(range(1, 6).map(kwPostId));
 
@@ -397,7 +395,7 @@ describe('job search: hashtag e keyword (página de resultados)', () => {
     const s2 = setup(loop);
     const b = await finished(s2, startSearch(s2.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 10 }));
     expect(b.summary).toMatchObject({ results: 3, stop: 'stalled' });
-    expect(navs(loop)).toHaveLength(4);
+    expect(navs(loop)).toHaveLength(2);
   });
 
   it('params: kind obrigatório em hashtag e keyword e proibido em accounts; limits por tipo; hashtag só letras, dígitos e _; texto sem controle', () => {
@@ -454,7 +452,7 @@ describe('job search: hashtag e keyword pela caixa (sessão 2.7)', () => {
     expect(done.summary).toMatchObject({ via: 'typed', results: 6 });
   });
 
-  it('hashtag sem a sugestão exata: pela URL com viaCode NO_RESULTS_LINK; keyword com o link dos resultados do texto: pelo clique', async () => {
+  it('hashtag sem a sugestão exata: pela URL com viaCode NO_RESULTS_LINK; keyword, mesmo com o link dos resultados na tela: direto pela URL', async () => {
     const a = new FakeSearchTab({ url: EXPLORE, pages: PAGES() });
     const sa = setup(a);
     const ja = await finished(sa, startSearch(sa.q, { type: 'hashtag', query: 'tag_inventada', kind: 'reels', limit: 10 }));
@@ -465,20 +463,21 @@ describe('job search: hashtag e keyword pela caixa (sessão 2.7)', () => {
     const b = new FakeSearchTab({ url: EXPLORE, suggest: 'exact', pages: PAGES() });
     const sb = setup(b);
     const jb = await finished(sb, startSearch(sb.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 10 }));
-    expect(navs(b)).toEqual([]);
-    expect(opens(b)).toEqual([{ query: QUERY, how: 'inspect' }, { query: QUERY, how: 'link' }]);
-    expect(jb.summary).toMatchObject({ via: 'typed', results: 6 });
+    expect(navs(b)).toEqual([searchPageUrl('keyword', QUERY)]);
+    expect(opens(b)).toEqual([]);
+    expect(b.count('search_type')).toBe(0);
+    expect(jb.summary).toMatchObject({ via: 'url', viaCode: VIA_KEYWORD_DIRECT, results: 6 });
   });
 
   it('sem caixa duas vezes (na página e em /explore/): pela URL com viaCode NO_SEARCH_BOX, sem contar sugestões', async () => {
     for (const url of ['https://www.instagram.com/', EXPLORE]) {
       const tab = new FakeSearchTab({ url, box: 'never', pages: PAGES() });
       const s = setup(tab);
-      const done = await finished(s, startSearch(s.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 10 }));
+      const done = await finished(s, startSearch(s.q, { type: 'hashtag', query: 'tag_inventada', kind: 'reels', limit: 10 }));
       expect(gestures(tab), url).toEqual(url === EXPLORE
         ? ['search_type', 'navigate', 'search_type', 'navigate']
         : ['navigate', 'search_type', 'navigate']);
-      expect(navs(tab).at(-1)).toBe(searchPageUrl('keyword', QUERY));
+      expect(navs(tab).at(-1)).toBe(searchPageUrl('hashtag', 'tag_inventada'));
       expect(done.summary).toMatchObject({ via: 'url', viaCode: ErrorCode.NO_SEARCH_BOX, results: 6 });
     }
   });
