@@ -202,6 +202,11 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 | Busca por palavra/hashtag | `view_count` veio `null` | |
 | Explorar | `play_count`, `ig_play_count`, `fb_play_count` (inteiros) | `video_duration` (número) |
 
+**Arquivos de mídia no CDN (sessão 3.1, visto ao vivo em 20/12/2026):**
+- **Vídeo progressivo com áudio:** as URLs de `video_versions` (o parser guarda a maior em `media.video_url`) são MP4 progressivos **com** a faixa de áudio: o ffprobe de um reel (720x1280) e de um filho de vídeo de carrossel (720x900) mostrou h264 + aac. O download usa essa versão; o `video_dash_manifest` (MPD, ~18 KB) só serve de reserva: o parser guarda a URL da maior `Representation` de vídeo (sem áudio) e da maior de áudio (`media.dash_video_url` e `media.dash_audio_url`, migração 8), para juntar com o ffmpeg quando não há progressiva ou ela vem sem áudio. `has_audio` `false` = vídeo mudo é o esperado (`posts.has_audio`).
+- **Hosts:** `instagram.<pop>.fna.fbcdn.net` (também existe `*.cdninstagram.com`). O download aceita só https desses sufixos (`CDN_HOST_SUFFIXES`), segue redirect só para eles e manda só User-Agent genérico, `Accept` e `Accept-Encoding: identity` (mais `Range` na retomada): baixado sem cookie, 200 `video/mp4`. O CDN não vê a conta.
+- **Expiração:** a query traz `_nc_*`, `oh` e `oe`; `oe` é a expiração em hexa (epoch em segundos; `cdnExpiry` em `packages/shared/src/media.ts`). Visto no banco em 19/12/2026: vídeo ~32–36 h depois da leitura, imagem ~4,4 dias. URL com `oe` até agora + 5 min não é pedida; 403/410 do CDN também conta como vencida (a releitura do criador traz URLs novas).
+
 ## Comentários
 - **Tela e ação:** abrir o post (modal ou página). A primeira página chega com o post. **"Carregar mais comentários"** (botão com ícone de aria-label "Carregar mais comentários") pede as seguintes; **rolar dentro do modal não pagina**: é o botão.
 - **Requisição:** `GET /api/v1/media/<media_id>/comments/`.

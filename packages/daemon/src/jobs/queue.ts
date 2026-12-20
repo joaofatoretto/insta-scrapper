@@ -13,6 +13,8 @@
 //   O job grava a conta da primeira checagem (jobs.account_id) e os dados levam read_by; conta diferente = paused
 //   ACCOUNT_CHANGED (depois do passo, o resultado dele é descartado); logada com a conta ilegível = paused ACCOUNT_UNKNOWN;
 //   extensão anterior à 1.6 (sem o campo account) = segue sem conta (account_id e read_by null). Retomar confere de novo.
+//   Passo que não usa a aba (JobType.usesTab false, sessão 3.1: o download do CDN) não confere a conta (read_by null); o
+//   disjuntor vale do mesmo jeito.
 // - Daemon reiniciado: todo 'running' vira paused ('restart'), com o cursor salvo. Isso só acontece em startRunner (o
 //   daemon chama depois de o listen dar certo): um segundo daemon que falha com a porta ocupada nunca mexe nos jobs do
 //   primeiro.
@@ -74,6 +76,12 @@ export const PAUSE_CODES: readonly string[] = [
   ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, ErrorCode.LOCAL_CAP, ErrorCode.BUSY, ErrorCode.ACCOUNT_CHANGED, ErrorCode.ACCOUNT_UNKNOWN,
   ErrorCode.TAB_HIDDEN,
 ];
+
+/**
+ * Métodos que um passo sem a aba (usesTab false) pode chamar: só os que não tocam nela nem na conta. O resto (navigate, scroll,
+ * net_*, search_*, direct_call, ig_status) é recusado com FORBIDDEN: o passo sem a conferência da conta nunca age na aba.
+ */
+export const TAB_FREE_RPC_METHODS: readonly string[] = ['limits', 'ping'];
 
 /** Código interno de um passo abortado (nunca gravado: o motivo do aborto é que decide o estado). */
 const ABORTED = 'ABORTED';
@@ -363,14 +371,16 @@ export class JobQueue {
           this.#pauseAllForBreaker(b.code);
           break;
         }
-        // Conta ativa antes do passo (grava a do job na primeira vez).
-        const before = await this.#checkAccount(cur, run, track);
+        // Conta ativa antes do passo (grava a do job na primeira vez). Passo que não usa a aba (usesTab false, sessão 3.1: só
+        // o CDN) não confere a conta e grava com read_by null; o disjuntor, acima, vale do mesmo jeito.
+        const tab = usesTab(type, cur.cursor);
+        const before = tab ? await this.#checkAccount(cur, run, track) : { job: cur, accountId: null };
         if (!before) break;
         pending = null;
         cur = before.job;
         const step = cur;
         const stepPromise = Promise.resolve().then(() =>
-          type.step(this.#context(job.id, run.ac.signal), { id: job.id, params: params.data, cursor: step.cursor }),
+          type.step(this.#context(job.id, run.ac.signal, tab), { id: job.id, params: params.data, cursor: step.cursor }),
         );
         pending = stepPromise;
         const outcome = await raceAbort(stepPromise, run.ac.signal);
@@ -381,7 +391,7 @@ export class JobQueue {
           break;
         }
         // De novo depois do passo: trocou de conta no meio (ou parou por outro motivo) = o resultado é descartado.
-        const after = await this.#checkAccount(cur, run, track);
+        const after = tab ? await this.#checkAccount(cur, run, track) : { accountId: null };
         if (!after) break;
         pending = null;
         const next = this.#commit(job.id, outcome.v, after.accountId);
@@ -403,10 +413,12 @@ export class JobQueue {
     }
   }
 
-  #context(jobId: string, signal: AbortSignal): StepContext {
+  /** tab false (usesTab, sessão 3.1): o passo não pode tocar na aba; só TAB_FREE_RPC_METHODS passam. */
+  #context(jobId: string, signal: AbortSignal, tab = true): StepContext {
     const rpc = async (method: string, params?: unknown): Promise<RpcResponse> => {
       if (signal.aborted) throw new JobInterrupt(ABORTED);
       if (!JOB_RPC_METHODS.includes(method)) throw new JobInterrupt(ErrorCode.FORBIDDEN);
+      if (!tab && !TAB_FREE_RPC_METHODS.includes(method)) throw new JobInterrupt(ErrorCode.FORBIDDEN);
       return this.#dispatch(method, params ?? {}, { signal, jobId });
     };
     const s = this.#store;
@@ -420,6 +432,8 @@ export class JobQueue {
       postsByIds: (ids) => s.postsByIds(ids),
       postsByShortcodes: (scs) => s.postsByShortcodes(scs),
       jobPosts: (id, o) => s.jobPosts(id, o),
+      postsOfOwner: (id, n) => s.postsOfOwner(id, n),
+      postByPk: (pk) => s.postByPk(pk),
     };
     return {
       jobId,
@@ -702,6 +716,16 @@ export class JobQueue {
         // Um ouvinte com erro não impede os outros.
       }
     }
+  }
+}
+
+/** O passo deste cursor usa a aba (JobType.usesTab; ausente, ou o gancho lançou = sim). */
+function usesTab(type: JobType<unknown>, cursor: unknown): boolean {
+  if (!type.usesTab) return true;
+  try {
+    return type.usesTab(cursor) !== false;
+  } catch {
+    return true;
   }
 }
 

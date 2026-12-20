@@ -297,7 +297,24 @@ const viewsDeReels: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels];
+/**
+ * Download de mídia (sessão 3.1): media.dash_video_url e media.dash_audio_url (a maior representação de vídeo e a de áudio
+ * do manifesto DASH, para juntar quando não há progressiva ou ela veio sem áudio) e posts.has_audio (0/1, o has_audio do
+ * Instagram). Como as outras colunas, null nunca apaga (COALESCE no upsert). Linhas de antes ficam com null (desconhecido).
+ */
+const downloadDeMidia: Migration = {
+  version: 8,
+  name: 'download de mídia',
+  up(sql) {
+    sql.exec(`
+      ALTER TABLE media ADD COLUMN dash_video_url TEXT;
+      ALTER TABLE media ADD COLUMN dash_audio_url TEXT;
+      ALTER TABLE posts ADD COLUMN has_audio INTEGER;
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

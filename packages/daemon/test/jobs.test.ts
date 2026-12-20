@@ -553,7 +553,7 @@ describe('fila de jobs', () => {
     expect(seen).not.toBeNull();
     expect(seen!).not.toHaveProperty('store');
     const read = seen!.read as Record<string, unknown>;
-    expect(Object.keys(read).sort()).toEqual(['edges', 'getMedia', 'getPost', 'getUser', 'jobPosts', 'postsByIds', 'postsByShortcodes', 'usersByUsername']);
+    expect(Object.keys(read).sort()).toEqual(['edges', 'getMedia', 'getPost', 'getUser', 'jobPosts', 'postByPk', 'postsByIds', 'postsByShortcodes', 'postsOfOwner', 'usersByUsername']);
     expect(read).not.toHaveProperty('upsertUser');
     expect(Object.isFrozen(read)).toBe(true);
     expect((read.getUser as (id: string) => unknown)('1000')).toMatchObject({ id: '1000' });
@@ -1167,5 +1167,109 @@ describe('fila: media_probe', () => {
     expect(td.daemon.jobs.get(job.id)).toMatchObject({ pauseReason: ErrorCode.ACCOUNT_CHANGED, cursor: null, accountId: TEST_ACCOUNT.id });
     expect(td.daemon.governor.limits().classes.page_view.hour.used).toBe(1);
     for (const secret of [TEST_ACCOUNT.id, TEST_ACCOUNT_B.id, TEST_ACCOUNT.handle!, TEST_ACCOUNT_B.handle!]) expect(td.logs.join('\n')).not.toContain(secret);
+  });
+});
+
+// Passos sem a aba (sessão 3.1) ---------------------------------------------------------------------------------------
+
+describe('fila: passos que não usam a aba (usesTab)', () => {
+  /** counterType com usesTab: só os passos de tabSteps usam a aba. */
+  function tabType(calls: number[], tabSteps: number[], before?: Hook): JobType<{ steps: number }> {
+    return { ...counterType(calls, before, 'cdn'), usesTab: (cursor) => tabSteps.includes((cursor as { i: number } | null)?.i ?? 0) };
+  }
+
+  it('passo sem a aba não pergunta ig_status e grava read_by null; o com a aba confere a conta e grava read_by', async () => {
+    let statusCalls = 0;
+    const calls: number[] = [];
+    const s = setup([tabType(calls, [1])], undefined, undefined, { status: () => (statusCalls++, rpcOk(fakeIgStatusResult())) });
+    s.q.startRunner();
+    const job = started(s.q.start('cdn', { steps: 3 }));
+    await until(statusIs(s.q, job.id, 'done'));
+    expect(calls).toEqual([0, 1, 2]);
+    // Antes e depois do passo 1, só.
+    expect(statusCalls).toBe(2);
+    expect(s.store.getUser('1000')!.read_by).toBeNull();
+    expect(s.store.getUser('1001')!.read_by).toBe(TEST_ACCOUNT.id);
+    expect(s.store.getUser('1002')!.read_by).toBeNull();
+    expect(s.q.get(job.id)!.accountId).toBe(TEST_ACCOUNT.id);
+  });
+
+  it('sem extensão: os passos sem a aba andam; o primeiro com a aba pausa com o código e retoma dele', async () => {
+    let connected = false;
+    const calls: number[] = [];
+    const s = setup([tabType(calls, [2])], undefined, undefined, {
+      status: () => rpcOk({ ...fakeIgStatusResult(), extensionConnected: connected, ...(connected ? {} : { tabOpen: false, loggedIn: false }) }),
+    });
+    s.q.startRunner();
+    const job = started(s.q.start('cdn', { steps: 4 }));
+    await until(statusIs(s.q, job.id, 'paused'), 'pausa no passo com a aba');
+    expect(s.q.get(job.id)).toMatchObject({ pauseReason: ErrorCode.EXTENSION_NOT_CONNECTED, cursor: { i: 2 } });
+    expect(calls).toEqual([0, 1]);
+    connected = true;
+    expect(s.q.resume(job.id).ok).toBe(true);
+    await until(statusIs(s.q, job.id, 'done'));
+    expect(calls).toEqual([0, 1, 2, 3]);
+  });
+
+  it('o disjuntor vale também nos passos sem a aba: aberto no meio, o job pausa (breaker) e não começa outro passo', async () => {
+    const calls: number[] = [];
+    let s!: Setup;
+    const g = gate();
+    s = setup([tabType(calls, [], async (i, ctx) => {
+      if (i === 1) {
+        s.breaker.trip({ code: 'HTTP_429', source: 'network' });
+        await g.wait(ctx.signal);
+      }
+    })]);
+    s.q.startRunner();
+    const job = started(s.q.start('cdn', { steps: 3 }));
+    await until(statusIs(s.q, job.id, 'paused'), 'pausa pelo disjuntor');
+    expect(s.q.get(job.id)).toMatchObject({ pauseReason: 'breaker', cursor: { i: 1 } });
+    expect(s.q.resume(job.id)).toMatchObject({ ok: false, code: ErrorCode.BLOCKED });
+    await realSleep(20);
+    expect(calls).toEqual([0, 1]);
+    expect(s.dispatched).toEqual([]);
+  });
+
+  it('passo sem a aba não pode tocar nela: navigate, scroll, net_* e ig_status recusados com FORBIDDEN; limits e ping passam', async () => {
+    const seen: string[] = [];
+    const t: JobType<{ steps: number }> = {
+      ...counterType([], async (_i, ctx) => {
+        for (const m of ['limits', 'ping']) {
+          await ctx.call(m, {});
+          seen.push(m + ':ok');
+        }
+        for (const m of ['navigate', 'scroll', 'net_responses', 'net_wait', 'search_type', 'search_open', 'direct_call', 'ig_status']) {
+          try {
+            await ctx.call(m, {});
+            seen.push(m + ':ok');
+          } catch (err) {
+            seen.push(m + ':' + (err as JobInterrupt).code);
+          }
+        }
+        await ctx.call('navigate', { url: 'https://www.instagram.com/' });
+      }, 'cdn'),
+      usesTab: () => false,
+    };
+    const s = setup([t]);
+    s.q.startRunner();
+    const job = started(s.q.start('cdn', { steps: 1 }));
+    await until(statusIs(s.q, job.id, 'failed'));
+    expect(s.q.get(job.id)!.errorCode).toBe(ErrorCode.FORBIDDEN);
+    expect(seen).toEqual([
+      'limits:ok', 'ping:ok', 'navigate:FORBIDDEN', 'scroll:FORBIDDEN', 'net_responses:FORBIDDEN', 'net_wait:FORBIDDEN', 'search_type:FORBIDDEN',
+      'search_open:FORBIDDEN', 'direct_call:FORBIDDEN', 'ig_status:FORBIDDEN',
+    ]);
+    expect(s.dispatched).toEqual(['limits', 'ping']);
+  });
+
+  it('gancho que lança conta como passo com a aba (confere a conta)', async () => {
+    let statusCalls = 0;
+    const t: JobType<{ steps: number }> = { ...counterType([], undefined, 'cdn'), usesTab: () => { throw new Error('x'); } };
+    const s = setup([t], undefined, undefined, { status: () => (statusCalls++, rpcOk(fakeIgStatusResult())) });
+    s.q.startRunner();
+    const job = started(s.q.start('cdn', { steps: 1 }));
+    await until(statusIs(s.q, job.id, 'done'));
+    expect(statusCalls).toBe(2);
   });
 });

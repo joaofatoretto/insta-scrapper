@@ -2,15 +2,16 @@
 // aba são os jobs (tipo 'profile'); estes métodos só dizem o que o banco já sabe e de quando. Os textos vão inteiros (o MCP
 // corta e marca como não confiáveis).
 import {
-  COMPACT, ErrorCode, Method, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
+  COMPACT, ErrorCode, Method, downloadListParamsSchema, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
   normalizeSearchQuery, postGetParamsSchema, postsListParamsSchema, profileGetParamsSchema, rpcErr, rpcOk, searchGetParamsSchema, searchListParamsSchema,
 } from '@insta/shared';
 import type {
-  PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
+  DownloadListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
   SearchView,
 } from '@insta/shared';
 import type { PostRow, SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
+import { DOWNLOAD, downloadEntries } from './jobs/download';
 import { POSTS, resultMarks } from './jobs/posts';
 import { SEARCH } from './jobs/search';
 import { parseParams } from './methods';
@@ -267,11 +268,38 @@ const searchList: MethodHandler = (params, ctx) => {
   return rpcOk(result);
 };
 
+// Download de mídia (sessão 3.1) ---------------------------------------------------------------------------------------
+
+/**
+ * download_list: o resultado por post de um job 'download', do cursor dele (na ordem dos alvos): status, código, a pasta
+ * (caminho absoluto) e os arquivos. Antes do primeiro passo, library e ffmpeg null e nenhum post. Só o banco: não toca no
+ * Instagram nem no CDN. Job de outro tipo = BAD_REQUEST.
+ */
+const downloadList: MethodHandler = (params, ctx) => {
+  const p = parseParams(downloadListParamsSchema, params);
+  if (!p.ok) return p.error;
+  const job = ctx.store.getJob(p.data.jobId);
+  if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
+  if (job.type !== DOWNLOAD) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo download.');
+  const view = downloadEntries(job.cursor);
+  const offset = p.data.offset ?? 0;
+  const limit = p.data.limit ?? COMPACT.defaultLimit;
+  const result: DownloadListResult = {
+    job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
+    library: view?.library ?? null,
+    ffmpeg: view?.ffmpeg ?? null,
+    total: view?.posts.length ?? 0,
+    posts: view?.posts.slice(offset, offset + limit) ?? [],
+  };
+  return rpcOk(result);
+};
+
 export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
   return registry
     .register(Method.profile_get, profileGet)
     .register(Method.posts_list, postsList)
     .register(Method.post_get, postGet)
     .register(Method.search_get, searchGet)
-    .register(Method.search_list, searchList);
+    .register(Method.search_list, searchList)
+    .register(Method.download_list, downloadList);
 }

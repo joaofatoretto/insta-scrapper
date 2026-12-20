@@ -1,10 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DaemonClient } from './client';
 import {
-  JOB_WAIT_MAX_S, MCP_JOB_TOOL_INPUTS, MCP_POST_TOOL_INPUT, MCP_POSTS_TOOL_INPUT, MCP_PROFILE_TOOL_INPUT, POST_COMMENTS_DEFAULT, POST_MAX_URLS,
+  DOWNLOAD_MAX_POSTS, DOWNLOAD_WAIT_DEFAULT_S, JOB_WAIT_MAX_S, MCP_DOWNLOAD_TOOL_INPUT, MCP_JOB_TOOL_INPUTS, MCP_POST_TOOL_INPUT, MCP_POSTS_TOOL_INPUT, MCP_PROFILE_TOOL_INPUT, POST_COMMENTS_DEFAULT, POST_MAX_URLS,
   POST_WAIT_DEFAULT_S, POSTS_DEFAULT_LIMIT, POSTS_MAX_LIMIT, POSTS_WAIT_DEFAULT_S, PROFILE_MAX_HANDLES, PROFILE_WAIT_DEFAULT_S, MCP_SEARCH_TOOL_INPUT,
   SEARCH_ACCOUNTS_DEFAULT_LIMIT, SEARCH_ACCOUNTS_MAX_LIMIT, SEARCH_MEDIA_DEFAULT_LIMIT, SEARCH_MEDIA_MAX_LIMIT, SEARCH_WAIT_DEFAULT_S,
 } from '@insta/shared';
+import { downloadMediaHandler } from './download-tool';
 import { cancelJobHandler, getJobHandler, listJobsHandler, resumeJobHandler } from './job-tools';
 import { getPostHandler } from './post-tool';
 import { listPostsHandler } from './posts-tool';
@@ -173,6 +174,31 @@ export function createMcpServer(client: DaemonClient): McpServer {
       inputSchema: MCP_SEARCH_TOOL_INPUT,
     },
     (args) => searchHandler(client, args),
+  );
+  // Download de mídia (sessão 3.1).
+  server.registerTool(
+    'download_media',
+    {
+      description:
+        'Baixa para uma pasta local (a biblioteca do daemon, uma pasta por post: <biblioteca>/<shortcode>/) a mídia de posts que já estão ' +
+        'no banco: types video (o vídeo com áudio do reel e dos filhos de vídeo do carrossel: video.mp4, 01.mp4...), images (a imagem do ' +
+        'post de imagem e as dos filhos do carrossel: image.jpg, 01.jpg...), thumb (a capa: thumb.jpg) e audio (o áudio do vídeo: ' +
+        'audio.m4a); padrão video, images e thumb. Alvos: items (URLs de post ou reel, shortcodes ou ids, até ' + DOWNLOAD_MAX_POSTS + '), ' +
+        'ou handle (os posts da conta que estão no banco, do mais novo ao mais velho), ou job_id (o resultado de um list_posts, ' +
+        'ig_search ou get_post), com limit. O post precisa ter sido lido antes (list_posts para muitos de um criador, get_post para ' +
+        'avulsos): download_media nunca procura um post no Instagram (NOT_IN_DB). O download vai direto ao CDN, SEM a conta: não ' +
+        'passa pelo governador nem pela aba e não precisa dela aberta. As URLs do CDN vencem (vídeo ~1,5 dia depois da leitura): baixe ' +
+        'logo depois do list_posts. URL vencida leva a UMA releitura do perfil do criador por pedido, essa sim pela conta (abre e rola ' +
+        'o perfil como list_posts, pelo governador de ritmo e pelo disjuntor; precisa da aba do Instagram aberta e visível) e para ' +
+        'ao passar do post mais velho vencido; o que ainda falhar vai com o motivo. O que já está na pasta não é baixado de novo ' +
+        '(skipped). Um job: a tool espera até wait_s (padrão ' + DOWNLOAD_WAIT_DEFAULT_S + ' s); senão devolve o parcial e o id do job ' +
+        '(chamar de novo com os mesmos parâmetros acompanha o mesmo job). Resposta: a pasta da biblioteca, o resumo (baixados, pulados, ' +
+        'parciais, falhos, arquivos, bytes, vídeos sem áudio, releituras e códigos) e, por post, status, código, a pasta e os arquivos ' +
+        '(caminhos locais), com paginação por offset. Sem ffmpeg no WSL o download segue, sem conferir ou juntar o áudio. Erros com ' +
+        'código e o que fazer (BAD_REQUEST, BLOCKED, DAEMON_DOWN...).',
+      inputSchema: MCP_DOWNLOAD_TOOL_INPUT,
+    },
+    (args) => downloadMediaHandler(client, args),
   );
   return server;
 }

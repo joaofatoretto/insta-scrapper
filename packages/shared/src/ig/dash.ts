@@ -25,3 +25,143 @@ export function dashDurationOf(manifest: unknown): number | null {
     return null;
   }
 }
+
+// Representações do manifesto (sessão 3.1): a maior de vídeo e a maior de áudio, para o download quando não há vídeo
+// progressivo (video_versions) ou quando a progressiva veio sem áudio. No MPD do Instagram, cada AdaptationSet tem
+// contentType (video/audio) e cada Representation tem bandwidth, width/height (vídeo), mimeType e um BaseURL com a URL do
+// CDN (com &amp; no lugar de &). O vídeo DASH vem sem áudio: as duas URLs se baixam e se juntam (ffmpeg, -c copy).
+
+/** Teto de texto lido do manifesto (o MPD visto tem ~18 KB). */
+export const DASH_MAX_CHARS = 262_144;
+/** Teto de tamanho de uma URL lida do BaseURL. */
+const MAX_URL_CHARS = 4_096;
+
+/** URL da maior Representation de vídeo e da maior de áudio (por bandwidth, depois área); null quando não há. */
+export interface DashRepresentations {
+  videoUrl: string | null;
+  audioUrl: string | null;
+}
+
+const NO_DASH: DashRepresentations = { videoUrl: null, audioUrl: null };
+
+const ATTR_CACHE = new Map<string, RegExp>();
+function attrOf(tag: string, name: string): string | null {
+  let re = ATTR_CACHE.get(name);
+  if (re === undefined) {
+    re = new RegExp('\\s' + name + '\\s*=\\s*"([^"]{0,512})"');
+    ATTR_CACHE.set(name, re);
+  }
+  const m = re.exec(tag);
+  return m === null ? null : (m[1] ?? null);
+}
+
+/** Entidades XML (&amp; &lt; &gt; &quot; &apos; &#n; &#xh;); entidade desconhecida = null (texto inválido). */
+function decodeXml(s: string): string | null {
+  let bad = false;
+  const out = s.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[A-Za-z][A-Za-z0-9]{0,15});/g, (_all, e: string) => {
+    if (e === 'amp') return '&';
+    if (e === 'lt') return '<';
+    if (e === 'gt') return '>';
+    if (e === 'quot') return '"';
+    if (e === 'apos') return "'";
+    const code = e.startsWith('#x') ? parseInt(e.slice(2), 16) : e.startsWith('#') ? parseInt(e.slice(1), 10) : NaN;
+    if (!Number.isInteger(code) || code < 0x20 || code > 0x10ffff) {
+      bad = true;
+      return '';
+    }
+    return String.fromCodePoint(code);
+  });
+  return bad ? null : out;
+}
+
+/** Próximo elemento <name ...> a partir de from (o nome inteiro: <Representation não casa <RepresentationIndex). */
+function openTag(text: string, name: string, from: number): { start: number; end: number; selfClosing: boolean } | null {
+  let i = from;
+  for (;;) {
+    const at = text.indexOf('<' + name, i);
+    if (at < 0) return null;
+    const next = text.charAt(at + 1 + name.length);
+    if (next === '>' || next === '/' || /\s/.test(next)) {
+      const end = text.indexOf('>', at);
+      if (end < 0) return null;
+      return { start: at, end: end + 1, selfClosing: text.charAt(end - 1) === '/' };
+    }
+    i = at + 1;
+  }
+}
+
+/** Tipo de conteúdo pelo contentType ou pelo mimeType (video/..., audio/...). */
+function contentOf(tag: string): 'video' | 'audio' | null {
+  const ct = attrOf(tag, 'contentType') ?? attrOf(tag, 'mimeType');
+  if (ct === null) return null;
+  if (ct.startsWith('video')) return 'video';
+  if (ct.startsWith('audio')) return 'audio';
+  return null;
+}
+
+const posInt = (s: string | null): number => {
+  if (s === null || !/^[0-9]{1,12}$/.test(s)) return 0;
+  return Number(s);
+};
+
+/** URL https do BaseURL (entidades decodificadas), ou null. */
+function baseUrlOf(body: string): string | null {
+  const m = /<BaseURL(?:\s[^>]{0,256})?>([^<]{1,8192})<\/BaseURL>/.exec(body);
+  if (m === null) return null;
+  const url = decodeXml((m[1] ?? '').trim());
+  if (url === null || url.length > MAX_URL_CHARS || !/^https:\/\/[^\s"<>]+$/.test(url)) return null;
+  return url;
+}
+
+/**
+ * A maior Representation de vídeo e a maior de áudio do manifesto (video_dash_manifest): por bandwidth, depois por área
+ * (largura x altura), a primeira em empate. Representation sem BaseURL https fica de fora. Nunca lança; manifesto ausente,
+ * não texto ou sem representações = { videoUrl: null, audioUrl: null }. Só os primeiros DASH_MAX_CHARS são lidos.
+ */
+export function dashRepresentationsOf(manifest: unknown): DashRepresentations {
+  if (typeof manifest !== 'string' || manifest === '') return NO_DASH;
+  try {
+    const text = manifest.slice(0, DASH_MAX_CHARS);
+    type Best = { url: string; bandwidth: number; area: number };
+    const best: { video: Best | null; audio: Best | null } = { video: null, audio: null };
+    let pos = 0;
+    for (;;) {
+      const set = openTag(text, 'AdaptationSet', pos);
+      if (set === null) break;
+      const setTag = text.slice(set.start, set.end);
+      const close = set.selfClosing ? set.end : text.indexOf('</AdaptationSet>', set.end);
+      const setEnd = close < 0 ? text.length : close;
+      const setContent = contentOf(setTag);
+      let rpos = set.end;
+      while (rpos < setEnd) {
+        const rep = openTag(text, 'Representation', rpos);
+        if (rep === null || rep.start >= setEnd) break;
+        const repTag = text.slice(rep.start, rep.end);
+        let body = '';
+        if (rep.selfClosing) {
+          rpos = rep.end;
+        } else {
+          const rclose = text.indexOf('</Representation>', rep.end);
+          const rend = rclose < 0 || rclose > setEnd ? setEnd : rclose;
+          body = text.slice(rep.end, rend);
+          rpos = rend;
+        }
+        const kind = contentOf(repTag) ?? setContent;
+        const url = kind === null ? null : baseUrlOf(body);
+        if (kind === null || url === null) continue;
+        const cand: Best = {
+          url,
+          bandwidth: posInt(attrOf(repTag, 'bandwidth')),
+          area: posInt(attrOf(repTag, 'width')) * posInt(attrOf(repTag, 'height')),
+        };
+        const cur = best[kind];
+        if (cur === null || cand.bandwidth > cur.bandwidth || (cand.bandwidth === cur.bandwidth && cand.area > cur.area)) best[kind] = cand;
+      }
+      pos = setEnd;
+      if (close < 0) break;
+    }
+    return { videoUrl: best.video?.url ?? null, audioUrl: best.audio?.url ?? null };
+  } catch {
+    return NO_DASH;
+  }
+}

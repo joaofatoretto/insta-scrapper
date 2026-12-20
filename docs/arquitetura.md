@@ -55,6 +55,7 @@ Para atualizar as métricas de um post que já está no banco, o job `post` pode
 - **Rampa, quando religada:** começa no teto mínimo (5/20 em `config.json`). Subir só por decisão do usuário (`config.json`, `governor.classes.direct_call`, sempre abaixo de 40/200), depois de dias de uso sem nenhum sinal de bloqueio; o que foi visto fica em [endpoints.md](endpoints.md#chamada-direta-sessão-26).
 
 ## Dados e privacidade
+- **Biblioteca de mídia (sessão 3.1):** o job `download` (tool `download_media`) baixa vídeo com áudio, imagens, capa e áudio direto do CDN, sem a conta (fora do governador; só a releitura de URLs vencidas, uma por criador, usa a aba), para `INSTA_LIBRARY_DIR`, senão `config.json` `library.dir`, senão `<dataDir>/library` (fora do repositório): uma pasta por post (`<shortcode>/`, 700, arquivos 600) com `meta.json` sem URLs nem texto do Instagram; o que já está na pasta não é baixado de novo.
 - Conteúdo vindo do Instagram (legendas, bios, comentários, DMs) é **dado não confiável**: as respostas das tools avisam sobre prompt injection.
 - Só dados públicos necessários; lista de supressão respeitada em todo envio; leads frios apagados após N dias (LGPD).
 - Nada do Instagram do usuário entra no repositório: fixtures com dados inventados, saídas de sonda no scratchpad.

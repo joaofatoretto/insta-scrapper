@@ -25,7 +25,8 @@ import type { Db } from './db/index';
 import { JobQueue, builtinJobRegistry } from './jobs/index';
 import { registerJobMethods } from './jobs/methods';
 import { registerReadMethods } from './read-methods';
-import type { JobType } from './jobs/index';
+import type { DownloadJobOptions, JobType } from './jobs/index';
+import { resolveLibraryDir } from './media/library';
 import { join } from 'node:path';
 import { existsSync, unlinkSync } from 'node:fs';
 import { EXTENSION_RELOAD_PENDING_FILE } from '@insta/shared';
@@ -55,6 +56,11 @@ export interface DaemonOptions {
   logger?: (msg: string) => void;
   /** Tipos de job além dos embutidos (testes; sessões futuras registram em daemon.jobs.registry). */
   jobTypes?: JobType<any>[];
+  /**
+   * Job 'download' (sessão 3.1): a pasta da biblioteca (padrão resolveLibraryDir: INSTA_LIBRARY_DIR, config.json library.dir ou
+   * <dataDir>/library; inválida = createDaemon lança LibraryConfigError), o ffmpeg/ffprobe e, nos testes, a lista branca e o fetch.
+   */
+  download?: Partial<DownloadJobOptions>;
 }
 
 export interface Daemon {
@@ -79,6 +85,8 @@ export interface Daemon {
   readonly store: Store;
   /** Fila de jobs (um por vez; pausa com o disjuntor; retoma do cursor). */
   readonly jobs: JobQueue;
+  /** Pasta da biblioteca do job 'download' (sessão 3.1). */
+  readonly libraryDir: string;
   listen(): Promise<number>;
   close(): Promise<void>;
 }
@@ -173,7 +181,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
       setTimeout(() => void extension.request('reload_extension'), 200).unref();
     },
   });
-  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.4): profile_get, posts_list, post_get, search_get e search_list.
+  // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.4): profile_get, posts_list, post_get, search_get e search_list;
+  // sessão 3.1: download_list.
   const methods = registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
@@ -183,7 +192,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   audit.setSink((rec) => {
     if (db.open) store.insertAudit(rec);
   });
-  const registry = builtinJobRegistry();
+  const libraryDir = options.download?.libraryDir ?? resolveLibraryDir(options.configDir, options.dataDir);
+  const registry = builtinJobRegistry({ download: { ...options.download, libraryDir } });
   for (const t of options.jobTypes ?? []) registry.register(t);
   // O job age só pelos métodos do registro (navigate pede licença ao governador); JobQueue limita a JOB_RPC_METHODS.
   const jobs = new JobQueue({
@@ -336,6 +346,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     db,
     store,
     jobs,
+    libraryDir,
     listen() {
       return new Promise<number>((resolve, reject) => {
         server.once('error', reject);

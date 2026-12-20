@@ -247,7 +247,7 @@ function post(i: number, owner: User, takenAt: number | null): Post {
   return {
     id: '3100000000000000' + String(i).padStart(3, '0') + '_' + owner.id, shortcode: 'INVENTADO' + i, owner, productType: 'feed', takenAt,
     caption: null, likeCount: 1, commentCount: 0, playCount: null, viewCount: null, videoDuration: null,
-    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, children: [] },
+    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, dashVideoUrl: null, dashAudioUrl: null, children: [] },
   } as unknown as Post;
 }
 

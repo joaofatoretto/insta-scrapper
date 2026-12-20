@@ -1,6 +1,6 @@
 // Ajudantes de teste (daemon e e2e do MCP). Não entram no bundle do cli.
 import http from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LOCAL_HARD_CAPS, PROTOCOL_VERSION, WS_PATH } from '@insta/shared';
@@ -11,6 +11,8 @@ import type { Daemon, DaemonOptions } from './daemon';
 import { systemClock } from './governor/clock';
 import type { Clock } from './governor/clock';
 import type { GovernorConfig } from './governor/config';
+import { MediaToolError } from './media/ffmpeg';
+import type { MediaTools, MediaToolsStatus, ProbeResult } from './media/ffmpeg';
 
 /** Meio-dia UTC de um dia qualquer: o relógio padrão dos testes (dentro de qualquer horário ativo diurno). */
 export const TEST_EPOCH = Date.UTC(2026, 0, 15, 12, 0, 0);
@@ -341,4 +343,186 @@ export function rpcCall(
   if (token !== null) headers.Authorization = 'Bearer ' + token;
   const body = extra.body ?? JSON.stringify(params === undefined ? { method } : { method, params });
   return httpRequest(port, { headers, body });
+}
+
+// Download de mídia (sessão 3.1) ----------------------------------------------------------------------------------------
+
+/** Lista branca dos testes: só http://127.0.0.1 (o CDN falso). */
+export const allowTestCdnUrl = (u: URL): boolean => u.protocol === 'http:' && u.hostname === '127.0.0.1';
+
+/** Como o CDN falso responde a um caminho. */
+export interface FakeCdnFile {
+  body: Uint8Array;
+  contentType?: string;
+  /** Status fixo (403, 410, 500...): responde só isso, sem corpo. */
+  status?: number;
+  /** Aceita Range (206). Padrão true. */
+  ranges?: boolean;
+  /** Corta o corpo depois destes bytes nos primeiros cutTimes pedidos (simula queda de rede). */
+  cutAfter?: number;
+  cutTimes?: number;
+  /** Content-Length mentiroso (diferente do corpo). */
+  lieLength?: number;
+  /** Redireciona para esta URL (absoluta). */
+  redirect?: string;
+  /** Espera antes de responder (ms). */
+  delayMs?: number;
+}
+
+export interface FakeCdnRequest {
+  path: string;
+  headers: http.IncomingHttpHeaders;
+}
+
+export interface FakeCdn {
+  /** http://127.0.0.1:<porta> */
+  origin: string;
+  url(path: string): string;
+  files: Map<string, FakeCdnFile>;
+  requests: FakeCdnRequest[];
+  /** Respostas em andamento agora, e o máximo visto ao mesmo tempo. */
+  inFlight: number;
+  maxInFlight: number;
+  close(): Promise<void>;
+}
+
+/** CDN falso num servidor http local (127.0.0.1, porta livre) para os testes do downloader e do job de download. */
+export async function startFakeCdn(): Promise<FakeCdn> {
+  const files = new Map<string, FakeCdnFile>();
+  const requests: FakeCdnRequest[] = [];
+  const cuts = new Map<string, number>();
+  const state = { inFlight: 0, maxInFlight: 0 };
+  const server = http.createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0] ?? '/';
+    requests.push({ path, headers: req.headers });
+    state.inFlight++;
+    state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        state.inFlight--;
+      }
+    };
+    res.on('close', finish);
+    const f = files.get(path);
+    const respond = () => {
+      if (!f) {
+        res.writeHead(404).end();
+        return;
+      }
+      if (f.redirect !== undefined) {
+        res.writeHead(302, { Location: f.redirect }).end();
+        return;
+      }
+      if (f.status !== undefined) {
+        res.writeHead(f.status).end();
+        return;
+      }
+      const total = f.body.byteLength;
+      const range = /^bytes=([0-9]+)-$/.exec(String(req.headers['range'] ?? ''));
+      let start = 0;
+      let status = 200;
+      const headers: Record<string, string | number> = { 'Content-Type': f.contentType ?? 'application/octet-stream' };
+      if (range && f.ranges !== false) {
+        start = Number(range[1]);
+        if (start >= total) {
+          res.writeHead(416, { 'Content-Range': 'bytes */' + total }).end();
+          return;
+        }
+        status = 206;
+        headers['Content-Range'] = 'bytes ' + start + '-' + (total - 1) + '/' + total;
+      }
+      const slice = f.body.subarray(start);
+      headers['Content-Length'] = f.lieLength ?? slice.byteLength;
+      const used = cuts.get(path) ?? 0;
+      if (f.cutAfter !== undefined && used < (f.cutTimes ?? 1)) {
+        cuts.set(path, used + 1);
+        res.writeHead(status, headers);
+        res.write(slice.subarray(0, f.cutAfter));
+        // Derruba a conexão no meio do corpo.
+        setTimeout(() => res.socket?.destroy(), 10);
+        return;
+      }
+      res.writeHead(status, headers);
+      res.end(slice);
+    };
+    if (f?.delayMs) setTimeout(respond, f.delayMs);
+    else respond();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+  const origin = 'http://127.0.0.1:' + port;
+  return {
+    origin,
+    url: (p) => origin + p,
+    files,
+    requests,
+    get inFlight() {
+      return state.inFlight;
+    },
+    get maxInFlight() {
+      return state.maxInFlight;
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+/**
+ * ffmpeg/ffprobe falsos: probe pelo mapa probes (caminho → resultado; padrão: vídeo com áudio), mux grava o vídeo seguido
+ * do áudio em out (e marca out com vídeo e áudio), extractAudio copia (e marca só áudio). missing = as ferramentas não
+ * existem (MediaToolError MISSING). calls registra as operações.
+ */
+export class FakeMediaTools implements MediaTools {
+  readonly probes = new Map<string, ProbeResult>();
+  readonly calls: { op: 'probe' | 'mux' | 'extractAudio' | 'maxVolume'; paths: string[] }[] = [];
+  /** max_volume (dB) por caminho; padrão -20 (com som). */
+  readonly volumes = new Map<string, number>();
+  missing = false;
+  /** Operações que falham (MediaToolError FAILED). */
+  failing = new Set<'probe' | 'mux' | 'extractAudio' | 'maxVolume'>();
+
+  /** Quantas vezes check foi chamado com fresh (o job confere de novo no começo). */
+  freshChecks = 0;
+
+  async check(fresh = false): Promise<MediaToolsStatus> {
+    if (fresh) this.freshChecks++;
+    return { ffmpeg: !this.missing, ffprobe: !this.missing };
+  }
+
+  #guard(op: 'probe' | 'mux' | 'extractAudio' | 'maxVolume', signal?: AbortSignal): void {
+    signal?.throwIfAborted();
+    if (this.missing) throw new MediaToolError('MISSING', 'ffmpeg falso: ausente');
+    if (this.failing.has(op)) throw new MediaToolError('FAILED', 'ffmpeg falso: ' + op + ' falhou');
+  }
+
+  async probe(path: string, signal?: AbortSignal): Promise<ProbeResult> {
+    this.calls.push({ op: 'probe', paths: [path] });
+    this.#guard('probe', signal);
+    return this.probes.get(path) ?? { hasVideo: true, hasAudio: true, durationS: 1, width: 720, height: 1280 };
+  }
+
+  async mux(videoPath: string, audioPath: string, out: string, signal?: AbortSignal): Promise<void> {
+    this.calls.push({ op: 'mux', paths: [videoPath, audioPath, out] });
+    this.#guard('mux', signal);
+    writeFileSync(out, Buffer.concat([readFileSync(videoPath), readFileSync(audioPath)]), { mode: 0o600 });
+    this.probes.set(out, { hasVideo: true, hasAudio: true, durationS: 1, width: 720, height: 1280 });
+  }
+
+  async maxVolume(path: string, signal?: AbortSignal): Promise<number> {
+    this.calls.push({ op: 'maxVolume', paths: [path] });
+    this.#guard('maxVolume', signal);
+    return this.volumes.get(path) ?? -20;
+  }
+
+  async extractAudio(input: string, out: string, signal?: AbortSignal): Promise<void> {
+    this.calls.push({ op: 'extractAudio', paths: [input, out] });
+    this.#guard('extractAudio', signal);
+    writeFileSync(out, readFileSync(input), { mode: 0o600 });
+    this.probes.set(out, { hasVideo: false, hasAudio: true, durationS: 1, width: null, height: null });
+  }
 }

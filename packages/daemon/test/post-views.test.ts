@@ -99,7 +99,7 @@ describe('banco: migração 7 e a data das views', () => {
     v6.close();
     const v7 = openDatabase(dir);
     expect(v7.version).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(7);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(7);
     const s = new Store(v7, new FakeClock());
     expect(s.getPost('3000000000000000091_1000000091')).toMatchObject({ shortcode: 'EXEMPLOV6', play_count: 700, views_read_at: null });
     v7.close();

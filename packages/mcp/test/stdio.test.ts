@@ -44,7 +44,7 @@ describe('servidor MCP compilado por stdio', () => {
     td = await startTestDaemon({ extensionId: EXTENSION_ID });
     await connectFakeExtension(td.port, { token: td.token, origin: 'chrome-extension://' + EXTENSION_ID, handlers: { ig_status: () => TAB } });
     client = await spawnServer(td.port, td.configDir);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search']);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'download_media']);
     const r = await client.callTool({ name: 'ig_status', arguments: {} });
     expect(r.isError).toBeFalsy();
     expect(JSON.parse(textOf(r))).toEqual({ extensionConnected: true, ...TAB, breaker: { open: false } });

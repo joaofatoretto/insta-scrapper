@@ -20,7 +20,7 @@ function post(n: number, owner: User): Post {
   return {
     id: '30000000000000000' + n + '_' + owner.id, shortcode: 'INVENT' + n, owner, productType: 'feed', takenAt: 1_700_000_000, caption: 'Legenda inventada ' + n,
     likeCount: 5, commentCount: 1, playCount: null, viewCount: null, videoDuration: null,
-    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, children: [] },
+    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, dashVideoUrl: null, dashAudioUrl: null, children: [] },
   } as unknown as Post;
 }
 

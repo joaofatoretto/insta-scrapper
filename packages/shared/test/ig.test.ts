@@ -88,7 +88,7 @@ describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos'
       videoDuration: null, hasAudio: null, music: null, isPaidPartnership: false, isPinned: true, location: null, carouselCount: null,
       media: {
         id: '3000000000000000001_1000000001', kind: 'image', width: 1080, height: 1350,
-        imageUrl: 'https://cdn.example/post1-1080.jpg', videoUrl: null, children: [],
+        imageUrl: 'https://cdn.example/post1-1080.jpg', videoUrl: null, dashVideoUrl: null, dashAudioUrl: null, children: [],
       },
     } satisfies Post);
     expect(v.items[1]).toMatchObject({

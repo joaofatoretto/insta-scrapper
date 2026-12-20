@@ -19,4 +19,5 @@ export { IG_DATA_KEYS, IG_FRIENDLY_NAMES, igKindOf, parseAs, parseEmbedded, pars
 export type { EmbeddedData, ExtractOptions } from './embedded';
 export { extractEmbeddedData, hasKnownDataKey, mightHoldEmbeddedData } from './embedded';
 export { viewerIdOfBody, viewerIdOfData } from './viewer';
-export { DASH_SCAN_CHARS, dashDurationOf } from './dash';
+export type { DashRepresentations } from './dash';
+export { DASH_MAX_CHARS, DASH_SCAN_CHARS, dashDurationOf, dashRepresentationsOf } from './dash';

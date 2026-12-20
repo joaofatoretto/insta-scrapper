@@ -29,7 +29,7 @@ function post(i: number, owner: User): Post {
   return {
     id: '31000000000000' + String(i).padStart(4, '0') + '_' + owner.id, shortcode: 'INVENTADO' + i, owner, productType: 'feed', takenAt: 1_700_000_000,
     caption: LONG, likeCount: 3, commentCount: 0, playCount: null, viewCount: null, videoDuration: null,
-    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, children: [] },
+    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, dashVideoUrl: null, dashAudioUrl: null, children: [] },
   } as unknown as Post;
 }
 
@@ -92,7 +92,7 @@ describe('tools de job no MCP', () => {
   it('o servidor lista as tools de job (e get_profile, list_posts e get_post, as que começam um job: os de leitura), sem nenhuma que mexa no disjuntor', async () => {
     const { mcp } = await setup();
     const names = (await mcp.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search']);
+    expect(names).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'download_media']);
     expect(names.some((n) => /start|probe|breaker|reset/.test(n))).toBe(false);
   });
 

@@ -106,7 +106,7 @@ function seedFresh(t: TestDaemon, handle: string, id: string, extra: Partial<Use
   t.daemon.store.upsertPost({
     id: '3100000000000000001_' + id, shortcode: 'INV' + id, owner, productType: 'feed', takenAt: 1_700_000_000, caption: null, likeCount: 1,
     commentCount: 0, playCount: null, viewCount: null, videoDuration: null,
-    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, children: [] },
+    media: { id: null, kind: 'image', width: 1, height: 1, imageUrl: null, videoUrl: null, dashVideoUrl: null, dashAudioUrl: null, children: [] },
   } as unknown as Post);
   t.daemon.store.recordProfileLookup({ handle, userId: id, code: null, jobId: null, readBy: null });
 }

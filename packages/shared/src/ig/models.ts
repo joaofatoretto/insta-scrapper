@@ -65,6 +65,13 @@ export interface Media {
   imageUrl: string | null;
   /** Maior de video_versions; null em imagem, carrossel (está nos filhos) e nas formas sem video_versions. */
   videoUrl: string | null;
+  /**
+   * Maior Representation de vídeo do manifesto DASH (video_dash_manifest, sessão 3.1): vídeo sem áudio, para juntar com
+   * dashAudioUrl quando não há progressiva. null fora de vídeo e nas formas sem manifesto.
+   */
+  dashVideoUrl: string | null;
+  /** Maior Representation de áudio do manifesto DASH; null quando não há (vídeo mudo ou forma sem manifesto). */
+  dashAudioUrl: string | null;
   /** Filhos do carrossel (carousel_media); vazio fora de carrossel. */
   children: Media[];
 }
@@ -140,7 +147,8 @@ export interface Post {
   /** carousel_media_count (null fora de carrossel). */
   carouselCount: number | null;
   media: Media;
-  // Fora de propósito: accessibility_caption (texto gerado), video_dash_manifest (só a duração é lida), longform_clip_metadata,
+  // Fora de propósito: accessibility_caption (texto gerado), video_dash_manifest (só a duração e as URLs da maior representação
+  // de vídeo e de áudio são lidas: Media.dashVideoUrl e dashAudioUrl), longform_clip_metadata,
   // associated_clip_medias, media_cropping_info, sponsor_tags (sempre null na sondagem), organic_tracking_token e sinais internos.
 }
 

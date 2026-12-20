@@ -3,7 +3,7 @@
 import { type Need, type Obj, Reader, join, kindOf, mapItems } from './read';
 import type { BioLink, ChildPaging, Comment, FriendshipStatus, Location, Media, MediaKind, Music, Post, User } from './models';
 import { hashtagsOf, mentionsOf } from './caption';
-import { dashDurationOf } from './dash';
+import { dashDurationOf, dashRepresentationsOf } from './dash';
 
 // Usuário ------------------------------------------------------------------------------------------------------------
 
@@ -127,16 +127,25 @@ function readVideo(r: Reader, o: Obj, path: string, need: Need): string | null {
   return bestUrl(r, r.arr(o, 'video_versions', path, need), join(path, 'video_versions'));
 }
 
+/** Manifesto DASH de um vídeo (video_dash_manifest; null fora de vídeo, sem ler o campo). */
+function readManifest(r: Reader, o: Obj, path: string, kind: MediaKind | null): string | null {
+  return kind === 'video' ? r.str(o, 'video_dash_manifest', path, 'opt') : null;
+}
+
 function readChild(r: Reader, v: unknown, path: string): Media | null {
   const o = r.item(v, path);
   if (o === null) return null;
+  const kind = readKind(r, o, path);
+  const dash = dashRepresentationsOf(readManifest(r, o, path, kind));
   return {
     id: r.id(o, 'id', path, 'req'),
-    kind: readKind(r, o, path),
+    kind,
     width: r.num(o, 'original_width', path, 'req'),
     height: r.num(o, 'original_height', path, 'req'),
     imageUrl: readImage(r, o, path, 'req'),
     videoUrl: readVideo(r, o, path, 'opt'),
+    dashVideoUrl: dash.videoUrl,
+    dashAudioUrl: dash.audioUrl,
     children: [],
   };
 }
@@ -244,9 +253,12 @@ export function readPost(r: Reader, v: unknown, path: string, spec: PostSpec): P
   const children = mapItems(carousel, join(path, 'carousel_media'), (c, p) => readChild(r, c, p));
   if (kind === 'carousel' && carousel === null) r.warn(join(path, 'carousel_media'), 'array', 'null');
   const ownerId = owner?.id ?? null;
-  // O post aberto por shortcode não traz video_duration: a duração sai do manifesto DASH do vídeo, quando há (dash.ts).
+  // O post aberto por shortcode não traz video_duration: a duração sai do manifesto DASH do vídeo, quando há (dash.ts). Do
+  // manifesto saem também as URLs DASH de vídeo e de áudio (download, sessão 3.1).
+  const manifest = readManifest(r, o, path, kind);
+  const dash = dashRepresentationsOf(manifest);
   let videoDuration = r.num(o, 'video_duration', path, n('video_duration'));
-  if (videoDuration === null && kind === 'video') videoDuration = dashDurationOf(r.str(o, 'video_dash_manifest', path, 'opt'));
+  if (videoDuration === null && kind === 'video') videoDuration = dashDurationOf(manifest);
   const timelinePinned = readPinned(r, o, 'timeline_pinned_user_ids', path, n('timeline_pinned_user_ids'), ownerId);
   const clipsPinned = readPinned(r, o, 'clips_tab_pinned_user_ids', path, n('clips_tab_pinned_user_ids'), ownerId);
   return {
@@ -286,6 +298,8 @@ export function readPost(r: Reader, v: unknown, path: string, spec: PostSpec): P
       height: r.num(o, 'original_height', path, 'req'),
       imageUrl: readImage(r, o, path, 'req'),
       videoUrl: readVideo(r, o, path, n('video_versions')),
+      dashVideoUrl: dash.videoUrl,
+      dashAudioUrl: dash.audioUrl,
       children,
     },
   };

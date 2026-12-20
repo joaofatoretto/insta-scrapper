@@ -105,6 +105,9 @@ export interface PostRow {
   // Sessão 2.5 (migração 7).
   /** Quando uma leitura trouxe play_count ou view_count (epoch ms); null = desconhecido. Leitura sem views não apaga. */
   views_read_at: number | null;
+  // Sessão 3.1 (migração 8).
+  /** 0/1: has_audio do Instagram (0 = vídeo mudo é o esperado); null = desconhecido. */
+  has_audio: number | null;
 }
 
 /** Resultado da última consulta de um shortcode por get_post (sessão 2.3). */
@@ -203,6 +206,9 @@ export interface MediaRow {
   width: number | null;
   height: number | null;
   duration_s: number | null;
+  // Sessão 3.1 (migração 8): a maior representação de vídeo (sem áudio) e a de áudio do manifesto DASH; null = não há/desconhecido.
+  dash_video_url: string | null;
+  dash_audio_url: string | null;
 }
 
 export interface EdgeRow {
@@ -347,6 +353,8 @@ export function mediaRowsOf(post: Post): Omit<MediaRow, 'post_id'>[] {
     height: int(m.height),
     // A duração vem no post (video_duration), só para a mídia única de vídeo.
     duration_s: post.media.children.length === 0 && m.kind === 'video' ? real(post.videoDuration) : null,
+    dash_video_url: str(m.dashVideoUrl),
+    dash_audio_url: str(m.dashAudioUrl),
   }));
 }
 
@@ -434,8 +442,8 @@ export class Store {
       this.#run(
         `INSERT INTO posts (id, shortcode, owner_id, media_type, product_type, caption, taken_at, like_count, comment_count, play_count,
            view_count, first_seen_at, updated_at, read_by, hashtags, mentions, video_duration, music, is_pinned, is_paid_partnership,
-           combined_view_count, reshare_count, carousel_count, location, coauthor_ids, views_read_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           combined_view_count, reshare_count, carousel_count, location, coauthor_ids, views_read_at, has_audio)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            shortcode = COALESCE(excluded.shortcode, posts.shortcode),
            owner_id = COALESCE(excluded.owner_id, posts.owner_id),
@@ -460,7 +468,8 @@ export class Store {
            carousel_count = COALESCE(excluded.carousel_count, posts.carousel_count),
            location = COALESCE(excluded.location, posts.location),
            coauthor_ids = COALESCE(excluded.coauthor_ids, posts.coauthor_ids),
-           views_read_at = COALESCE(excluded.views_read_at, posts.views_read_at)`,
+           views_read_at = COALESCE(excluded.views_read_at, posts.views_read_at),
+           has_audio = COALESCE(excluded.has_audio, posts.has_audio)`,
         id, shortcode, ownerId, str(p.media.kind), str(p.productType), str(p.caption), int(p.takenAt), int(p.likeCount),
         int(p.commentCount), int(p.playCount), int(p.viewCount), now, now, readBy,
         // Listas da legenda só quando a legenda veio: a aba de reels (sem legenda) não apaga as que já se sabia.
@@ -469,12 +478,13 @@ export class Store {
         int(p.reshareCount), int(p.carouselCount), locationJson(p.location), coauthorIds.length > 0 ? JSON.stringify([...new Set(coauthorIds)]) : null,
         // Data das views (sessão 2.5): só quando esta leitura trouxe play_count ou view_count (combined_view_count não conta).
         (int(p.playCount) ?? -1) >= 0 || (int(p.viewCount) ?? -1) >= 0 ? now : null,
+        bool(p.hasAudio),
       );
       const rows = mediaRowsOf(p);
       for (const m of rows) {
         this.#run(
-          `INSERT INTO media (post_id, position, id, media_type, image_url, video_url, width, height, duration_s)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO media (post_id, position, id, media_type, image_url, video_url, width, height, duration_s, dash_video_url, dash_audio_url)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (post_id, position) DO UPDATE SET
              id = COALESCE(excluded.id, media.id),
              media_type = COALESCE(excluded.media_type, media.media_type),
@@ -482,8 +492,10 @@ export class Store {
              video_url = COALESCE(excluded.video_url, media.video_url),
              width = COALESCE(excluded.width, media.width),
              height = COALESCE(excluded.height, media.height),
-             duration_s = COALESCE(excluded.duration_s, media.duration_s)`,
-          id, m.position, m.id, m.media_type, m.image_url, m.video_url, m.width, m.height, m.duration_s,
+             duration_s = COALESCE(excluded.duration_s, media.duration_s),
+             dash_video_url = COALESCE(excluded.dash_video_url, media.dash_video_url),
+             dash_audio_url = COALESCE(excluded.dash_audio_url, media.dash_audio_url)`,
+          id, m.position, m.id, m.media_type, m.image_url, m.video_url, m.width, m.height, m.duration_s, m.dash_video_url, m.dash_audio_url,
         );
       }
       // Carrossel com os filhos nesta resposta: posições acima do tamanho atual (o dono tirou itens) saem. Sem filhos na
@@ -608,6 +620,24 @@ export class Store {
       'SELECT * FROM posts WHERE owner_id = ? ORDER BY taken_at IS NULL, taken_at DESC, id DESC LIMIT ' + n,
       ownerId,
     );
+  }
+
+  /**
+   * Posts de um dono para o job 'download' (sessão 3.1): mais novos primeiro (taken_at decrescente; sem data por último, pelo
+   * id decrescente), até limit (teto 1000).
+   */
+  postsOfOwner(ownerId: string, limit: number): PostRow[] {
+    const n = Math.max(1, Math.min(1_000, Math.floor(limit)));
+    return this.#all<PostRow>(
+      'SELECT * FROM posts WHERE owner_id = ? ORDER BY taken_at IS NULL, taken_at DESC, id DESC LIMIT ' + n,
+      ownerId,
+    );
+  }
+
+  /** Post pelo pk (o id sem o '_<dono>', sessão 3.1: download_media aceita o pk); null sem post. */
+  postByPk(pk: string): PostRow | null {
+    if (!/^[0-9]{1,32}$/.test(pk)) return null;
+    return this.#get<PostRow>('SELECT * FROM posts WHERE id = ? OR substr(id, 1, ?) = ? ORDER BY id LIMIT 1', pk, pk.length + 1, pk + '_') ?? null;
   }
 
   // Post avulso (sessão 2.3) -------------------------------------------------------------------------------------------

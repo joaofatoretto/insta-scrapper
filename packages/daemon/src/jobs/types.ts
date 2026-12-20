@@ -145,7 +145,9 @@ export interface StepContext {
   /** rpc que devolve o result, ou lança JobInterrupt com o código do erro (o runner decide: espera, pausa ou falha). */
   call(method: string, params?: unknown): Promise<unknown>;
   /** Só leitura do banco. Os dados de um passo vão pelo StepResult (gravados na transação do commit, nunca depois do aborto). */
-  read: Readonly<Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges' | 'postsByIds' | 'postsByShortcodes' | 'jobPosts'>>;
+  read: Readonly<
+    Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges' | 'postsByIds' | 'postsByShortcodes' | 'jobPosts' | 'postsOfOwner' | 'postByPk'>
+  >;
   now(): number;
 }
 
@@ -155,6 +157,12 @@ export interface JobType<P = unknown> {
   paramsSchema: z.ZodType<P>;
   /** Um passo curto. cursor null = primeiro passo. Lançar JobInterrupt para esperar/pausar/falhar com um código. */
   step(ctx: StepContext, job: { id: string; params: P; cursor: unknown }): Promise<StepResult>;
+  /**
+   * O passo deste cursor usa a aba do Instagram (sessão 3.1)? Ausente ou true = sim: o runner confere a conta ativa (ig_status)
+   * antes e depois do passo, como sempre. false = o passo não toca na conta (ex.: só baixa do CDN): o runner pula a checagem e
+   * grava o resultado com read_by null. O disjuntor continua valendo para todo passo (aberto = pausa). Lançar conta como true.
+   */
+  usesTab?(cursor: unknown): boolean;
 }
 
 /**

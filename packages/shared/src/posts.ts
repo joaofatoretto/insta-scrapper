@@ -29,9 +29,10 @@ export type PostTypeValue = (typeof POST_TYPES)[number];
  * Por que um estágio do job parou (summary.stop e summary.complementStop): limit (chegou ao limit), end (has_next_page
  * false), since (post não fixado mais velho que since), budget (maxScrolls, ou o governador/a guarda local recusou por
  * orçamento: code diz qual), stalled (a lista parou de carregar com a aba visível), covered (complemento: todos os coletados
- * que podiam aparecer já apareceram); private, not_found e unavailable (o perfil, no primeiro passo).
+ * que podiam aparecer já apareceram); private, not_found e unavailable (o perfil, no primeiro passo); until (sessão 3.1: o
+ * param untilId do job, usado pela releitura do job 'download': coletou o post pedido ou passou dele).
  */
-export const POSTS_STOPS = ['limit', 'end', 'since', 'budget', 'stalled', 'covered', 'private', 'not_found', 'unavailable'] as const;
+export const POSTS_STOPS = ['limit', 'end', 'since', 'budget', 'stalled', 'covered', 'private', 'not_found', 'unavailable', 'until'] as const;
 export type PostsStop = (typeof POSTS_STOPS)[number];
 
 const count = z.number().int().nonnegative();

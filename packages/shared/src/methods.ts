@@ -86,6 +86,9 @@ export const Method = {
   search_get: 'search_get',
   /** Buscas gravadas, mais novas primeiro, por tipo, texto e kind (tool ig_search: cache e histórico; sessão 2.4). */
   search_list: 'search_list',
+  // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
+  /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
+  download_list: 'download_list',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 

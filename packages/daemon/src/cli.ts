@@ -4,6 +4,7 @@ import { GovernorConfigError, loadGovernorConfig } from './governor/config';
 import type { GovernorConfig } from './governor/config';
 import { StateFileError } from './state-file';
 import { DatabaseError } from './db/errors';
+import { LibraryConfigError, resolveLibraryDir } from './media/library';
 
 const tag = '[insta-daemon] ';
 const say = (m: string) => console.error(tag + m);
@@ -29,9 +30,18 @@ try {
   process.exit(1);
 }
 
+// Pasta da biblioteca (download_media, sessão 3.1): inválida = não sobe.
+let libraryDir: string;
+try {
+  libraryDir = resolveLibraryDir(configDir, dataDir);
+} catch (err) {
+  say(err instanceof LibraryConfigError ? err.message : 'falha ao ler a pasta da biblioteca: ' + ((err as Error).name ?? 'erro'));
+  process.exit(1);
+}
+
 let daemon: ReturnType<typeof createDaemon>;
 try {
-  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say });
+  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say, download: { libraryDir } });
 } catch (err) {
   if (err instanceof StateFileError) say('estado inválido: ' + err.message);
   else if (err instanceof DatabaseError) say('banco inválido: ' + err.message);
@@ -46,6 +56,7 @@ try {
   const h = governorConfig.activeHours;
   const hours = h.window === null ? 'dia inteiro (sem janela)' : h.window.start + '–' + h.window.end;
   say('governador: horário ativo ' + hours + ' (' + h.timeZone + '); estado em ' + dataDir);
+  say('biblioteca de mídia (download_media) em ' + libraryDir);
 } catch (err) {
   const code = (err as NodeJS.ErrnoException).code;
   say(

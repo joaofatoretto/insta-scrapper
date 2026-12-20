@@ -469,3 +469,34 @@ describe('posts_list', () => {
     expect(resultMarks({ bad: true })).toBeNull();
   });
 });
+
+describe('job posts: untilId (sessão 3.1, releitura do download)', () => {
+  it('para ao coletar o post pedido (stop until), sem rolar mais', async () => {
+    const tab = new FakeIgTab({ grid: [timelineBody(grid([6, 5, 4, 3, 2, 1]), true), timelineBody(grid([0]), false)] });
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'posts', limit: 200, untilId: postId(3) }));
+    expect(done.summary).toMatchObject({ collected: 4, stop: 'until', scrolls: 0 });
+    expect(resultIds(s, done.id)).toEqual([6, 5, 4, 3].map(postId));
+  });
+
+  it('o post pedido sumiu: para no primeiro não fixado mais velho (pk menor), sem coletá-lo; fixado mais velho não para', async () => {
+    const page = [{ n: 1, pinned: true }, { n: 6 }, { n: 5 }, { n: 2 }];
+    const tab = new FakeIgTab({ grid: [timelineBody(page, true), timelineBody(grid([0]), false)] });
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'posts', limit: 200, untilId: postPk(3) }));
+    expect(done.summary).toMatchObject({ collected: 3, stop: 'until', scrolls: 0 });
+    expect(resultIds(s, done.id)).toEqual([1, 6, 5].map(postId));
+  });
+
+  it('untilId igual a um fixado (no topo, fora da ordem) não encerra: segue até o fim', async () => {
+    const tab = new FakeIgTab({ grid: [timelineBody([{ n: 1, pinned: true }, { n: 6 }, { n: 5 }], false)] });
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'posts', limit: 200, untilId: postId(1) }));
+    expect(done.summary).toMatchObject({ collected: 3, stop: 'end' });
+  });
+
+  it('untilId fora do formato é recusado', () => {
+    const s = setup(new FakeIgTab());
+    expect(s.q.start('posts', { handle: OWNER_HANDLE, kind: 'posts', limit: 5, untilId: 'abc' })).toMatchObject({ ok: false, code: ErrorCode.BAD_REQUEST });
+  });
+});

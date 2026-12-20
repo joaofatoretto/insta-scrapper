@@ -7,7 +7,10 @@
 import { readFileSync } from 'node:fs';
 import { rpcErr, rpcOk } from '@insta/shared';
 import type { RpcResponse } from '@insta/shared';
+import { parseUserTimeline } from '@insta/shared/ig';
+import type { Post } from '@insta/shared/ig';
 import { FakeExtensionError, fakeIgStatusResult, fakeTabStatus } from '../src/testing';
+import type { FakeCdn } from '../src/testing';
 
 const FIXTURES = new URL('../../shared/test/fixtures/ig/', import.meta.url);
 export const fixtureText = (name: string): string => readFileSync(new URL(name + '.json', FIXTURES), 'utf8');
@@ -526,3 +529,54 @@ export class FakeSearchTab {
     return h;
   }
 }
+
+// Download de mídia (sessão 3.1) -----------------------------------------------------------------------------------------
+
+/** Dono inventado sem username (o job download não consegue reler). */
+export const OTHER_OWNER = '1000000077';
+
+/** Bytes inventados (padrão conhecido) de um tamanho. */
+export function fakeBytes(n: number, seed = 7): Uint8Array {
+  const b = new Uint8Array(n);
+  for (let i = 0; i < n; i++) b[i] = (i * 31 + seed) & 0xff;
+  return b;
+}
+
+/**
+ * Página da grade com as URLs da mídia apontando para o CDN falso: /<shortcode>/m.jpg e m.mp4 (a mídia do post) e c<i>.jpg e
+ * c<i>.mp4 (filhos do carrossel), com o oe pedido. noHandle: os posts de n em noHandle ficam com um dono sem username.
+ */
+export function cdnPage(cdn: FakeCdn, items: GridItem[], oe: (n: number) => string, opts: { hasNext?: boolean; noHandle?: number[] } = {}): string {
+  const j = JSON.parse(timelineBody(items, opts.hasNext ?? false));
+  const edges = j.data.xdt_api__v1__feed__user_timeline_graphql_connection.edges as { node: any }[];
+  edges.forEach((e, i) => {
+    const n = items[i]!.n;
+    const node = e.node;
+    const url = (file: string) => cdn.url('/' + node.code + '/' + file) + '?_nc_ht=x&oe=' + oe(n);
+    const fix = (m: any, label: string) => {
+      for (const c of m.image_versions2?.candidates ?? []) c.url = url(label + '.jpg');
+      for (const v of m.video_versions ?? []) v.url = url(label + '.mp4');
+    };
+    fix(node, 'm');
+    (node.carousel_media ?? []).forEach((c: any, k: number) => fix(c, 'c' + k));
+    if (opts.noHandle?.includes(n)) {
+      node.user = { ...node.user, id: OTHER_OWNER, pk: OTHER_OWNER, username: null };
+      node.owner_id = OTHER_OWNER;
+      node.id = node.pk + '_' + OTHER_OWNER;
+    }
+  });
+  return JSON.stringify(j);
+}
+
+/** Os posts da página, como o parser os dá. */
+export const postsOf = (body: string): Post[] => parseUserTimeline(JSON.parse(body)).value!.items;
+
+/** Arquivos do CDN falso de um shortcode (corpos diferentes por arquivo). */
+export function serve(cdn: FakeCdn, code: string, extra: { imageType?: string } = {}): void {
+  const files: [string, number, string][] = [
+    ['m.jpg', 300, extra.imageType ?? 'image/jpeg'], ['m.mp4', 2_000, 'video/mp4'], ['c0.jpg', 310, 'image/jpeg'], ['c1.jpg', 320, 'image/jpeg'],
+    ['c1.mp4', 2_100, 'video/mp4'],
+  ];
+  files.forEach(([f, size, type], i) => cdn.files.set('/' + code + '/' + f, { body: fakeBytes(size, code.length * 10 + i), contentType: type }));
+}
+

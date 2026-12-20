@@ -7,7 +7,7 @@
 // - all:   perfil → grade (principal) → aba Reels (complemento: as views dos reels coletados; pula sem reel coletado).
 // - reels: perfil → aba Reels (principal) → grade (complemento: legenda, data, duração e música dos reels coletados).
 // O perfil (1º passo) é o do job profile (inexistente, indisponível, privado fechado) e grava a consulta (get_profile fica
-// fresco); a 1ª página da grade vem com ele. O principal coleta (dono, fixado/skipPinned, since, limit); o complemento só
+// fresco); a 1ª página da grade vem com ele. O principal coleta (dono, fixado/skipPinned, since, untilId, limit); o complemento só
 // grava de novo os coletados que aparecem (o Store junta as duas formas pelo id). Itens = o dono e os posts do resultado, na
 // ordem em que apareceram. Resumo só com números e códigos: nenhum handle, legenda ou id.
 import {
@@ -85,6 +85,12 @@ export const postsParamsSchema = z
     skipPinned: z.boolean().optional(),
     /** Teto de rolagens do job inteiro (padrão defaultMaxScrolls). */
     maxScrolls: z.number().int().min(1).max(POSTS_MAX_SCROLLS).optional(),
+    /**
+     * Sessão 3.1 (a releitura do job 'download'): o estágio principal termina (stop 'until') ao coletar este post não fixado ou ao
+     * achar o primeiro não fixado com pk menor (passou dele: as listas vão do mais novo ao mais velho). Fixados ficam no topo fora
+     * da ordem: nunca encerram. Id do post ('<pk>' ou '<pk>_<dono>').
+     */
+    untilId: z.string().max(64).regex(POST_ID_PATTERN).optional(),
   })
   .strict();
 export type PostsParams = z.infer<typeof postsParamsSchema>;
@@ -185,6 +191,9 @@ function endByBudget(r: Run, err: JobInterrupt): void {
   r.ended = 'budget';
 }
 
+/** pk de um id de post ('<pk>' ou '<pk>_<dono>'), para comparar a ordem (maior = mais novo). */
+const pkOf = (id: string): bigint => BigInt(id.split('_')[0]!);
+
 /** O que esta resposta diz do post (marcas F que ela traz). */
 function factsOf(post: Post, since: number | undefined): number {
   let f = 0;
@@ -267,8 +276,17 @@ function consume(r: Run, posts: Post[], hasMore: boolean | null, warnings: numbe
         return;
       }
       if (tab === 'reels' && postTypeOf(post) !== 'reel') continue;
+      // untilId (sessão 3.1): o primeiro não fixado mais velho que o pedido encerra a coleta sem entrar (passou dele).
+      if (p.untilId !== undefined && !pinned && pkOf(id) < pkOf(p.untilId)) {
+        r.ended = 'until';
+        return;
+      }
       c.posts.push({ id, t: typeChar(post), f: factsOf(post, p.since) | (pinned ? F.pinned : 0) | (expectedIn(p.kind, post) ? F.expected : 0) });
       r.items.push({ kind: 'post', post });
+      if (p.untilId !== undefined && !pinned && pkOf(id) === pkOf(p.untilId)) {
+        r.ended = 'until';
+        return;
+      }
       if (c.posts.length >= p.limit) {
         r.ended = 'limit';
         return;

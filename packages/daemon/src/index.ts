@@ -15,3 +15,4 @@ export type { AuditEvent, AuditInput, AuditLogOptions, AuditRecord } from './aud
 export { StateFileError, ensurePrivateDir, readJsonState, stateDir, writeJsonAtomic } from './state-file';
 export * from './db/index';
 export * from './jobs/index';
+export * from './media/index';

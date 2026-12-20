@@ -1,4 +1,4 @@
-export { JobQueue, MIN_WAIT_MS, PAUSE_CODES, WAIT_CODES } from './queue';
+export { JobQueue, MIN_WAIT_MS, PAUSE_CODES, TAB_FREE_RPC_METHODS, WAIT_CODES } from './queue';
 export type { JobBreaker, JobOpResult, JobQueueOptions } from './queue';
 export { JobRegistry } from './registry';
 export { jobSample, jobView, registerJobMethods } from './methods';
@@ -28,6 +28,8 @@ export {
   SEARCH_SCROLL_STEPS, SEARCH_SETTLE_MS, TOP_SEARCH_Q, defaultSearchScrolls, findTopSearch, isReel, searchJob, searchParamsSchema,
 } from './search';
 export type { SearchParams } from './search';
+export { DOWNLOAD, createDownloadJob, downloadEntries, downloadParamsSchema } from './download';
+export type { DownloadJobOptions, DownloadParams } from './download';
 
 import { JobRegistry } from './registry';
 import { mediaProbeJob } from './media-probe';
@@ -36,11 +38,16 @@ import { postsJob } from './posts';
 import { profileJob } from './profile';
 import { profileProbeJob } from './profile-probe';
 import { searchJob } from './search';
+import { createDownloadJob } from './download';
+import type { DownloadJobOptions } from './download';
 
 /**
- * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post), search (ig_search) e os
- * de diagnóstico profile_probe e media_probe.
+ * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post), search (ig_search), os
+ * de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
+ * (download_media, sessão 3.1).
  */
-export function builtinJobRegistry(): JobRegistry {
-  return new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(searchJob).register(profileProbeJob).register(mediaProbeJob);
+export function builtinJobRegistry(opts: { download?: DownloadJobOptions } = {}): JobRegistry {
+  const r = new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(searchJob).register(profileProbeJob).register(mediaProbeJob);
+  if (opts.download) r.register(createDownloadJob(opts.download));
+  return r;
 }
