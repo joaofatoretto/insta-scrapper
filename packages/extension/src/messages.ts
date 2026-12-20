@@ -28,6 +28,11 @@ export const NAV_GO = 'insta:navigate';
 export const SCROLL_GO = 'insta:scroll';
 /** service worker -> content script: digitar um texto na caixa de busca como pessoa (sessão 2.4). */
 export const SEARCH_TYPE_GO = 'insta:searchType';
+/**
+ * service worker -> content script: da caixa (texto já digitado) à página de resultados, com um gesto de pessoa (clique na
+ * sugestão dos resultados do texto exato ou Enter na caixa), ou só contar o que a tela oferece (inspect; sessão 2.7).
+ */
+export const SEARCH_OPEN_GO = 'insta:searchOpen';
 /** service worker -> content script: quais pedidos da chamada direta têm modelo vivo na página (sessão 2.6). */
 export const DIRECT_STATUS = 'insta:directStatus';
 /** service worker -> content script: a página refaz o modelo do kind com outro alvo (chamada direta, sessão 2.6). */

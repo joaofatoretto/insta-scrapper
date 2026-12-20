@@ -128,6 +128,8 @@ export const JOB_RPC_METHODS: readonly string[] = [
   'navigate', 'scroll', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
   // Chamada direta (sessão 2.6): o método do daemon pergunta direct_status sozinho antes de pedir a licença.
   'direct_call',
+  // Da caixa à página de resultados (sessão 2.7): o job 'search' de hashtag e palavra.
+  'search_open',
 ];
 
 export interface StepContext {

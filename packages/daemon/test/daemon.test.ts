@@ -9,6 +9,7 @@ import {
   FakeExtensionError, TEST_ORIGIN, connectExtensionSocket, connectFakeExtension, httpRequest, rpcCall, startTestDaemon, testGovernorConfig, TEST_EPOCH, FakeClock,
 } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
+import { JOB_RPC_METHODS } from '../src/jobs';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const TAB = { tabOpen: true, loggedIn: true, url: 'https://www.instagram.com/direct/inbox/', visible: true };
@@ -807,6 +808,105 @@ describe('search_type (sessão 2.4)', () => {
     expect(ext.requests.map((q) => q.method)).toEqual(['search_type']);
     expect((await rpcCall(s.port, s.token, Method.ig_status)).json.result.extensionConnected).toBe(true);
     expect(auditRows(s).at(-1)).toMatchObject({ event: 'action_completed', class: 'page_view', target: 'search_box', code: 'UNKNOWN_METHOD' });
+  });
+});
+
+describe('search_open (sessão 2.7)', () => {
+  const PAGE = 'abcdef0123456789abcdef0123456789';
+  const DIAG = {
+    inputs: 1, visibleInputs: 1, valueMatches: true, inputFocused: true, links: 5, resultsExact: 1, resultsOther: 0, tagExact: 1, tagOther: 0,
+    profile: 2, post: 1, location: 0, other: 0, seeAll: 0, seeAllLinks: 0, seeAllLinkClass: 'none',
+    target: { kind: 'results', tag: 'a', role: 'none', containerRole: 'listbox', inDialog: false, nearInput: 8 }, focusCalled: false,
+    queryTextExact: 0, queryTextContains: 0, queryRow: null, nearClickables: 4, nearNoHref: 0, inputInForm: false, formHasSubmit: false, willSubmit: false,
+  };
+  const OPENED = { pageId: PAGE, method: 'link', arrived: true, at: 'results', ms: 700, totalMs: 2_900, diag: DIAG };
+  const INSPECTED = { pageId: PAGE, method: 'none', arrived: false, at: 'explore', ms: 0, totalMs: 40, diag: DIAG };
+  const auditRows = (s: TestDaemon) =>
+    s.daemon.db.sql.prepare('SELECT event, class, target, result, code FROM audit ORDER BY id').all() as Record<string, unknown>[];
+
+  it('inspect não passa pelo governador: nenhum page_view, nenhuma linha de auditoria; o resultado passa validado', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { search_open: () => INSPECTED } });
+    const r = await rpcCall(s.port, s.token, Method.search_open, { query: ' #tag_inventada ', how: 'inspect' });
+    expect(r.json).toEqual({ ok: true, result: INSPECTED });
+    expect(ext.requests).toEqual([expect.objectContaining({ method: 'search_open', params: { query: '#tag_inventada', how: 'inspect' } })]);
+    expect(s.daemon.governor.limits().classes.page_view.day.used).toBe(0);
+    expect(auditRows(s)).toEqual([]);
+    // Nem o disjuntor aberto impede só contar o que a tela mostra (nada toca no Instagram).
+    s.daemon.breaker.trip({ code: 'FEEDBACK_REQUIRED', source: 'network' });
+    expect((await rpcCall(s.port, s.token, Method.search_open, { query: 'a', how: 'inspect' })).json.ok).toBe(true);
+  });
+
+  it('link, enter e auto contam um page_view com o alvo search_results e encaminham com prazo acima do da abertura; o texto nunca vai para log nem auditoria', async () => {
+    const s = await start({ requestTimeoutMs: 100 });
+    const ext = await connectFakeExtension(s.port, {
+      token: s.token,
+      handlers: { search_open: async (p) => { await sleep(300); return { ...OPENED, method: (p as { how: string }).how === 'enter' ? 'enter' : 'link' }; } },
+    });
+    for (const how of ['link', 'enter', 'auto']) {
+      const r = await rpcCall(s.port, s.token, Method.search_open, { query: 'palavra_inventada', how, timeoutMs: 500 });
+      expect(r.status, how).toBe(200);
+      expect(r.json.ok, how).toBe(true);
+    }
+    expect(ext.requests.map((q) => q.params)).toEqual([
+      { query: 'palavra_inventada', how: 'link', timeoutMs: 500 }, { query: 'palavra_inventada', how: 'enter', timeoutMs: 500 },
+      { query: 'palavra_inventada', how: 'auto', timeoutMs: 500 },
+    ]);
+    expect(s.daemon.governor.limits().classes.page_view.hour.used).toBe(3);
+    expect(auditRows(s).slice(0, 2)).toEqual([
+      { event: 'action_granted', class: 'page_view', target: 'search_results', result: null, code: null },
+      { event: 'action_completed', class: 'page_view', target: 'search_results', result: 'ok', code: null },
+    ]);
+    expect(JSON.stringify(auditRows(s))).not.toContain('palavra_inventada');
+    expect(s.logs.join('\n')).not.toContain('palavra_inventada');
+  });
+
+  it('params inválidos: 400 sem chegar à extensão nem gastar orçamento; sem extensão: EXTENSION_NOT_CONNECTED', async () => {
+    const s = await start();
+    expect((await rpcCall(s.port, s.token, Method.search_open, { query: 'abc', how: 'link' })).json.error.code).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
+    expect((await rpcCall(s.port, s.token, Method.search_open, { query: 'abc', how: 'inspect' })).json.error.code).toBe(ErrorCode.EXTENSION_NOT_CONNECTED);
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { search_open: () => OPENED } });
+    for (const params of [{}, { query: 'abc' }, { query: 'abc', how: 'click' }, { query: 'abc', how: 'row' }, { query: '', how: 'link' }, { query: 'abc', how: 'link', timeoutMs: 40_001 }, { query: 'abc', how: 'link', url: 'x' }]) {
+      const r = await rpcCall(s.port, s.token, Method.search_open, params);
+      expect(r.status, JSON.stringify(params)).toBe(400);
+    }
+    expect(ext.requests).toHaveLength(0);
+    expect(s.daemon.governor.limits().classes.page_view.day.used).toBe(0);
+    expect(auditRows(s)).toEqual([]);
+  });
+
+  it('disjuntor aberto: link recusado com BLOCKED sem chegar à extensão', async () => {
+    const s = await start();
+    const ext = await connectFakeExtension(s.port, { token: s.token, handlers: { search_open: () => OPENED } });
+    s.daemon.breaker.trip({ code: 'FEEDBACK_REQUIRED', source: 'network' });
+    expect((await rpcCall(s.port, s.token, Method.search_open, { query: 'abc', how: 'link' })).json.error.code).toBe(ErrorCode.BLOCKED);
+    expect(ext.requests).toHaveLength(0);
+  });
+
+  it('erros da extensão (NO_RESULTS_LINK, SEARCH_NOT_OPENED, WRONG_PAGE) chegam ao chamador e a licença é completada com o código; fora do formato: 502', async () => {
+    const s = await start();
+    let answer: () => unknown = () => ({ ...OPENED, diag: { ...DIAG, links: 'cinco' } });
+    await connectFakeExtension(s.port, { token: s.token, handlers: { search_open: () => answer() } });
+    expect((await rpcCall(s.port, s.token, Method.search_open, { query: 'abc', how: 'link' })).status).toBe(502);
+    for (const code of [ErrorCode.NO_RESULTS_LINK, ErrorCode.SEARCH_NOT_OPENED, ErrorCode.WRONG_PAGE]) {
+      answer = () => { throw new FakeExtensionError(code, 'recusa'); };
+      expect((await rpcCall(s.port, s.token, Method.search_open, { query: 'abc', how: 'link' })).json.error.code).toBe(code);
+    }
+    const completed = auditRows(s).filter((a) => a.event === 'action_completed');
+    expect(completed.map((a) => a.code)).toEqual(['INVALID_RESPONSE', 'NO_RESULTS_LINK', 'SEARCH_NOT_OPENED', 'WRONG_PAGE']);
+  });
+
+  it('extensão anterior à 2.7 (não conhece search_open): UNKNOWN_METHOD claro, sem derrubar a conexão', async () => {
+    const s = await start();
+    await connectFakeExtension(s.port, { token: s.token, handlers: { ig_status: () => TAB } });
+    const r = await rpcCall(s.port, s.token, Method.search_open, { query: 'abc', how: 'enter' });
+    expect(r.json.error.code).toBe('UNKNOWN_METHOD');
+    expect((await rpcCall(s.port, s.token, Method.ig_status)).json.result.extensionConnected).toBe(true);
+    expect(auditRows(s).at(-1)).toMatchObject({ event: 'action_completed', class: 'page_view', target: 'search_results', code: 'UNKNOWN_METHOD' });
+  });
+
+  it('um job pode chamar search_open', () => {
+    expect(JOB_RPC_METHODS).toContain('search_open');
   });
 });
 

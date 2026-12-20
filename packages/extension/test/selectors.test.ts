@@ -35,6 +35,7 @@ import {
   visibleText,
   type ControlName,
 } from '../src/selectors';
+import { classifySearchHref, findQueryText, findSearchSeeAll, queryTextMatch, searchPageClass, searchRoleOf, searchTextKey } from '../src/selectors';
 
 // Telas inventadas no formato observado em 2026-12-18 (docs/dom-map.md): só estrutura e rótulos de interface, nenhum dado real.
 function dom(html: string): Document {
@@ -415,5 +416,84 @@ describe('avisos de bloqueio (hipótese)', () => {
   it('outros diálogos e o texto fora de diálogo não disparam', () => {
     expect(findBlockNotice(dom(NEW_MESSAGE))).toBeNull();
     expect(findBlockNotice(dom('<p>Tente novamente mais tarde</p>'))).toBeNull();
+  });
+});
+
+describe('da caixa aos resultados (sessão 2.7)', () => {
+  const IG = 'https://www.instagram.com';
+  it('classifySearchHref: resultados do texto exato (NFC, sem caixa, espaços) ou de outro', () => {
+    expect(classifySearchHref(IG + '/explore/search/keyword/?q=bolo%20inventado', 'bolo inventado')).toBe('resultsExact');
+    expect(classifySearchHref(IG + '/explore/search/keyword/?q=Bolo+Inventado', 'bolo inventado')).toBe('resultsExact');
+    expect(classifySearchHref('/explore/search/keyword?q=%23tag_falsa', '#TAG_falsa')).toBe('resultsExact');
+    // NFC: o "e" com acento combinado casa com o "é" composto.
+    const decomposed = 'cafe' + String.fromCodePoint(0x301);
+    const composed = 'caf' + String.fromCodePoint(0xe9);
+    expect(classifySearchHref(IG + '/explore/search/keyword/?q=' + encodeURIComponent(decomposed), composed)).toBe('resultsExact');
+    expect(classifySearchHref(IG + '/explore/search/keyword/?q=bolo', 'bolo inventado')).toBe('resultsOther');
+    expect(classifySearchHref(IG + '/explore/search/keyword/', 'bolo')).toBe('resultsOther');
+  });
+  it('classifySearchHref: hashtag do texto só quando o texto começa com #; outras tags; perfil, post, local e o resto', () => {
+    expect(classifySearchHref(IG + '/explore/tags/tag_falsa/', '#Tag_Falsa')).toBe('tagExact');
+    expect(classifySearchHref('/explore/tags/tag_falsa', '#tag_falsa')).toBe('tagExact');
+    expect(classifySearchHref(IG + '/explore/tags/' + encodeURIComponent('pão') + '/', '#pão')).toBe('tagExact');
+    expect(classifySearchHref(IG + '/explore/tags/tag_falsa/', 'tag_falsa')).toBe('tagOther');
+    expect(classifySearchHref(IG + '/explore/tags/outra_tag/', '#tag_falsa')).toBe('tagOther');
+    expect(classifySearchHref(IG + '/explore/tags/', '#tag_falsa')).toBe('other');
+    expect(classifySearchHref(IG + '/conta_inventada/', '#tag_falsa')).toBe('profile');
+    expect(classifySearchHref('/conta.inventada', 'x')).toBe('profile');
+    for (const p of ['/p/AbC123xyz/', '/reel/AbC123xyz/', '/reels/AbC123xyz/', '/conta_inventada/p/AbC123xyz/']) expect(classifySearchHref(IG + p, 'x'), p).toBe('post');
+    expect(classifySearchHref(IG + '/explore/locations/123/lugar-inventado/', 'x')).toBe('location');
+    for (const h of [IG + '/', IG + '/explore/', IG + '/reels/', IG + '/direct/inbox/', IG + '/conta_inventada/tagged/', 'https://example.com/explore/search/keyword/?q=x', 'http://[', '']) {
+      expect(classifySearchHref(h, 'x'), h).toBe('other');
+    }
+  });
+  it('searchPageClass: resultados do texto, a hashtag do texto, /explore/ e o resto', () => {
+    expect(searchPageClass(IG + '/explore/search/keyword/?q=%23tag_falsa', '#tag_falsa')).toBe('results');
+    expect(searchPageClass(IG + '/explore/search/keyword/?q=outra', '#tag_falsa')).toBe('other');
+    expect(searchPageClass(IG + '/explore/tags/tag_falsa/', '#tag_falsa')).toBe('tags');
+    expect(searchPageClass(IG + '/explore/tags/tag_falsa/', 'tag_falsa')).toBe('other');
+    expect(searchPageClass(IG + '/explore/', 'x')).toBe('explore');
+    expect(searchPageClass(IG + '/explore', 'x')).toBe('explore');
+    for (const u of [IG + '/conta_inventada/', IG + '/p/AbC123xyz/', IG + '/explore/locations/1/', 'https://example.com/explore/', 'lixo']) {
+      expect(searchPageClass(u, 'x'), u).toBe('other');
+    }
+  });
+  it('searchTextKey e searchRoleOf', () => {
+    expect(searchTextKey('  Bolo   INVENTADO ')).toBe('bolo inventado');
+    expect(searchRoleOf(null)).toBe('none');
+    expect(searchRoleOf(' ')).toBe('none');
+    expect(searchRoleOf('Option')).toBe('option');
+    expect(searchRoleOf('other')).toBe('other');
+    expect(searchRoleOf('qualquer coisa')).toBe('other');
+  });
+  it('rótulo "ver todos os resultados" é hipótese nos dois idiomas; acha só o elemento mais interno com o texto exato', () => {
+    expect(LABELS.searchSeeAll.observed).toEqual([]);
+    expect(LABELS.searchSeeAll.hypothesis).toEqual(['Ver todos os resultados', 'See all results']);
+    expect(CONTROL_MAP.searchSeeAll.status).toBe('hipotese');
+    const doc = dom(
+      '<div role="dialog"><a href="/explore/search/keyword/?q=x" id="link"><div><span id="span">Ver todos os resultados</span></div></a>' +
+      '<div role="button" id="botao">See all results</div><span>Ver todos os resultados de ontem</span>' +
+      '<p>Ver todos os resultados</p></div>',
+    );
+    expect(findSearchSeeAll(doc).map((e) => e.id)).toEqual(['span', 'botao']);
+  });
+  it('queryTextMatch: exato pela chave (com #, com ou sem ele), contém sem o #; vazio nunca', () => {
+    expect(queryTextMatch('#Tag_Falsa', '#tag_falsa')).toBe('exact');
+    expect(queryTextMatch('tag_falsa', '#tag_falsa')).toBe('exact');
+    expect(queryTextMatch('  Bolo   inventado ', 'bolo inventado')).toBe('exact');
+    expect(queryTextMatch('#bolo inventado', 'bolo inventado')).toBe('contains');
+    expect(queryTextMatch('Ver tag_falsa agora', '#tag_falsa')).toBe('contains');
+    expect(queryTextMatch('outra coisa', '#tag_falsa')).toBeNull();
+    expect(queryTextMatch('', '#tag_falsa')).toBeNull();
+  });
+  it('findQueryText: só o mais interno de cada lista; texto longo não é juntado', () => {
+    const doc = dom(
+      '<ul><li id="l1"><div role="button" id="b1"><span id="s1">#tag_falsa</span></div></li>' +
+      '<li id="l2"><span id="s2">tag_falsa e mais</span></li>' +
+      '<li id="l3"><span>' + 'x'.repeat(90) + ' tag_falsa</span></li><input value="#tag_falsa"></ul>',
+    );
+    const found = findQueryText(doc, '#tag_falsa');
+    expect(found.exact.map((e) => e.id)).toEqual(['s1']);
+    expect(found.contains.map((e) => e.id)).toEqual(['s1', 's2']);
   });
 });

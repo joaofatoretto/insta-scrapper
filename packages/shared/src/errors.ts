@@ -62,6 +62,17 @@ export const ErrorCode = {
    * abriu sem a 1ª página). Transitório: nunca vale como cache.
    */
   SEARCH_UNAVAILABLE: 'SEARCH_UNAVAILABLE',
+  // Busca digitada (sessão 2.7)
+  /**
+   * search_open (sessão 2.7): nenhuma sugestão visível leva à página de resultados do texto exato (nem o item da hashtag);
+   * nada foi clicado.
+   */
+  NO_RESULTS_LINK: 'NO_RESULTS_LINK',
+  /**
+   * search_open: o gesto (clique na sugestão ou Enter) não abriu a página de resultados no prazo e a aba ficou em /explore/
+   * (ou na página da hashtag, sem redirecionar); nada mais foi feito. Quem chama decide a volta (nunca o método).
+   */
+  SEARCH_NOT_OPENED: 'SEARCH_NOT_OPENED',
   // Post avulso (sessão 2.3)
   /**
    * A página do post abriu sem a mídia daquele shortcode e sem o aviso de página indisponível (post só para seguidores,

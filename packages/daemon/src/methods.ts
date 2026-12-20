@@ -5,7 +5,8 @@ import {
   detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
   navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
   scrollParamsSchema, scrollResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
-  SEARCH_TYPE_MAX_PACING_MS, searchTypeParamsSchema, searchTypeResultSchema, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
+  SEARCH_TYPE_MAX_PACING_MS, searchTypeParamsSchema, searchTypeResultSchema, SEARCH_OPEN_DAEMON_MARGIN_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
+  SEARCH_OPEN_MAX_PACING_MS, SEARCH_RESULTS_TARGET, searchOpenParamsSchema, searchOpenResultSchema, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
 import type {
@@ -260,6 +261,38 @@ const searchType: MethodHandler = async (params, ctx) => {
   }
 };
 
+/**
+ * search_open (sessão 2.7): da caixa (texto já digitado) à página de resultados com um gesto de pessoa. inspect só conta o
+ * que a tela oferece: não toca no Instagram, então não passa pelo governador (nenhum page_view, nenhuma linha de auditoria).
+ * link, enter e auto abrem uma página: um page_view com o alvo 'search_results' (espera a pausa humana até
+ * SEARCH_OPEN_MAX_PACING_MS; recusa = o erro do governador, sem chegar à extensão), encaminhado com prazo maior que o da
+ * abertura (timeoutMs + SEARCH_OPEN_DAEMON_MARGIN_MS). O texto nunca vai para log nem auditoria. Uma extensão anterior à 2.7
+ * responde UNKNOWN_METHOD (a licença fica contada e completada com esse código).
+ */
+const searchOpen: MethodHandler = async (params, ctx) => {
+  const p = parseParams(searchOpenParamsSchema, params);
+  if (!p.ok) return p.error;
+  // Sem extensão não há gesto nem leitura: não gasta orçamento nem pausa.
+  if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  const timeoutMs = (p.data.timeoutMs ?? SEARCH_OPEN_DEFAULT_TIMEOUT_MS) + SEARCH_OPEN_DAEMON_MARGIN_MS;
+  const forward = () => forwardToExtension(Method.search_open, { resultSchema: searchOpenResultSchema, timeoutMs })(p.data, ctx);
+  if (p.data.how === 'inspect') return forward();
+  const grant = await ctx.governor.acquire('page_view', {
+    target: SEARCH_RESULTS_TARGET,
+    maxWaitMs: SEARCH_OPEN_MAX_PACING_MS,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
+  });
+  if (!grant.ok) return denialResponse(grant);
+  let res: RpcResponse | undefined;
+  try {
+    res = await forward();
+    return res;
+  } finally {
+    ctx.governor.complete(grant, res ? outcomeOf(res) : ErrorCode.INTERNAL);
+  }
+};
+
 /** Prazo de direct_status (não toca no Instagram: a extensão só pergunta ao hook da página se há modelo). */
 export const DIRECT_STATUS_TIMEOUT_MS = 10_000;
 
@@ -427,6 +460,8 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     .register(Method.scroll, scroll)
     // Digitação na busca (sessão 2.4): sem tool MCP; quem usa é o job de busca.
     .register(Method.search_type, searchType)
+    // Da caixa à página de resultados (sessão 2.7): sem tool MCP; quem usa é o job de busca.
+    .register(Method.search_open, searchOpen)
     // Chamada direta (sessão 2.6): sem tool MCP; quem usa é o job 'post'. direct_status só pergunta (nada toca no Instagram).
     .register(Method.direct_status, forwardToExtension(Method.direct_status, {
       paramsSchema: noParamsSchema,

@@ -3,7 +3,9 @@
 // pergunta), guarda as respostas que o hook captura num buffer desta aba e as entrega ao service worker sob demanda, e
 // navega como pessoa quando o service worker pede (link visível ou location), desde a sessão 2.2 rola o documento em
 // passos de roda (sem clique, tecla ou seletor) e, desde a sessão 2.4, digita um texto na caixa de busca (clique na caixa,
-// foco e uma tecla por vez; nunca Enter nem clique num resultado). Nenhuma outra ação na página.
+// foco e uma tecla por vez; nunca Enter nem clique num resultado) e, desde a sessão 2.7, da caixa com o texto vai à página
+// de resultados com um gesto (clique na sugestão dos resultados do texto exato ou Enter na caixa; search-open-page.ts).
+// Nenhuma outra ação na página.
 // Sessão 1.6: uma vez por carga, põe no buffer o JSON embutido no HTML (kind 'embedded') e lê a conta ativa a cada
 // CONTENT_STATUS (cookie ds_user_id, link Perfil e o último data.viewer desta página). Id e handle nunca vão para log.
 // Sessão 2.6: repassa DIRECT_STATUS e DIRECT_GO ao hook do main world (chamada direta: a página refaz um pedido que ela mesma
@@ -15,9 +17,10 @@ import { DirectClient, answerDirect } from './content-direct';
 import { answerNet } from './content-net';
 import { navigationEntryUrl, startEmbeddedRead } from './embedded-page';
 import { createBlockWatch, startPageWatch } from './block-watch';
-import { CONTENT_STATUS, HELLO, NAV_GO, SCROLL_GO, SEARCH_TYPE_GO } from './messages';
+import { CONTENT_STATUS, HELLO, NAV_GO, SCROLL_GO, SEARCH_OPEN_GO, SEARCH_TYPE_GO } from './messages';
 import { createNavigator, domNavigatePage, parseNavigateRequest } from './navigate-page';
 import { createScroller, domScrollPage, parseScrollRequest } from './scroll-page';
+import { createSearchOpener, domSearchOpenPage, parseSearchOpenRequest } from './search-open-page';
 import { createSearchTyper, domSearchPage, parseSearchTypeRequest } from './search-type-page';
 import { startContentChannel } from './net-channel';
 import type { ContentChannel } from './net-channel';
@@ -74,6 +77,8 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
   const scroll = createScroller(domScrollPage(window));
   // Uma digitação na busca por vez nesta aba (a segunda responde BUSY sem agir).
   const searchType = createSearchTyper(domSearchPage(window));
+  // Da caixa à página de resultados (sessão 2.7): um pedido por vez nesta aba (o segundo responde BUSY sem agir).
+  const searchOpen = createSearchOpener(domSearchOpenPage(window));
 
   chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id) return false;
@@ -114,6 +119,19 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
       }
       // pageId: a página onde digitou (cursor da captura para as respostas da busca que a página baixar).
       void searchType(req).then(
+        (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
+        () => sendResponse({ error: 'INTERNAL' }),
+      );
+      return true;
+    }
+    if (type === SEARCH_OPEN_GO) {
+      const req = parseSearchOpenRequest(message);
+      if (!req) {
+        sendResponse({ error: 'BAD_REQUEST' });
+        return false;
+      }
+      // pageId: a página onde o gesto foi feito (antes de a rota mudar). O clique ou o Enter roda depois desta resposta.
+      void searchOpen(req).then(
         (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
         () => sendResponse({ error: 'INTERNAL' }),
       );

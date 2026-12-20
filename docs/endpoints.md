@@ -66,7 +66,8 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | Seguidores | link "N seguidores" no perfil | `GET /api/v1/friendships/<user_id>/followers/` | n/a | `parseFriendships` |
 | Seguindo | link "N seguindo" no perfil | `GET /api/v1/friendships/<user_id>/following/` | n/a | `parseFriendships` |
 | Estado de seguir de uma página de usuários | automático a cada página de seguidores/seguindo | `POST /api/v1/friendships/show_many/` | n/a | sem parser |
-| Hashtag | abrir `/explore/tags/<tag>/` (redireciona) | `PolarisKeywordSearchExplorePageRelayQuery` | 29404914069173580 | `parseKeywordSearch` |
+| Hashtag | abrir `/explore/tags/<tag>/` (redireciona), ou clicar no item da hashtag nas sugestões da caixa (troca de rota da SPA, mesmo `pageId`; sessão 2.7) | `PolarisKeywordSearchExplorePageRelayQuery` | 29404914069173580 | `parseKeywordSearch` |
+| Registro da busca nas pesquisas recentes da conta | clicar no item da hashtag nas sugestões da caixa (sessão 2.7) | `usePolarisRegisterInRecentSearchesMutation` | não registrado | sem parser |
 | Hashtag, páginas seguintes | rolar | `PolarisKeywordSearchExplorePageRelayPaginationQuery` | 30789496420650397 | `parseKeywordSearch` |
 | Busca por palavra (página de resultados) | `/explore/search/keyword/?q=<termo>` | mesmas duas acima | idem | `parseKeywordSearch` |
 | Busca (caixa, sugestões ao digitar) | digitar na caixa "Pesquisar" | `PolarisSearchBoxRefetchableQuery` | 27706427925724183 | `parseTopSearch` |
@@ -283,6 +284,9 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
   - Mídias **misturadas** na hashtag (`product_type` de `clips` a `carousel_container`; `carousel_media_count` inteiro ou `null`); `view_count` `null` em todas.
   - `PolarisHashtagHeaderActionButtonsQuery` vem com **toda** página de resultados: `data.fetch__XDTTagInfo` é `{ id }` (string) numa hashtag (`q=%23tag`) e `null` numa palavra comum. O job usa isso para separar a hashtag sem mídia que não existe (`HASHTAG_UNAVAILABLE`) de uma lista vazia (`EMPTY`); que uma hashtag inexistente, escondida ou bloqueada dê `null` é suposição (não observado).
   - Só a lista "top" (ranqueada): nenhuma lista de recentes apareceu na página.
+- **Visto ao vivo em 2026-12-19 (sessão 2.7), chegando pela caixa:**
+  - O clique no item da hashtag nas sugestões (`search_open` `link`) é uma **troca de rota da SPA**: a aba vai a `/explore/search/keyword/?q=%23<tag>` em ~110 ms com o **mesmo `pageId`** (sem carga nova). Depois dele chegam, nesta ordem: `PolarisHashtagHeaderActionButtonsQuery`, `usePolarisRegisterInRecentSearchesMutation` (a página registra a busca nas pesquisas recentes da conta, como numa busca de pessoa), `QuickPromotionSupportIGSchemaBatchFetchQuery` (ruído) e `PolarisKeywordSearchExplorePageRelayQuery` (a 1ª página).
+  - **Cache do Relay:** o cabeçalho e a 1ª página já baixados no mesmo documento (a página de resultados daquela tag aberta antes, sem recarregar) podem vir do cache do Relay, sem pedido novo. Visto: o cabeçalho não foi pedido de novo e o job ficou com `tagFound` `null`. Numa tag aberta pela primeira vez no documento, `tagFound` veio `true`.
 
 ## Busca
 Duas telas diferentes:
@@ -301,6 +305,10 @@ Duas telas diferentes:
   - **Texto começando com `#`:** `users[]` vazio e `hashtags[]` com 5 itens, cada um `{ position (inteiro), hashtag: { name (sem #), media_count (número), search_result_subtitle (ex.: "8,2 mi posts"), id } }`. **O `id` da hashtag é um número JSON** (cerca de 17 dígitos, acima de `Number.MAX_SAFE_INTEGER`: perde precisão no `JSON.parse`) e por isso não é lido; o nome é a chave.
   - **`places[]`** veio vazio em toda busca, também com um texto de lugar: a forma continua não observada (o parser só conta e avisa).
   - **Tipos de mídia por busca:** palavra comum = todas reels (`clips`); hashtag = misturadas (ver [Hashtag](#hashtag)). Por isso `kind` `posts` numa palavra costuma trazer poucas.
+- **Visto ao vivo em 2026-12-19 (sessão 2.7), da caixa à página de resultados (`search_open`, ver `docs/dom-map.md`, "Busca"):**
+  - **Texto com `#`:** a resposta da caixa para o texto **completo** pode não trazer a tag exata, só variantes dela (outras tags que começam igual), enquanto a resposta de um prefixo a trouxe; aí não há item da hashtag exata nas sugestões e o job vai pela URL. Quando a tag exata vem, o item dela leva à página de resultados (ver [Hashtag](#hashtag)).
+  - **Texto comum:** `see_more` e `inform_module` vieram `null`, e a caixa não ofereceu nenhum link para a página de resultados do texto nem item "ver todos os resultados": não há gesto da caixa até `/explore/search/keyword/?q=<texto>`, e o job abre a URL.
+  - **Enter na caixa** (keydown, keypress e keyup sintéticos; o input não fica num `form`) **não abriu nada**: a aba ficou em `/explore/` e nenhum pedido saiu.
 
 ## Explorar
 - **Tela e ação:** item "Pesquisa" da navegação leva a `/explore/` (grade do explorar).

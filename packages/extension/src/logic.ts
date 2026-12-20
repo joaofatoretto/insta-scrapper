@@ -9,6 +9,7 @@ import { HELLO } from './messages';
 import { navigateTab } from './navigate';
 import { netResponses, netWait } from './net';
 import { scrollTab } from './scroll';
+import { searchOpenTab } from './search-open';
 import { searchTypeTab } from './search-type';
 import { CONTENT_TIMEOUT_MS, askOnce, frontmost, isInstagramTabUrl, selectIgTab } from './tabs';
 import type { BrowserApi, SelectTabOptions, TabInfo } from './tabs';
@@ -112,6 +113,9 @@ export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: S
   }
   if (req.method === Method.search_type) {
     return respond(req.id, await searchTypeTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
+  }
+  if (req.method === Method.search_open) {
+    return respond(req.id, await searchOpenTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   }
   if (req.method === Method.direct_status) return respond(req.id, await directStatus(api));
   if (req.method === Method.direct_call) {

@@ -210,6 +210,54 @@ export const SEARCH_TYPE_MAX_PACING_MS = 20_000;
 /** Alvo que a auditoria registra num search_type: só o tipo do controle, nunca o texto digitado. */
 export const SEARCH_BOX_TARGET = 'search_box';
 
+// Da caixa à página de resultados (sessão 2.7) -----------------------------------------------------------------------
+/**
+ * search_open: como a pessoa segue da caixa (com o texto já digitado) para a página de resultados. inspect = só conta o que
+ * a tela oferece (nada clicado, nenhuma tecla, foco intocado); link = clica na sugestão que leva à página de resultados
+ * daquele texto exato; enter = Enter na caixa (com o envio implícito do formulário, como o navegador); auto = link se houver,
+ * senão enter. Na interface de 2026-12-19, o Enter não abriu a página de resultados (nada saiu da página): o job usa só o
+ * link e, sem ele, a URL.
+ */
+export const SEARCH_OPEN_HOWS = ['inspect', 'link', 'enter', 'auto'] as const;
+export type SearchOpenHow = (typeof SEARCH_OPEN_HOWS)[number];
+/** search_open: prazo padrão e teto (escolha da aba, pausa, gesto, espera da URL e a pausa depois de chegar). */
+export const SEARCH_OPEN_DEFAULT_TIMEOUT_MS = 20_000;
+export const SEARCH_OPEN_MAX_TIMEOUT_MS = 40_000;
+/** Depois do gesto, quanto a URL da aba tem para virar a página de resultados do texto; passou = SEARCH_NOT_OPENED ou WRONG_PAGE. */
+export const SEARCH_OPEN_ARRIVE_MS = 8_000;
+/** O daemon espera search_open por timeoutMs mais esta folga: a extensão responde TIMEOUT antes. */
+export const SEARCH_OPEN_DAEMON_MARGIN_MS = 10_000;
+/** Quanto search_open espera pela pausa humana do governador (page_view) antes de responder PACING com retryAt. */
+export const SEARCH_OPEN_MAX_PACING_MS = 20_000;
+/** Alvo que a auditoria registra num search_open (page_view): só o tipo de página, nunca o texto. */
+export const SEARCH_RESULTS_TARGET = 'search_results';
+/**
+ * Classes de um link na tela de busca (só contagens saem da página, nunca o href): resultsExact = /explore/search/keyword/
+ * com q igual ao texto; resultsOther = a mesma página com outro q; tagExact = /explore/tags/<tag>/ com '#'+tag igual ao texto
+ * (só quando o texto começa com '#'); tagOther = outra tag; profile = /<handle>/; post = /p/, /reel/, /reels/<id>;
+ * location = /explore/locations/...; other = o resto.
+ */
+export const SEARCH_LINK_CLASSES = ['resultsExact', 'resultsOther', 'tagExact', 'tagOther', 'profile', 'post', 'location', 'other'] as const;
+export type SearchLinkClass = (typeof SEARCH_LINK_CLASSES)[number];
+/**
+ * Onde a aba está, para search_open (nunca a URL): results = a página de resultados do texto; tags = a página da hashtag do
+ * texto (redireciona para results); explore = /explore/ (a caixa); other = qualquer outra.
+ */
+export const SEARCH_OPEN_AT = ['results', 'tags', 'explore', 'other'] as const;
+export type SearchOpenAt = (typeof SEARCH_OPEN_AT)[number];
+/** Papel (atributo role) do link alvo e do contêiner dele, numa lista curta: o resto é 'other'. */
+export const SEARCH_TARGET_ROLES = ['none', 'link', 'button', 'option', 'menuitem', 'listbox', 'list', 'listitem', 'dialog', 'menu', 'other'] as const;
+export type SearchTargetRole = (typeof SEARCH_TARGET_ROLES)[number];
+/** Tag do clicável da linha com o texto buscado (diag.queryRow.tag, só diagnóstico), numa lista curta: o resto é 'other'. */
+export const SEARCH_ROW_TAGS = ['a', 'button', 'div', 'span', 'li', 'other'] as const;
+export type SearchRowTag = (typeof SEARCH_ROW_TAGS)[number];
+/** Níveis acima do texto em que se procura o clicável da linha (diag.queryRow). */
+export const SEARCH_ROW_CLICKABLE_MAX_LEVELS = 8;
+/** Níveis acima do input e do link em que se procura o ancestral comum (diag.target.nearInput). */
+export const SEARCH_TARGET_NEAR_MAX_LEVELS = 12;
+/** Teto das contagens do diag de search_open. */
+export const SEARCH_OPEN_DIAG_MAX = 1_000;
+
 /**
  * Caminhos para onde navigate nunca vai (prefixos, comparados em minúsculas e decodificados): sair da conta, apagar a
  * conta, trocar a senha e o desafio de segurança (o disjuntor cuida dele; nunca entrar de propósito).

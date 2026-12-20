@@ -3,15 +3,23 @@
 //   (search_type, outro page_view; nunca Enter, nunca clique num resultado) e lê a resposta da caixa
 //   (PolarisSearchBoxRefetchableQuery) para o texto completo: a que começou depois da última tecla (menos uma folga). A caixa
 //   espera uma pausa entre teclas (debounce): as respostas de prefixos começam antes da última tecla e ficam de fora. Um passo.
-// - hashtag e keyword: abre a página de resultados /explore/search/keyword/?q=<texto> (hashtag: '#' + nome; /explore/tags/
-//   redireciona e o navigate não segue redirecionamento), lê a 1ª página (PolarisKeywordSearchExplorePageRelayQuery) e rola
+// - hashtag e keyword (sessão 2.7): chega à página de resultados /explore/search/keyword/?q=<texto> como pessoa, pela caixa
+//   (openThroughBox): /explore/ se a aba estiver em outra página (navigate, um page_view), digita o texto (search_type, um
+//   page_view; hashtag = '#' + nome), espera a resposta da caixa para o texto completo, conta as sugestões (search_open
+//   inspect, de graça; sem alvo, uma espera curta e outra contagem) e clica na sugestão dos resultados do texto exato ou no
+//   item da hashtag exata (search_open link, um page_view; o item da hashtag passa por /explore/tags/ e a SPA redireciona).
+//   Sem essa sugestão (palavra-chave: a caixa não a oferece; hashtag cuja tag exata a caixa não sugeriu), sem caixa, ou se o
+//   clique não abriu a página: abre a URL (navigate) e registra a volta (via 'url' e viaCode no resumo). O Enter na caixa não
+//   abriu a página de resultados na interface de 2026-12-19 e nunca é tentado. A aba indo para outra página depois do clique
+//   (WRONG_PAGE: nunca deveria) para a busca, sem volta. Depois lê a 1ª página (PolarisKeywordSearchExplorePageRelayQuery) e rola
 //   (scroll search_results, um list_scroll por pedido) lendo as seguintes (...PaginationQuery), filtrando por kind (reels =
 //   product_type clips; posts = o resto), sem repetir mídia, até limit. Um passo = uma página, como o job 'posts' (mesma
 //   mecânica de buffer, fim, orçamento, rolagens vazias, aba escondida e WRONG_PAGE).
 // Cada passo grava, na mesma transação, os usuários e posts dos resultados (itens), a linha de searches e os resultados novos
 // (search_results). Resumo só com números e códigos: nunca o texto da busca, um handle ou uma legenda.
-import { ErrorCode, SEARCH_EXPLORE_URL, SEARCH_MAX_SCROLLS, SEARCH_PAGE_SIZE, SEARCH_STOPS, igStatusResultSchema, netResponsesResultSchema,
-  netWaitResultSchema, navigateResultSchema, scrollResultSchema, searchJobParamsSchema, searchPageUrl, searchTypeResultSchema,
+import { ErrorCode, SEARCH_EXPLORE_URL, SEARCH_MAX_SCROLLS, SEARCH_PAGE_SIZE, SEARCH_QUERY_MAX_CHARS, SEARCH_STOPS, igStatusResultSchema, netResponsesResultSchema,
+  netWaitResultSchema, navigateResultSchema, scrollResultSchema, searchJobParamsSchema, searchOpenResultSchema, searchPageUrl,
+  searchTypeResultSchema,
 } from '@insta/shared';
 import type { NetEntry, SearchJobParams, SearchStop } from '@insta/shared';
 import { parseNetEntry, postTypeOf } from '@insta/shared/ig';
@@ -58,6 +66,21 @@ const MAX_OTHER_IDS = 1_200;
 const MAX_SCAN_BATCHES = 20;
 /** Fatia de cada net_wait na espera da caixa. */
 const WAIT_SLICE_MS = 5_000;
+/**
+ * Sem sugestão-alvo na 1ª contagem: espera isto (a lista desenha depois da resposta da caixa) e conta de novo, uma vez. O
+ * StepContext não tem sleep: a espera é um net_wait que não pode casar (afterSeq no máximo) e sempre termina em TIMEOUT.
+ */
+export const SEARCH_SUGGEST_SETTLE_MS = 1_000;
+/**
+ * Por que a busca abriu a página de resultados pela URL e não pela caixa (o código do que faltou). TIMEOUT só vale no clique
+ * (o gesto pode ter saído e a página não chegou no prazo: a URL leva ao mesmo lugar).
+ */
+const URL_FALLBACK_CODES: readonly string[] = [ErrorCode.NO_RESULTS_LINK, ErrorCode.SEARCH_NOT_OPENED, ErrorCode.NO_SEARCH_BOX, ErrorCode.UNKNOWN_METHOD];
+/**
+ * viaCode da hashtag de SEARCH_QUERY_MAX_CHARS caracteres: com o '#' o texto passa do teto de search_type (a caixa não é
+ * usada; vai direto pela URL, sem gastar /explore/ nem a digitação).
+ */
+export const VIA_QUERY_TOO_LONG = 'QUERY_TOO_LONG';
 
 export const searchParamsSchema = searchJobParamsSchema;
 export type SearchParams = SearchJobParams;
@@ -96,12 +119,19 @@ const cursorSchema = z.object({
   code: z.string().max(64).nullable(),
   wrongPage: count,
   retryAt: count.nullable(),
+  /**
+   * hashtag/keyword (sessão 2.7): como a página de resultados abriu: typed = pela caixa (digitar e clicar na sugestão); url =
+   * pela URL (a volta). O pior caso vale (uma reabertura pela URL marca url). Cursor da 2.4 (sem o campo) = null.
+   */
+  via: z.enum(['typed', 'url']).nullable().default(null),
+  /** Por que foi pela URL (NO_RESULTS_LINK, SEARCH_NOT_OPENED, NO_SEARCH_BOX, UNKNOWN_METHOD), ou null. */
+  viaCode: z.string().max(64).nullable().default(null),
 });
 type Cursor = z.infer<typeof cursorSchema>;
 
 const START: Cursor = {
   entered: false, pageId: null, afterSeq: 0, hasNext: null, scrolls: 0, empty: 0, pages: 0, warnings: 0, results: [], others: [], seen: 0,
-  users: 0, hashtags: 0, tagFound: null, stop: null, code: null, wrongPage: 0, retryAt: null,
+  users: 0, hashtags: 0, tagFound: null, stop: null, code: null, wrongPage: 0, retryAt: null, via: null, viaCode: null,
 };
 
 interface Run {
@@ -205,16 +235,21 @@ function topSearchOf(e: NetEntry): { value: TopSearch | null; warnings: number }
   return { value: p.result.value, warnings: p.result.warnings.length };
 }
 
-/** Busca de contas: um passo (navegar se preciso, digitar, ler a resposta da caixa). */
-async function accountsStep(r: Run): Promise<void> {
-  const { ctx, p, c } = r;
+/** URL da aba, depois de conferir extensão, aba e login (sem eles o job pausa com o código). */
+async function tabUrl(ctx: StepContext): Promise<string | null> {
   const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
   if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
   if (!st.data.extensionConnected) throw new JobInterrupt(ErrorCode.EXTENSION_NOT_CONNECTED);
   if (!st.data.tabOpen) throw new JobInterrupt(ErrorCode.NO_IG_TAB);
   if (!st.data.loggedIn) throw new JobInterrupt(ErrorCode.NOT_LOGGED_IN);
+  return st.data.url;
+}
+
+/** Busca de contas: um passo (navegar se preciso, digitar, ler a resposta da caixa). */
+async function accountsStep(r: Run): Promise<void> {
+  const { ctx, p, c } = r;
   let navigated = false;
-  if (!onExplore(st.data.url)) {
+  if (!onExplore(await tabUrl(ctx))) {
     await openExplore(ctx);
     navigated = true;
   }
@@ -317,17 +352,100 @@ function consumeEntry(r: Run, e: NetEntry, page: { posts: Post[]; hasMore: boole
   consume(r, page.posts, page.hasMore, page.warnings);
 }
 
+/** Como a página de resultados abriu: pela caixa (typed) ou pela URL (url, com o código do que faltou). */
+type Opened = { at: CaptureAt; via: 'typed' | 'url'; viaCode: string | null } | { wrongPage: true };
+
+/** search_open; o resultado validado. */
+async function searchOpen(ctx: StepContext, query: string, how: 'inspect' | 'link') {
+  const res = searchOpenResultSchema.safeParse(await ctx.call('search_open', { query, how }));
+  if (!res.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+  return res.data;
+}
+
+const fallbackCode = (err: unknown): string | null =>
+  err instanceof JobInterrupt && URL_FALLBACK_CODES.includes(err.code) ? err.code : null;
+
 /**
- * Abre a página de resultados e lê a 1ª página (a que chegar, ou a do buffer: aba já no destino, carga do zero embutida). Na
- * primeira vez: sem 1ª página = SEARCH_UNAVAILABLE (ou a pausa da aba); vazia = EMPTY (hashtag sem mídia e sem a tag =
- * HASHTAG_UNAVAILABLE). Reaberta (página trocada, WRONG_PAGE): segue sem repetir mídia; sem 1ª página, 'stalled'.
+ * Chega à página de resultados como pessoa (ver o cabeçalho): /explore/ se preciso, digita o texto, espera a resposta da
+ * caixa, conta as sugestões (inspect; sem alvo, espera SEARCH_SUGGEST_SETTLE_MS e conta de novo) e clica na sugestão dos
+ * resultados do texto exato ou da hashtag exata (link). Sem alvo, sem caixa (duas vezes), clique que não abriu ou extensão
+ * anterior à 2.7: abre a URL (via 'url' com o código). WRONG_PAGE do clique: { wrongPage } (sem volta). O resto (governador,
+ * disjuntor, aba) sobe como erro. O texto nunca vai para log nem resumo.
+ */
+async function openThroughBox(r: Run): Promise<Opened> {
+  const { ctx, p } = r;
+  const type = p.type as 'hashtag' | 'keyword';
+  const text = type === 'hashtag' ? '#' + p.query : p.query;
+  const byUrl = async (viaCode: string): Promise<Opened> => ({ at: await navigateTo(ctx, searchPageUrl(type, p.query)), via: 'url', viaCode });
+  if (Array.from(text).length > SEARCH_QUERY_MAX_CHARS) return byUrl(VIA_QUERY_TOO_LONG);
+  let navigated = false;
+  if (!onExplore(await tabUrl(ctx))) {
+    await openExplore(ctx);
+    navigated = true;
+  }
+  let at: CaptureAt | null = null;
+  let lastKeyAt = 0;
+  while (at === null) {
+    const mark = await bufferEnd(ctx);
+    let raw: unknown;
+    try {
+      raw = await ctx.call('search_type', { query: text });
+    } catch (err) {
+      // Sem caixa na página: abre /explore/ uma vez; de novo sem caixa = pela URL.
+      if (!(err instanceof JobInterrupt && err.code === ErrorCode.NO_SEARCH_BOX)) throw err;
+      if (navigated) return byUrl(ErrorCode.NO_SEARCH_BOX);
+      await openExplore(ctx);
+      navigated = true;
+      continue;
+    }
+    const typed = searchTypeResultSchema.safeParse(raw);
+    if (!typed.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+    lastKeyAt = typed.data.lastKeyAt;
+    at = typed.data.pageId === mark.pageId ? { pageId: mark.pageId, afterSeq: mark.nextSeq } : { pageId: typed.data.pageId, afterSeq: 0 };
+  }
+  // A resposta da caixa para o texto completo (as sugestões vêm dela); sem ela, segue (a contagem diz o que há na tela).
+  await findTopSearch(ctx, at, lastKeyAt);
+  let target = false;
+  try {
+    target = (await searchOpen(ctx, text, 'inspect')).diag.target !== null;
+    if (!target) {
+      // A lista desenha depois da resposta: uma espera curta e outra contagem.
+      await waitFor(ctx, TOP_SEARCH_Q, { pageId: at.pageId, afterSeq: Number.MAX_SAFE_INTEGER }, SEARCH_SUGGEST_SETTLE_MS);
+      target = (await searchOpen(ctx, text, 'inspect')).diag.target !== null;
+    }
+  } catch (err) {
+    // Extensão anterior à 2.7 (sem search_open): pela URL.
+    const code = fallbackCode(err);
+    if (code === null) throw err;
+    return byUrl(code);
+  }
+  if (!target) return byUrl(ErrorCode.NO_RESULTS_LINK);
+  const mark = await bufferEnd(ctx);
+  try {
+    const opened = await searchOpen(ctx, text, 'link');
+    return { at: { pageId: opened.pageId, afterSeq: opened.pageId === mark.pageId ? mark.nextSeq : 0 }, via: 'typed', viaCode: null };
+  } catch (err) {
+    if (err instanceof JobInterrupt && err.code === ErrorCode.WRONG_PAGE) return { wrongPage: true };
+    // A sugestão sumiu, o clique não abriu a página (ou não chegou no prazo) ou a caixa sumiu: pela URL (nunca Enter).
+    const code = err instanceof JobInterrupt && err.code === ErrorCode.TIMEOUT ? ErrorCode.TIMEOUT : fallbackCode(err);
+    if (code === null) throw err;
+    return byUrl(code);
+  }
+}
+
+/**
+ * Abre a página de resultados pela caixa (openThroughBox; a volta é a URL) e lê a 1ª página (a que chegar, ou a do buffer:
+ * carga do zero embutida). Na primeira vez: sem 1ª página = SEARCH_UNAVAILABLE (ou a pausa da aba); vazia = EMPTY (hashtag
+ * sem mídia e sem a tag = HASHTAG_UNAVAILABLE); WRONG_PAGE do clique = stalled com WRONG_PAGE. Reaberta (página trocada,
+ * WRONG_PAGE da rolagem): pela caixa de novo (a pessoa que perdeu a página busca de novo), segue sem repetir mídia; sem 1ª
+ * página ou WRONG_PAGE, 'stalled'; recusa por orçamento em qualquer chamada termina com o que tem.
  */
 async function enter(r: Run): Promise<void> {
   const { ctx, p, c } = r;
   const firstTime = c.pages === 0;
-  let at: CaptureAt;
+  let opened: Opened;
   try {
-    at = await navigateTo(ctx, searchPageUrl(p.type as 'hashtag' | 'keyword', p.query));
+    opened = await openThroughBox(r);
   } catch (err) {
     // Reabrir a página depois de já ter resultados: recusa por orçamento termina com o que tem.
     if (!firstTime && budgetEnd(err, ctx.now())) {
@@ -338,6 +456,17 @@ async function enter(r: Run): Promise<void> {
     }
     throw err;
   }
+  if ('wrongPage' in opened) {
+    if (firstTime) return endWith(r, 'stalled', ErrorCode.WRONG_PAGE);
+    r.ended = 'stalled';
+    return;
+  }
+  // O pior caso vale: uma reabertura pela URL marca url, com o código dela.
+  if (opened.via === 'url') {
+    c.via = 'url';
+    c.viaCode = opened.viaCode;
+  } else if (c.via === null) c.via = 'typed';
+  const at = opened.at;
   const found = await findInPage(ctx, at, (e) => {
     const page = keywordPage(e, [KEYWORD_FIRST_Q]);
     return page === null ? null : { e, page };
@@ -473,6 +602,11 @@ function summaryOf(r: Run): Record<string, unknown> {
   };
   if (c.code !== null) out.code = c.code;
   if (p.type === 'hashtag') out.tagFound = c.tagFound;
+  // Como a página de resultados abriu (sessão 2.7): typed (pela caixa) ou url, com o código da volta.
+  if (media) {
+    out.via = c.via;
+    if (c.via === 'url' && c.viaCode !== null) out.viaCode = c.viaCode;
+  }
   if (c.retryAt !== null) out.retryAt = c.retryAt;
   return out;
 }

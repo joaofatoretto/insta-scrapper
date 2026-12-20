@@ -2,7 +2,8 @@
 // partir dos fixtures user-timeline.json e user-clips.json (a forma real, os valores inventados). Navegar abre a aba (a 1ª
 // página só chega na primeira vez: depois é o cache do Relay); rolar traz a página seguinte; recarregar troca o pageId e
 // esvazia o buffer. Serve à fila com dispatch falso (dispatch) e à extensão simulada do daemon de teste (handlers).
-// FakeSearchTab (sessão 2.4): a caixa de busca e a página de resultados, montadas de top-search.json e keyword-search.json.
+// FakeSearchTab (sessão 2.4): a caixa de busca e a página de resultados, montadas de top-search.json e keyword-search.json;
+// desde a sessão 2.7 também as sugestões da caixa (search_open inspect e link).
 import { readFileSync } from 'node:fs';
 import { rpcErr, rpcOk } from '@insta/shared';
 import type { RpcResponse } from '@insta/shared';
@@ -335,6 +336,26 @@ export interface FakeSearchTabOptions {
   firstPage?: boolean;
   /** Corpo do cabeçalho da hashtag (PolarisHashtagHeaderActionButtonsQuery) ao abrir a página; null = não vem. */
   header?: string | null;
+  /**
+   * Sugestão-alvo da caixa (search_open, sessão 2.7) depois de digitar: exact = na 1ª contagem (o link dos resultados do texto,
+   * ou o item da hashtag exata se o texto começa com '#'); late = só na 2ª contagem (a lista desenha depois); none = nunca.
+   */
+  suggest?: 'exact' | 'late' | 'none';
+  /** search_open link responde este erro (SEARCH_NOT_OPENED, WRONG_PAGE, NO_RESULTS_LINK...) sem abrir nada; null = abre. */
+  openError?: string | null;
+  /** Extensão anterior à 2.7: search_open responde UNKNOWN_METHOD. */
+  noOpen?: boolean;
+}
+
+/** Diagnóstico de search_open no formato (contagens inventadas), com ou sem a sugestão-alvo. */
+export function fakeOpenDiag(target: 'results' | 'tag' | null): Record<string, unknown> {
+  return {
+    inputs: 1, visibleInputs: 1, valueMatches: true, inputFocused: true, links: 6, resultsExact: target === 'results' ? 1 : 0, resultsOther: 0,
+    tagExact: target === 'tag' ? 1 : 0, tagOther: 2, profile: 2, post: 0, location: 1, other: 0, seeAll: 0, seeAllLinks: 0, seeAllLinkClass: 'none',
+    target: target === null ? null : { kind: target, tag: 'a', role: 'link', containerRole: 'none', inDialog: false, nearInput: 4 },
+    focusCalled: false, queryTextExact: 0, queryTextContains: 0, queryRow: null, nearClickables: 6, nearNoHref: 0,
+    inputInForm: false, formHasSubmit: false, willSubmit: false,
+  };
 }
 
 /**
@@ -356,10 +377,16 @@ export class FakeSearchTab {
   #late: Entry[] = [];
   #served = 0;
   #scrolls = 0;
+  /** Texto na caixa (search_type), até a página mudar; e as contagens das sugestões desde a última digitação. */
+  #typed: string | null = null;
+  #inspects = 0;
   readonly #o: Required<FakeSearchTabOptions>;
 
   constructor(opts: FakeSearchTabOptions = {}) {
-    this.#o = { url: 'https://www.instagram.com/', box: 'explore', top: [], pages: [], firstPage: true, header: null, ...opts };
+    this.#o = {
+      url: 'https://www.instagram.com/', box: 'explore', top: [], pages: [], firstPage: true, header: null, suggest: 'none', openError: null, noOpen: false,
+      ...opts,
+    };
     this.url = this.#o.url;
   }
 
@@ -381,6 +408,16 @@ export class FakeSearchTab {
     this.#pageNo++;
     this.#buffer = [];
     this.#served = 0;
+    this.#typed = null;
+  }
+
+  /** Na página de resultados: a 1ª página (se firstPage) e o cabeçalho chegam. */
+  #openResults(): void {
+    if (this.#o.firstPage && this.#o.pages[0] !== undefined) {
+      this.#push(this.#entry(KW_FIRST, this.#o.pages[0]));
+      this.#served = 1;
+    }
+    if (this.#o.header !== null) this.#push(this.#entry(TAG_HEADER, this.#o.header));
   }
 
   #entry(friendlyName: string, body: string, startedAt = Date.now() - 5): Entry {
@@ -407,13 +444,7 @@ export class FakeSearchTab {
       // Como a extensão com location: página nova (outro pageId, buffer vazio).
       this.url = params.url;
       this.reload();
-      if (this.#onResults()) {
-        if (this.#o.firstPage && this.#o.pages[0] !== undefined) {
-          this.#push(this.#entry(KW_FIRST, this.#o.pages[0]));
-          this.#served = 1;
-        }
-        if (this.#o.header !== null) this.#push(this.#entry(TAG_HEADER, this.#o.header));
-      }
+      if (this.#onResults()) this.#openResults();
       return ok({ method: 'location', ms: 300, totalMs: 900, pageId: this.pageId });
     }
     if (method === 'search_type') {
@@ -421,6 +452,8 @@ export class FakeSearchTab {
       const hasBox = this.#o.box === 'always' || (this.#o.box === 'explore' && path === '/explore/');
       if (!hasBox) return { ok: false, code: 'NO_SEARCH_BOX', message: 'sem caixa' };
       const lastKeyAt = Date.now();
+      this.#typed = String(params.query);
+      this.#inspects = 0;
       this.#late = [];
       for (const t of this.#o.top) {
         const e = this.#entry(TOP_Q, t.body, lastKeyAt + t.startOffset);
@@ -428,6 +461,26 @@ export class FakeSearchTab {
         else this.#push(e);
       }
       return ok({ pageId: this.pageId, typed: String(params.query).length, lastKeyAt, focused: true, visible: this.visible, cleared: false, ms: 50 });
+    }
+    if (method === 'search_open') {
+      if (this.#o.noOpen) return { ok: false, code: 'UNKNOWN_METHOD', message: 'Método desconhecido.' };
+      const typed = this.#typed;
+      const kind = typed !== null && typed.startsWith('#') ? 'tag' as const : 'results' as const;
+      const suggest = this.#o.suggest;
+      if (params.how === 'inspect') {
+        this.#inspects++;
+        const target = typed !== null && (suggest === 'exact' || (suggest === 'late' && this.#inspects >= 2)) ? kind : null;
+        const at = this.#onResults() ? 'results' : new URL(this.url).pathname === '/explore/' ? 'explore' : 'other';
+        return ok({ pageId: this.pageId, method: 'none', arrived: false, at, ms: 0, totalMs: 20, diag: fakeOpenDiag(target) });
+      }
+      if (typed === null || typed !== params.query) return { ok: false, code: 'NO_SEARCH_BOX', message: 'sem caixa com o texto' };
+      if (this.#o.openError !== null) return { ok: false, code: this.#o.openError, message: 'recusa' };
+      if (suggest === 'none') return { ok: false, code: 'NO_RESULTS_LINK', message: 'sem sugestão' };
+      // Troca de rota da SPA: o mesmo pageId e o mesmo buffer; a 1ª página chega depois do clique.
+      this.url = 'https://www.instagram.com/explore/search/keyword/?q=' + encodeURIComponent(typed);
+      this.#typed = null;
+      this.#openResults();
+      return ok({ pageId: this.pageId, method: 'link', arrived: true, at: 'results', ms: 110, totalMs: 1_900, diag: fakeOpenDiag(kind) });
     }
     if (method === 'net_wait') {
       for (const e of this.#late.splice(0)) this.#push(e);
@@ -463,7 +516,7 @@ export class FakeSearchTab {
 
   handlers(): Record<string, (p: unknown) => unknown> {
     const h: Record<string, (p: unknown) => unknown> = { ig_status: () => ({ ...fakeTabStatus(), ...this.#status() }) };
-    for (const m of ['net_responses', 'navigate', 'net_wait', 'scroll', 'search_type']) {
+    for (const m of ['net_responses', 'navigate', 'net_wait', 'scroll', 'search_type', 'search_open']) {
       h[m] = (p) => {
         const a = this.answer(m, p);
         if (!a.ok) throw new FakeExtensionError(a.code, a.message);

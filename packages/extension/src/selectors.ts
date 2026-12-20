@@ -10,7 +10,9 @@
 //  - aqui só se ACHA o elemento: clicar, digitar e esperar são das sessões de ação, e passam pelo governador.
 
 import { detectBlockInPath } from '@insta/shared/block';
-import { IG_HANDLE_PATTERN } from '@insta/shared/constants';
+import { IG_HANDLE_PATTERN, SEARCH_TARGET_ROLES } from '@insta/shared/constants';
+import type { SearchLinkClass, SearchOpenAt, SearchTargetRole } from '@insta/shared/constants';
+import { pageRouteOf } from '@insta/shared/navigation';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Tipos mínimos do DOM (como PageLike em page.ts): este arquivo é importado por pacotes sem a lib DOM (o typecheck do mcp
@@ -123,6 +125,8 @@ export const LABELS = {
   viewReplies: L(['Ver respostas'], ['View replies', 'View all replies']),
   // busca
   searchInput: L(['Entrada da pesquisa'], ['Search input']),
+  // Item "ver todos os resultados" das sugestões da caixa (sessão 2.7): nenhum visto ainda; a sondagem conta quantos aparecem.
+  searchSeeAll: L([], ['Ver todos os resultados', 'See all results']),
   // página indisponível (perfil inexistente; sessão 2.1). "observed" aqui = detectado ao vivo: em 2026-12-19 o detector achou o
   // aviso numa interface pt-BR (pageNotice "unavailable"), sem registrar qual rótulo pt-BR casou nem o elemento que o leva.
   pageUnavailable: L(['Esta página não está disponível.'], ['Esta página não está disponível', "Sorry, this page isn't available.", 'Sorry, this page isn’t available.', "Sorry, this page isn't available"]),
@@ -262,6 +266,11 @@ const CLICKABLE = '[role="button"], button, a[href], [role="link"]';
 
 const ROLE_BUTTON = '[role="button"], button';
 
+/** Onde o item "ver todos os resultados" pode estar (sessão 2.7, hipótese): links, botões, itens de lista e texto. */
+export const SEARCH_SEE_ALL_CANDIDATES = 'a[href], [role="link"], [role="button"], button, [role="option"], [role="menuitem"], span, div';
+/** Texto máximo de um candidato a "ver todos os resultados" (um bloco maior nem é juntado inteiro). */
+const SEARCH_SEE_ALL_MAX_CHARS = 80;
+
 /** Onde o título de página indisponível pode estar (sessão 2.1): títulos e spans de texto. */
 export const PAGE_UNAVAILABLE_CANDIDATES = 'h1, h2, h3, [role="heading"], span';
 /** Dentro destes, um texto igual ao aviso é conteúdo de alguém (comentário, legenda), não o aviso da página. */
@@ -399,6 +408,7 @@ const CONTROLS = {
 
   // ---- Busca ----
   searchInput: { css: labelSelector('input', 'aria-label', LABELS.searchInput.all), via: 'aria', labels: LABELS.searchInput, role: 'searchbox', status: 'parcial', what: 'Caixa de busca do topo (aria-label "Entrada da pesquisa", placeholder "Pesquisar"). Um div[role=button] a cobre e recebe o clique: o alvo certo é o elemento que está no ponto do input (elementFromPoint), não um seletor.' },
+  searchSeeAll: { css: SEARCH_SEE_ALL_CANDIDATES, via: 'text', labels: LABELS.searchSeeAll, role: 'link', status: 'hipotese', what: 'Item "Ver todos os resultados" das sugestões da caixa (sessão 2.7): nunca visto; só contado pelo search_open (inspect). Use findSearchSeeAll (texto curto e exato, o elemento mais interno). As sugestões que levam aos resultados são achadas pelo href: classifySearchHref.' },
 
   // ---- Página indisponível (sessão 2.1) ----
   pageUnavailable: { css: PAGE_UNAVAILABLE_CANDIDATES, via: 'text', labels: LABELS.pageUnavailable, role: 'heading', status: 'parcial', what: 'Título "Esta página não está disponível." da página de um perfil inexistente. Detectado ao vivo em 2026-12-19 numa interface pt-BR (pageNotice "unavailable"), sem registrar qual rótulo casou nem o elemento que o leva: procura em títulos e spans, texto exato, fora de diálogos e posts, só em página de perfil. Use findPageUnavailable.' },
@@ -446,6 +456,12 @@ export const PATHS = {
   /** Checkpoint/desafio de conta: abre o disjuntor (hipótese: não observado nesta sondagem). */
   challenge: '/challenge/',
   login: '/accounts/login/',
+  /** Página de resultados por palavra ou hashtag (sessão 2.4): ?q=<texto>. */
+  searchResults: '/explore/search/keyword/',
+  /** Página de uma hashtag: /explore/tags/<tag>/ (redireciona para searchResults com q=#<tag>). */
+  tagPrefix: '/explore/tags/',
+  /** Páginas de local: /explore/locations/<id>/... */
+  locationPrefix: '/explore/locations/',
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -732,6 +748,165 @@ export function findPageUnavailable(root: RootLike): boolean {
     if (text !== null && labelMatches(text, LABELS.pageUnavailable.all)) return true;
   }
   return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Da caixa à página de resultados (sessão 2.7)
+
+const IG_ORIGIN = 'https://www.instagram.com';
+
+/**
+ * Chave de comparação de um texto de busca: NFC, minúsculas, espaços seguidos viram um e sem os das pontas. Dois textos
+ * com a mesma chave levam à mesma página de resultados (o q da URL vem decodificado: '+' e %20 são espaço).
+ */
+export function searchTextKey(text: string): string {
+  return text.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** URL do Instagram (relativa resolvida contra a origem), ou null se for de outra origem ou ilegível. */
+function igUrl(href: string): URL | null {
+  let u: URL;
+  try {
+    u = new URL(href, IG_ORIGIN + '/');
+  } catch {
+    return null;
+  }
+  return u.origin === IG_ORIGIN ? u : null;
+}
+
+function slashPath(pathname: string): string {
+  const p = pathname.toLowerCase();
+  return p.endsWith('/') ? p : p + '/';
+}
+
+/** A tag de /explore/tags/<tag>/ (decodificada; um segmento só), ou null. */
+function tagOfPath(pathname: string): string | null {
+  const p = slashPath(pathname);
+  if (!p.startsWith(PATHS.tagPrefix)) return null;
+  const rest = p.slice(PATHS.tagPrefix.length).replace(/\/$/, '');
+  if (rest === '' || rest.includes('/')) return null;
+  try {
+    return decodeURIComponent(pathname.split('/').filter((s) => s !== '')[2] ?? '');
+  } catch {
+    return null;
+  }
+}
+
+/** A tag é a do texto buscado ('#' + tag igual ao texto, sem diferença de caixa; só quando o texto começa com '#')? */
+function tagMatches(tag: string, query: string): boolean {
+  return query.startsWith('#') && searchTextKey('#' + tag) === searchTextKey(query);
+}
+
+/** O q de /explore/search/keyword/?q=... é o texto buscado (searchTextKey)? */
+function resultsQueryMatches(u: URL, query: string): boolean {
+  const q = u.searchParams.get('q');
+  return q !== null && searchTextKey(q) === searchTextKey(query);
+}
+
+/**
+ * Classe de um link da tela de busca pelo href resolvido (o href e o texto nunca saem daqui): a página de resultados do
+ * texto exato ou de outro, a página da hashtag do texto ou de outra, um perfil (um segmento só, fora das rotas reservadas),
+ * um post ou reel, um local, ou outra coisa (outra origem também).
+ */
+export function classifySearchHref(href: string, query: string): SearchLinkClass {
+  const u = igUrl(href);
+  if (u === null) return 'other';
+  const path = slashPath(u.pathname);
+  if (path === PATHS.searchResults) return resultsQueryMatches(u, query) ? 'resultsExact' : 'resultsOther';
+  if (path.startsWith(PATHS.tagPrefix)) {
+    const tag = tagOfPath(u.pathname);
+    if (tag === null) return 'other';
+    return tagMatches(tag, query) ? 'tagExact' : 'tagOther';
+  }
+  if (path.startsWith(PATHS.locationPrefix)) return 'location';
+  const route = pageRouteOf(u.href);
+  if (route === 'post' || route === 'reel') return 'post';
+  if (handleFromProfileHref(u.pathname) !== null) return 'profile';
+  return 'other';
+}
+
+/**
+ * Onde a aba está, para search_open (a URL nunca sai daqui): results = /explore/search/keyword/ com o q do texto; tags = a
+ * página da hashtag do texto (a SPA redireciona para results); explore = /explore/ (onde fica a caixa); other = o resto
+ * (inclusive a página de resultados de outro texto).
+ */
+export function searchPageClass(url: string, query: string): SearchOpenAt {
+  const u = igUrl(url);
+  if (u === null) return 'other';
+  const path = slashPath(u.pathname);
+  if (path === PATHS.searchResults) return resultsQueryMatches(u, query) ? 'results' : 'other';
+  if (path === PATHS.explore) return 'explore';
+  const tag = tagOfPath(u.pathname);
+  return tag !== null && tagMatches(tag, query) ? 'tags' : 'other';
+}
+
+/** Atributo role numa lista curta (SEARCH_TARGET_ROLES): ausente ou vazio = 'none'; fora da lista = 'other'. */
+export function searchRoleOf(role: string | null): SearchTargetRole {
+  const r = (role ?? '').trim().toLowerCase();
+  if (r === '') return 'none';
+  return (SEARCH_TARGET_ROLES as readonly string[]).includes(r) && r !== 'other' ? (r as SearchTargetRole) : 'other';
+}
+
+/**
+ * Itens "ver todos os resultados" (LABELS.searchSeeAll, hipótese): candidatos cujo texto visível curto é exatamente um dos
+ * rótulos, só o mais interno de cada (o span dentro do link conta uma vez). Só acha; quem clica é o search_open, e nunca
+ * por aqui (ele clica só pelo href).
+ */
+export function findSearchSeeAll(root: RootLike): ElementLike[] {
+  const hits: ElementLike[] = [];
+  for (const el of Array.from(root.querySelectorAll(SEARCH_SEE_ALL_CANDIDATES))) {
+    const text = visibleTextUpTo(el, SEARCH_SEE_ALL_MAX_CHARS);
+    if (text !== null && labelMatches(text, LABELS.searchSeeAll.all)) hits.push(el);
+  }
+  return innermost(hits);
+}
+
+/** Onde o texto buscado pode aparecer numa linha de sugestão (sessão 2.7): texto, links, botões e itens de lista. */
+export const SEARCH_QUERY_TEXT_CANDIDATES = 'span, div, a, button, li, [role="button"], [role="link"], [role="option"]';
+/** O que recebe o clique de uma linha de sugestão: o clicável mais próximo do texto (ele mesmo incluído). */
+export const SEARCH_ROW_CLICKABLE = 'a[href], button, [role="button"], [role="link"], [role="option"], [tabindex]';
+/** Clicáveis contados perto da caixa (diag.nearClickables: os itens da lista de sugestões). */
+export const SEARCH_NEAR_CLICKABLES = 'a[href], button, [role="button"], [role="link"], [role="option"]';
+/** Texto máximo de um candidato a linha com o texto buscado. */
+const SEARCH_QUERY_TEXT_MAX_CHARS = 80;
+
+/**
+ * O texto visível de um elemento é o texto buscado ('exact': mesma searchTextKey; com '#', com ou sem ele), só o contém
+ * ('contains': sem o '#'), ou nada (null). Texto vazio nunca casa.
+ */
+export function queryTextMatch(text: string, query: string): 'exact' | 'contains' | null {
+  const t = searchTextKey(text);
+  const q = searchTextKey(query);
+  if (t === '' || q === '') return null;
+  const bare = q.startsWith('#') ? q.slice(1).trim() : q;
+  if (t === q || (bare !== q && t === bare)) return 'exact';
+  return bare !== '' && t.includes(bare) ? 'contains' : null;
+}
+
+/** Só os mais internos: sai quem tem outro da lista como descendente. */
+function innermost(hits: ElementLike[]): ElementLike[] {
+  const set = new Set(hits);
+  const outer = new Set<ElementLike>();
+  for (const el of hits) for (let p = el.parentElement; p !== null; p = p.parentElement) if (set.has(p)) outer.add(p);
+  return hits.filter((el) => !outer.has(el));
+}
+
+/**
+ * Elementos com o texto buscado (sessão 2.7): exact = texto curto (até 80 caracteres) igual ao texto buscado; contains = que
+ * o contém (inclui os exatos). Em cada lista, só o mais interno (o span dentro da linha conta uma vez). Só acha: o texto
+ * nunca sai daqui.
+ */
+export function findQueryText(root: RootLike, query: string): { exact: ElementLike[]; contains: ElementLike[] } {
+  const exact: ElementLike[] = [];
+  const contains: ElementLike[] = [];
+  for (const el of Array.from(root.querySelectorAll(SEARCH_QUERY_TEXT_CANDIDATES))) {
+    const text = visibleTextUpTo(el, SEARCH_QUERY_TEXT_MAX_CHARS);
+    if (text === null) continue;
+    const m = queryTextMatch(text, query);
+    if (m === 'exact') exact.push(el);
+    if (m !== null) contains.push(el);
+  }
+  return { exact: innermost(exact), contains: innermost(contains) };
 }
 
 /** Blocos de JSON embutido no HTML da carga (sessão 1.6): o content script lê o textContent, sem mudar nada. */

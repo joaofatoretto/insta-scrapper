@@ -3,7 +3,8 @@ import {
   CLOSE_AUTH_FAILED, CLOSE_REPLACED, CLOSE_VERSION_MISMATCH, DEFAULT_PORT, EXTENSION_ID, EXTENSION_ID_PATTERN, ErrorCode,
   Method, PROTOCOL_VERSION, WS_PATH, healthResponseSchema, igStatusResultSchema, igTabStatusSchema, isErrorCode,
   isMethodName, noParamsSchema, parseDaemonMessage, scrollParamsSchema, scrollResultSchema, SCROLL_TARGETS, SEARCH_QUERY_MAX_CHARS, searchTypeParamsSchema,
-  searchTypeResultSchema, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
+  searchTypeResultSchema, searchOpenParamsSchema, searchOpenResultSchema, SEARCH_OPEN_ARRIVE_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
+  SEARCH_OPEN_MAX_TIMEOUT_MS, SEARCH_RESULTS_TARGET, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
   rpcErr, rpcOk, rpcRequestSchema, rpcResponseSchema,
 } from '../src/index';
 
@@ -187,6 +188,48 @@ describe('métodos', () => {
       { ...ok, diag: { candidates: 1 } },
     ]) {
       expect(searchTypeResultSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+  it('search_open (sessão 2.7): texto como o do search_type, how inspect/link/enter/auto, prazo até 40 s; resultado só com contagens', () => {
+    expect(Method.search_open).toBe('search_open');
+    expect(isMethodName('search_open')).toBe(true);
+    expect(isErrorCode('NO_RESULTS_LINK')).toBe(true);
+    expect(isErrorCode('SEARCH_NOT_OPENED')).toBe(true);
+    expect(SEARCH_RESULTS_TARGET).toBe('search_results');
+    expect(SEARCH_OPEN_DEFAULT_TIMEOUT_MS).toBe(20_000);
+    expect(SEARCH_OPEN_MAX_TIMEOUT_MS).toBe(40_000);
+    expect(SEARCH_OPEN_ARRIVE_MS).toBe(8_000);
+    expect(searchOpenParamsSchema.parse({ query: ' #tag_inventada ', how: 'link' })).toEqual({ query: '#tag_inventada', how: 'link' });
+    for (const how of ['inspect', 'link', 'enter', 'auto']) expect(searchOpenParamsSchema.safeParse({ query: 'a', how }).success).toBe(true);
+    expect(searchOpenParamsSchema.parse({ query: 'palavras inventadas', how: 'enter', timeoutMs: 40_000 }).timeoutMs).toBe(40_000);
+    for (const bad of [
+      {}, { query: 'a' }, { how: 'link' }, { query: '', how: 'link' }, { query: 'a'.repeat(61), how: 'link' }, { query: 'a' + String.fromCharCode(10), how: 'link' },
+      { query: 'a', how: 'click' }, { query: 'a', how: 'location' }, { query: 'a', how: 'link', timeoutMs: 0 }, { query: 'a', how: 'link', timeoutMs: 40_001 },
+      { query: 'a', how: 'link', url: 'https://www.instagram.com/' },
+    ]) {
+      expect(searchOpenParamsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    const diag = {
+      inputs: 1, visibleInputs: 1, valueMatches: true, inputFocused: true, links: 9, resultsExact: 1, resultsOther: 0, tagExact: 1, tagOther: 2,
+      profile: 3, post: 0, location: 1, other: 1, seeAll: 0, seeAllLinks: 0, seeAllLinkClass: 'none',
+      target: { kind: 'results', tag: 'a', role: 'link', containerRole: 'none', inDialog: false, nearInput: 7 }, focusCalled: false,
+      queryTextExact: 1, queryTextContains: 2, nearClickables: 7, nearNoHref: 5, inputInForm: true, formHasSubmit: false, willSubmit: true,
+      queryRow: { kind: 'exact', clickable: true, tag: 'div', role: 'button', hrefClass: 'none', hasTabindex: true, inDialog: false, nearInput: 4, siblingRows: 6 },
+    };
+    const ok = { pageId: 'a'.repeat(32), method: 'link', arrived: true, at: 'results', ms: 900, totalMs: 3_000, diag };
+    expect(searchOpenResultSchema.parse(ok)).toEqual(ok);
+    expect(searchOpenResultSchema.parse({ ...ok, method: 'none', arrived: false, at: 'explore', diag: { ...diag, target: null, queryRow: null } }).diag.target).toBeNull();
+    expect(searchOpenResultSchema.safeParse({ ...ok, method: 'row' }).success).toBe(false);
+    expect(searchOpenParamsSchema.safeParse({ query: 'a', how: 'row' }).success).toBe(false);
+    for (const bad of [
+      { ...ok, method: 'click' }, { ...ok, at: 'https://www.instagram.com/' }, { ...ok, ms: -1 }, { ...ok, diag: undefined },
+      { ...ok, diag: { ...diag, links: 1_001 } }, { ...ok, diag: { ...diag, seeAllLinkClass: 'perfil' } },
+      { ...ok, diag: { ...diag, target: { ...diag.target, nearInput: 13 } } }, { ...ok, diag: { ...diag, target: { ...diag.target, role: 'texto' } } },
+      { ...ok, diag: { ...diag, focusCalled: 'sim' } }, { ...ok, diag: { ...diag, willSubmit: undefined } }, { ...ok, diag: { ...diag, nearNoHref: -1 } },
+      { ...ok, diag: { ...diag, queryRow: { ...diag.queryRow, tag: 'section' } } }, { ...ok, diag: { ...diag, queryRow: { ...diag.queryRow, kind: 'quase' } } },
+      { ...ok, diag: { ...diag, queryRow: undefined } },
+    ]) {
+      expect(searchOpenResultSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
   it('reload_extension', () => {

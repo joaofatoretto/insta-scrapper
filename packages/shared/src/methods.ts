@@ -2,7 +2,8 @@ import { z } from 'zod';
 import {
   DIRECT_CALL_KINDS, DIRECT_MEDIA_ID_PATTERN, IG_SHORTCODE_PATTERN, NET_FIELD_NAME_PATTERN, NET_HEADER_NAME_PATTERN, NET_REQUEST_NAMES_MAX,
   NAVIGATE_MAX_TIMEOUT_MS, SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_TARGETS, SEARCH_QUERY_FORBIDDEN, SEARCH_QUERY_MAX_CHARS,
-  SEARCH_TYPE_MAX_TIMEOUT_MS,
+  SEARCH_TYPE_MAX_TIMEOUT_MS, SEARCH_LINK_CLASSES, SEARCH_OPEN_AT, SEARCH_OPEN_DIAG_MAX, SEARCH_OPEN_HOWS, SEARCH_OPEN_MAX_TIMEOUT_MS,
+  SEARCH_TARGET_NEAR_MAX_LEVELS, SEARCH_TARGET_ROLES, SEARCH_ROW_TAGS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
@@ -36,6 +37,11 @@ export const Method = {
    * abrir resultado; a página busca sozinha a cada tecla (sem tool MCP; sessão 2.4).
    */
   search_type: 'search_type',
+  /**
+   * Da caixa (texto já digitado por search_type) à página de resultados como pessoa: clica na sugestão que leva aos resultados
+   * do texto exato ou aperta Enter na caixa; inspect só conta o que a tela oferece (sem tool MCP; sessão 2.7).
+   */
+  search_open: 'search_open',
   /**
    * Quais pedidos a chamada direta pode refazer agora (há modelo vivo da página neste documento); não toca no Instagram nem
    * gasta licença (encaminhado; sem tool MCP; sessão 2.6).
@@ -415,6 +421,138 @@ export const searchTypeResultSchema = z.object({
   diag: searchTypeDiagSchema.optional(),
 });
 export type SearchTypeResult = z.infer<typeof searchTypeResultSchema>;
+
+// search_open (sessão 2.7) -----------------------------------------------------------------------------------------
+
+export const searchOpenHowSchema = z.enum(SEARCH_OPEN_HOWS);
+
+export const searchOpenParamsSchema = z
+  .object({
+    /** O texto exato que search_type digitou (ex.: '#tag' ou 'umas palavras'): a caixa precisa estar com ele. */
+    query: searchQuerySchema,
+    how: searchOpenHowSchema,
+    /** Prazo total; padrão SEARCH_OPEN_DEFAULT_TIMEOUT_MS. */
+    timeoutMs: z.number().int().min(1).max(SEARCH_OPEN_MAX_TIMEOUT_MS).optional(),
+  })
+  .strict();
+export type SearchOpenParams = z.infer<typeof searchOpenParamsSchema>;
+
+const openCount = z.number().int().min(0).max(SEARCH_OPEN_DIAG_MAX);
+export const searchLinkClassSchema = z.enum(SEARCH_LINK_CLASSES);
+export const searchTargetRoleSchema = z.enum(SEARCH_TARGET_ROLES);
+
+/** Forma do link alvo (a 1ª sugestão visível para os resultados do texto exato, ou o item da hashtag): sem texto nem href. */
+export const searchOpenTargetSchema = z.object({
+  /** results = /explore/search/keyword/ do texto; tag = /explore/tags/<tag>/ da hashtag. */
+  kind: z.enum(['results', 'tag']),
+  /** Tag do elemento (o seletor link só acha <a>; 'other' se mudar). */
+  tag: z.enum(['a', 'other']),
+  /** Atributo role do link. */
+  role: searchTargetRoleSchema,
+  /** role do ancestral mais próximo que tem role (até SEARCH_TARGET_NEAR_MAX_LEVELS níveis), ou 'none'. */
+  containerRole: searchTargetRoleSchema,
+  /** Dentro de um [role=dialog]. */
+  inDialog: z.boolean(),
+  /** Menor nível (0..12) de um ancestral comum ao link e ao input da busca; null = mais longe que isso. */
+  nearInput: z.number().int().min(0).max(SEARCH_TARGET_NEAR_MAX_LEVELS).nullable(),
+});
+export type SearchOpenTarget = z.infer<typeof searchOpenTargetSchema>;
+
+/**
+ * Forma da linha com o texto buscado (o 1º elemento visível com o texto exato, senão o 1º que o contém) e do clicável em
+ * volta dela: sem texto nem href. Só diagnóstico (sondagens): nenhum gesto clica nela.
+ */
+export const searchOpenRowSchema = z.object({
+  /** exact = o texto visível é o texto buscado (com '#', com ou sem ele); contains = só o contém. */
+  kind: z.enum(['exact', 'contains']),
+  /**
+   * Há um clicável (a[href], button, [role=button|link|option] ou [tabindex]) no elemento ou até 8 níveis acima; sem ele, os
+   * campos abaixo descrevem o próprio elemento do texto.
+   */
+  clickable: z.boolean(),
+  tag: z.enum(SEARCH_ROW_TAGS),
+  role: searchTargetRoleSchema,
+  /** Classe do href do link que é o clicável ou o contém; 'none' sem link. */
+  hrefClass: z.enum([...SEARCH_LINK_CLASSES, 'none']),
+  hasTabindex: z.boolean(),
+  inDialog: z.boolean(),
+  /** Menor nível (0..12) de um ancestral comum com o input da busca; null = mais longe. */
+  nearInput: z.number().int().min(0).max(SEARCH_TARGET_NEAR_MAX_LEVELS).nullable(),
+  /** Filhos do pai do clicável (ele incluído): quantas linhas tem a lista. */
+  siblingRows: openCount,
+});
+export type SearchOpenRow = z.infer<typeof searchOpenRowSchema>;
+
+/** Diagnóstico de search_open: só contagens, sim/não e classes curtas; nunca texto da página, href, handle ou o texto buscado. */
+export const searchOpenDiagSchema = z.object({
+  /** Inputs que casaram com o seletor searchInput. */
+  inputs: openCount,
+  /** Desses, os desenhados com o centro na janela. */
+  visibleInputs: openCount,
+  /** Um input visível tem exatamente o texto (NFC). */
+  valueMatches: z.boolean(),
+  /** Esse input (ou, sem ele, o 1º visível) tinha o foco antes do gesto. */
+  inputFocused: z.boolean(),
+  /** Links visíveis (desenhados, centro na janela) e, abaixo, cada classe deles. */
+  links: openCount,
+  resultsExact: openCount,
+  resultsOther: openCount,
+  tagExact: openCount,
+  tagOther: openCount,
+  profile: openCount,
+  post: openCount,
+  location: openCount,
+  other: openCount,
+  /** Elementos visíveis com o texto "ver todos os resultados" (LABELS.searchSeeAll, hipótese). */
+  seeAll: openCount,
+  /** Desses, quantos são um link ou estão dentro de um. */
+  seeAllLinks: openCount,
+  /** Classe do link do 1º deles que está num link, ou 'none'. */
+  seeAllLinkClass: z.enum([...SEARCH_LINK_CLASSES, 'none']),
+  /** O link alvo, ou null se não há. */
+  target: searchOpenTargetSchema.nullable(),
+  /** Enter: o input com o texto não tinha o foco e recebeu focus() antes da tecla. */
+  focusCalled: z.boolean(),
+  /**
+   * Elementos visíveis (o mais interno) cujo texto curto é o texto buscado (searchTextKey; com '#', com ou sem ele) e os que
+   * o contêm (sem o '#'; inclui os exatos).
+   */
+  queryTextExact: openCount,
+  queryTextContains: openCount,
+  /** A linha com o texto (exato antes de contém), ou null. */
+  queryRow: searchOpenRowSchema.nullable(),
+  /** Clicáveis visíveis (a[href], button, [role=button|link|option]) a até 12 níveis do input: os itens da lista de sugestões. */
+  nearClickables: openCount,
+  /** Desses, os que não são link nem estão dentro de um. */
+  nearNoHref: openCount,
+  /** O input com o texto (ou o 1º visível) está num form (input.form). */
+  inputInForm: z.boolean(),
+  /** Esse form tem um botão de envio (button sem type ou type=submit, ou input[type=submit]). */
+  formHasSubmit: z.boolean(),
+  /**
+   * Enter: o input com o texto está num form, então o Enter vai pedir o envio (form.requestSubmit(), se o keydown e o
+   * keypress não forem cancelados pela página). Calculado antes do gesto, que roda depois desta resposta; false fora do enter.
+   */
+  willSubmit: z.boolean(),
+});
+export type SearchOpenDiag = z.infer<typeof searchOpenDiagSchema>;
+
+export const searchOpenResultSchema = z.object({
+  /** Página ao fim (cursor da captura: net_responses/net_wait com este pageId; numa troca de rota da SPA, o mesmo de antes). */
+  pageId: pageIdSchema,
+  /** link: clique na sugestão; enter: Enter na caixa; none: inspect (nada feito). */
+  method: z.enum(['link', 'enter', 'none']),
+  /** A aba chegou à página de resultados do texto (false só em inspect). */
+  arrived: z.boolean(),
+  /** Onde a aba está ao fim (classe, nunca a URL). */
+  at: z.enum(SEARCH_OPEN_AT),
+  /** Do gesto até a URL chegar (0 em inspect). */
+  ms: z.number().int().nonnegative(),
+  /** Tudo, com a escolha da aba e as pausas. */
+  totalMs: z.number().int().nonnegative(),
+  diag: searchOpenDiagSchema,
+});
+export type SearchOpenResult = z.infer<typeof searchOpenResultSchema>;
 
 // Chamada direta (sessão 2.6) -----------------------------------------------------------------------------------------
 

@@ -29,6 +29,11 @@ export const PAUSE_AFTER_SEARCH_CLEAR: DelaySpec = { medianMs: 350, sigma: 0.35,
 export const PAUSE_BETWEEN_KEYS: DelaySpec = { medianMs: 140, sigma: 0.4, minMs: 60, maxMs: 450 };
 /** Hesitação ocasional entre duas teclas (a pessoa pensa ou confere o que escreveu), com a chance KEY_HESITATION_CHANCE. */
 export const PAUSE_KEY_HESITATION: DelaySpec = { medianMs: 650, sigma: 0.35, minMs: 400, maxMs: 1_200 };
+/**
+ * Da caixa aos resultados (sessão 2.7): antes do Enter na caixa (a pessoa olha as sugestões e confirma). Antes do clique na
+ * sugestão vale PAUSE_BEFORE_CLICK.
+ */
+export const PAUSE_BEFORE_ENTER: DelaySpec = { medianMs: 600, sigma: 0.4, minMs: 250, maxMs: 1_800 };
 /** Chance de uma tecla vir depois de uma hesitação (PAUSE_KEY_HESITATION) em vez da pausa comum. */
 export const KEY_HESITATION_CHANCE = 0.05;
 
