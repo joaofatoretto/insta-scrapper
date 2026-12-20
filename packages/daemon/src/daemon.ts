@@ -27,6 +27,10 @@ import { registerJobMethods } from './jobs/methods';
 import { registerReadMethods } from './read-methods';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
+import { createImageConverter } from './media/ffmpeg';
+import type { ImageConverter } from './media/ffmpeg';
+import { resolveVideoScriptDir } from './video-script/config';
+import { registerVideoScriptMethods } from './video-script/method';
 import { join } from 'node:path';
 import { existsSync, unlinkSync } from 'node:fs';
 import { EXTENSION_RELOAD_PENDING_FILE } from '@insta/shared';
@@ -61,6 +65,12 @@ export interface DaemonOptions {
    * <dataDir>/library; inválida = createDaemon lança LibraryConfigError), o ffmpeg/ffprobe e, nos testes, a lista branca e o fetch.
    */
   download?: Partial<DownloadJobOptions>;
+  /**
+   * Exportação para o video-script (sessão 3.2): a pasta dele (padrão resolveVideoScriptDir: INSTA_VIDEO_SCRIPT_DIR ou config.json
+   * videoScript.dir; nenhuma = null, não configurada; inválida = createDaemon lança VideoScriptConfigError) e o conversor de
+   * imagens para jpg (padrão: o ffmpeg; null = sem conversão).
+   */
+  videoScript?: { dir?: string | null; convert?: ImageConverter | null };
 }
 
 export interface Daemon {
@@ -87,6 +97,8 @@ export interface Daemon {
   readonly jobs: JobQueue;
   /** Pasta da biblioteca do job 'download' (sessão 3.1). */
   readonly libraryDir: string;
+  /** Pasta do video-script da exportação (sessão 3.2); null = não configurada. */
+  readonly videoScriptDir: string | null;
   listen(): Promise<number>;
   close(): Promise<void>;
 }
@@ -183,7 +195,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   });
   // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.4): profile_get, posts_list, post_get, search_get e search_list;
   // sessão 3.1: download_list.
-  const methods = registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())));
+  // Sessão 3.2: video_script_export.
+  const methods = registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
   const clock = options.clock ?? systemClock;
@@ -193,6 +206,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     if (db.open) store.insertAudit(rec);
   });
   const libraryDir = options.download?.libraryDir ?? resolveLibraryDir(options.configDir, options.dataDir);
+  const videoScriptDir = options.videoScript?.dir !== undefined ? options.videoScript.dir : resolveVideoScriptDir(options.configDir);
   const registry = builtinJobRegistry({ download: { ...options.download, libraryDir } });
   for (const t of options.jobTypes ?? []) registry.register(t);
   // O job age só pelos métodos do registro (navigate pede licença ao governador); JobQueue limita a JOB_RPC_METHODS.
@@ -206,7 +220,13 @@ export function createDaemon(options: DaemonOptions): Daemon {
     log,
     audit,
   });
-  const ctx: MethodContext = { extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs };
+  const ctx: MethodContext = {
+    extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs,
+    videoScript: {
+      dir: videoScriptDir, library: libraryDir,
+      convert: options.videoScript?.convert !== undefined ? options.videoScript.convert : createImageConverter(),
+    },
+  };
 
   function sendJson(res: http.ServerResponse, status: number, body: unknown, closeAfter = false): void {
     const data = JSON.stringify(body);
@@ -347,6 +367,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     store,
     jobs,
     libraryDir,
+    videoScriptDir,
     listen() {
       return new Promise<number>((resolve, reject) => {
         server.once('error', reject);

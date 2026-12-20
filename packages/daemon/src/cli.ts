@@ -5,6 +5,7 @@ import type { GovernorConfig } from './governor/config';
 import { StateFileError } from './state-file';
 import { DatabaseError } from './db/errors';
 import { LibraryConfigError, resolveLibraryDir } from './media/library';
+import { VideoScriptConfigError, looksLikeVideoScript, resolveVideoScriptDir } from './video-script/config';
 
 const tag = '[insta-daemon] ';
 const say = (m: string) => console.error(tag + m);
@@ -39,9 +40,19 @@ try {
   process.exit(1);
 }
 
+// Pasta do video-script (export_to_video_script, sessão 3.2): inválida = não sobe; ausente = o método responde
+// VIDEO_SCRIPT_NOT_CONFIGURED.
+let videoScriptDir: string | null;
+try {
+  videoScriptDir = resolveVideoScriptDir(configDir);
+} catch (err) {
+  say(err instanceof VideoScriptConfigError ? err.message : 'falha ao ler a pasta do video-script: ' + ((err as Error).name ?? 'erro'));
+  process.exit(1);
+}
+
 let daemon: ReturnType<typeof createDaemon>;
 try {
-  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say, download: { libraryDir } });
+  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say, download: { libraryDir }, videoScript: { dir: videoScriptDir } });
 } catch (err) {
   if (err instanceof StateFileError) say('estado inválido: ' + err.message);
   else if (err instanceof DatabaseError) say('banco inválido: ' + err.message);
@@ -57,6 +68,11 @@ try {
   const hours = h.window === null ? 'dia inteiro (sem janela)' : h.window.start + '–' + h.window.end;
   say('governador: horário ativo ' + hours + ' (' + h.timeZone + '); estado em ' + dataDir);
   say('biblioteca de mídia (download_media) em ' + libraryDir);
+  say(
+    videoScriptDir === null
+      ? 'video-script (export_to_video_script): não configurado (INSTA_VIDEO_SCRIPT_DIR ou videoScript.dir no config.json)'
+      : 'video-script (export_to_video_script) em ' + videoScriptDir + (looksLikeVideoScript(videoScriptDir) ? '' : ' (AVISO: faltam scripts/fetch.py e scripts/common.py)'),
+  );
 } catch (err) {
   const code = (err as NodeJS.ErrnoException).code;
   say(

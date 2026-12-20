@@ -21,6 +21,11 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.UNAUTHORIZED]: 'O token de ~/.config/insta/token não bate com o do daemon: reinicie o daemon (pnpm daemon).',
   [ErrorCode.INVALID_RESPONSE]: 'A extensão e o daemon estão em versões diferentes? Rode pnpm build, reinicie o daemon e rode o deploy:win.',
   [ErrorCode.NOT_FOUND]: 'Confira o id com list_jobs.',
+  [ErrorCode.VIDEO_SCRIPT_NOT_CONFIGURED]:
+    'Diga ao daemon onde fica o video-script: INSTA_VIDEO_SCRIPT_DIR=/caminho/do/video-script, ou "videoScript": { "dir": "/caminho/do/video-script" } ' +
+    'em ~/.config/insta/config.json; depois reinicie o daemon (pnpm daemon). Peça o caminho ao usuário: a tool nunca o recebe por parâmetro.',
+  [ErrorCode.VIDEO_SCRIPT_NOT_FOUND]:
+    'A pasta configurada não é a raiz do video-script (a que tem scripts/fetch.py): corrija INSTA_VIDEO_SCRIPT_DIR ou videoScript.dir e reinicie o daemon.',
   [ErrorCode.BLOCKED]:
     'O disjuntor está aberto por um sinal de bloqueio do Instagram: pare e não faça nenhuma ação na conta até o prazo. Não tente contornar.',
   [ErrorCode.ACCOUNT_CHANGED]:

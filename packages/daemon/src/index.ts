@@ -16,3 +16,4 @@ export { StateFileError, ensurePrivateDir, readJsonState, stateDir, writeJsonAto
 export * from './db/index';
 export * from './jobs/index';
 export * from './media/index';
+export * from './video-script/index';

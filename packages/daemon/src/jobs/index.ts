@@ -29,6 +29,8 @@ export {
 } from './search';
 export type { SearchParams } from './search';
 export { DOWNLOAD, createDownloadJob, downloadEntries, downloadParamsSchema } from './download';
+export { resolvePostTargets } from './targets';
+export type { PostTarget, PostTargetParams, TargetRead } from './targets';
 export type { DownloadJobOptions, DownloadParams } from './download';
 
 import { JobRegistry } from './registry';

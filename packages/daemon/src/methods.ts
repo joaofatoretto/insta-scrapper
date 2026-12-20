@@ -20,6 +20,7 @@ import type { EntryScanner } from './scan';
 import type { Denial, Governor } from './governor/governor';
 import type { Store } from './db/store';
 import type { JobQueue } from './jobs/queue';
+import type { VideoScriptContext } from './video-script/method';
 
 /** O que um método do /rpc pode usar. Sessões futuras somam aqui (banco, jobs). */
 export interface MethodContext {
@@ -41,6 +42,8 @@ export interface MethodContext {
   signal?: AbortSignal;
   /** Só nas chamadas de um job: o id dele, para a auditoria ligar as ações ao job. */
   jobId?: string;
+  /** Exportação para o video-script (sessão 3.2): a pasta dele (da config), a biblioteca e o conversor de imagens. */
+  videoScript?: VideoScriptContext;
 }
 
 

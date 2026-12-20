@@ -3,12 +3,12 @@ export { DOWNLOAD_FAIL_CODES, DOWNLOAD_MAX_REDIRECTS, DOWNLOAD_USER_AGENT, PART_
 export type { DownloadFailCode, DownloadOptions, DownloadResult } from './download';
 export { createLimiter } from './limiter';
 export type { Limiter } from './limiter';
-export { FFMPEG_TIMEOUT_MS, FFPROBE_TIMEOUT_MS, MediaToolError, createMediaTools, parseMaxVolume, parseProbe } from './ffmpeg';
-export type { MediaToolErrorCode, MediaTools, MediaToolsOptions, MediaToolsStatus, ProbeResult } from './ffmpeg';
+export { FFMPEG_TIMEOUT_MS, FFPROBE_TIMEOUT_MS, MediaToolError, createImageConverter, createMediaTools, parseMaxVolume, parseProbe } from './ffmpeg';
+export type { ImageConverter, MediaToolErrorCode, MediaTools, MediaToolsOptions, MediaToolsStatus, ProbeResult } from './ffmpeg';
 export { audioAfterMux, audioDecision, hasAudioOf, planAudio, planPostVideos, planVideo } from './plan';
 export type { AudioDecision, AudioPlan, VideoPlan, VideoSourceRow } from './plan';
 export {
-  LIBRARY_FILE_NAME, LibraryConfigError, fileKey, libraryMetaSchema, metaFileSchema, postDir, postFolder, presentFiles, readMeta, resolveLibraryDir,
+  LIBRARY_FILE_NAME, LibraryConfigError, absoluteConfigPath, configFileKey, fileKey, libraryMetaSchema, metaFileSchema, postDir, postFolder, presentFiles, readMeta, resolveLibraryDir,
   writeMeta,
 } from './library';
 export type { LibraryMeta, MetaFile } from './library';

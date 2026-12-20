@@ -119,6 +119,29 @@ export function parseMaxVolume(stderr: string): number {
   return m[1]!.endsWith('inf') ? (m[1]!.startsWith('-') ? -Infinity : Infinity) : Number(m[1]);
 }
 
+/** Converte uma imagem (webp, png, heic...) para jpg (sessão 3.2: o video-script só lê slide_NN.jpg e thumb.jpg). */
+export type ImageConverter = (input: string, out: string, signal?: AbortSignal) => Promise<void>;
+
+/**
+ * ImageConverter pelo ffmpeg: o 1º quadro de input em jpg (mjpeg, qualidade 2) num temporário <out>.tmp renomeado no fim.
+ * Sem ffmpeg = MediaToolError MISSING; imagem que o ffmpeg não lê (heic sem decodificador) = FAILED.
+ */
+export function createImageConverter(opts: { ffmpegPath?: string; timeoutMs?: number } = {}): ImageConverter {
+  const ffmpeg = opts.ffmpegPath ?? 'ffmpeg';
+  const timeout = opts.timeoutMs ?? FFPROBE_TIMEOUT_MS;
+  return async (input, out, signal) => {
+    assertAbsolute(input, out);
+    const tmp = out + '.tmp';
+    try {
+      await runTool(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-frames:v', '1', '-q:v', '2', '-c:v', 'mjpeg', '-f', 'image2', '-update', '1', tmp], timeout, signal);
+      await rename(tmp, out);
+    } catch (err) {
+      await rm(tmp, { force: true });
+      throw err;
+    }
+  };
+}
+
 export function createMediaTools(opts: MediaToolsOptions = {}): MediaTools {
   const ffmpeg = opts.ffmpegPath ?? 'ffmpeg';
   const ffprobe = opts.ffprobePath ?? 'ffprobe';

@@ -17,7 +17,7 @@ import {
 } from '@insta/shared';
 import type { DownloadPost, DownloadPostStatus, DownloadType } from '@insta/shared';
 import { z } from 'zod';
-import { POST_ID_PATTERN, SHORTCODE_PATTERN } from '../db/store';
+import { POST_ID_PATTERN } from '../db/store';
 import type { PostRow } from '../db/store';
 import { createMediaTools } from '../media/ffmpeg';
 import type { MediaTools } from '../media/ffmpeg';
@@ -25,6 +25,7 @@ import { postDir, postFolder } from '../media/library';
 import { createLimiter } from '../media/limiter';
 import { downloadPost } from '../media/post-download';
 import { postsJob, postsParamsSchema } from './posts';
+import { resolvePostTargets } from './targets';
 import { JobInterrupt } from './types';
 import type { JobItem, JobType, ProfileLookup, StepContext, StepResult } from './types';
 
@@ -128,37 +129,10 @@ const missing = (id: string | null, sc: string | null): Entry => ({
   id, sc, owner: null, st: 'failed', code: 'NOT_IN_DB', d: null, f: [], nf: 0, ns: 0, by: 0, wa: 0,
 });
 
-/** Os alvos no banco, na ordem; repetidos saem uma vez. */
+/** Os alvos no banco, na ordem; repetidos saem uma vez (jobs/targets.ts, a mesma resolução da exportação para o video-script). */
 function resolveTargets(ctx: StepContext, p: DownloadParams): { posts: Entry[]; code: string | null } {
-  const seen = new Set<string>();
-  const posts: Entry[] = [];
-  const add = (row: PostRow) => {
-    if (seen.has(row.id)) return;
-    seen.add(row.id);
-    posts.push(entryOf(row));
-  };
-  const limit = p.limit ?? DOWNLOAD_MAX_POSTS;
-  if (p.posts) {
-    for (const input of new Set(p.posts)) {
-      // Id ('<pk>_<dono>'), pk sozinho (só dígitos: procurado como id, depois pelo pk) ou shortcode.
-      const idLike = POST_ID_PATTERN.test(input);
-      const row =
-        (idLike ? ctx.read.getPost(input) ?? ctx.read.postByPk(input) : null) ??
-        (SHORTCODE_PATTERN.test(input) ? ctx.read.postsByShortcodes([input])[0] ?? null : null);
-      if (row) add(row);
-      else posts.push(idLike ? missing(input, null) : missing(null, input));
-    }
-    return { posts, code: null };
-  }
-  let rows: PostRow[] = [];
-  if (p.handle !== undefined) {
-    const owner = ctx.read.usersByUsername(p.handle)[0];
-    rows = owner ? ctx.read.postsOfOwner(owner.id, limit) : [];
-  } else if (p.jobId !== undefined) {
-    rows = ctx.read.jobPosts(p.jobId, { limit });
-  }
-  for (const r of rows.slice(0, limit)) add(r);
-  return { posts, code: posts.length === 0 ? 'NOT_IN_DB' : null };
+  const t = resolvePostTargets(ctx.read, p, DOWNLOAD_MAX_POSTS);
+  return { posts: t.targets.map((x) => (x.row !== null ? entryOf(x.row) : missing(x.id, x.shortcode))), code: t.code };
 }
 
 function progressOf(c: Cursor) {

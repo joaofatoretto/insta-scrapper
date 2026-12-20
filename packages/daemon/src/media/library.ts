@@ -21,41 +21,55 @@ export class LibraryConfigError extends Error {
 
 const libraryConfigSchema = z.object({ dir: z.string().min(1).max(4_096) }).strict();
 
-/** Caminho absoluto, ou ~/... (pasta do usuário). Relativo = erro (dependeria de onde o daemon foi aberto). */
-function absolute(p: string, source: string): string {
+/**
+ * Caminho absoluto, ou ~/... (pasta do usuário). Relativo = fail(mensagem) (dependeria de onde o daemon foi aberto). Também usado
+ * pela pasta do video-script (sessão 3.2).
+ */
+export function absoluteConfigPath(p: string, source: string, fail: (message: string) => Error): string {
   const t = p.trim();
   if (t === '~' || t.startsWith('~/')) return resolve(join(homedir(), t.slice(1)));
-  if (!isAbsolute(t)) throw new LibraryConfigError(source + ': precisa ser um caminho absoluto (ou começar com ~/)');
+  if (!isAbsolute(t)) throw fail(source + ': precisa ser um caminho absoluto (ou começar com ~/)');
   return resolve(t);
 }
 
-/** library.dir de <configDir>/config.json; null sem arquivo ou sem a chave. Ilegível ou fora do formato = LibraryConfigError. */
-function libraryFromConfig(configDir: string): string | null {
+/**
+ * Valor da chave key de <configDir>/config.json; undefined sem arquivo ou sem a chave. Ilegível ou JSON inválido = fail(mensagem)
+ * (com o caminho do arquivo).
+ */
+export function configFileKey(configDir: string, key: string, fail: (message: string) => Error): unknown {
   const path = configPath(configDir);
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new LibraryConfigError(path + ': não foi possível ler (' + ((err as NodeJS.ErrnoException).code ?? 'erro') + ')');
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw fail(path + ': não foi possível ler (' + ((err as NodeJS.ErrnoException).code ?? 'erro') + ')');
   }
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch {
-    throw new LibraryConfigError(path + ': JSON inválido');
+    throw fail(path + ': JSON inválido');
   }
-  const lib = (json as Record<string, unknown> | null)?.['library'];
+  return typeof json === 'object' && json !== null && !Array.isArray(json) ? (json as Record<string, unknown>)[key] : undefined;
+}
+
+const libraryError = (m: string) => new LibraryConfigError(m);
+
+/** library.dir de <configDir>/config.json; null sem arquivo ou sem a chave. Ilegível ou fora do formato = LibraryConfigError. */
+function libraryFromConfig(configDir: string): string | null {
+  const lib = configFileKey(configDir, 'library', libraryError);
   if (lib === undefined) return null;
+  const path = configPath(configDir);
   const r = libraryConfigSchema.safeParse(lib);
   if (!r.success) throw new LibraryConfigError(path + ': library precisa ser { "dir": "<caminho absoluto>" }');
-  return absolute(r.data.dir, path + ': library.dir');
+  return absoluteConfigPath(r.data.dir, path + ': library.dir', libraryError);
 }
 
 /** Pasta da biblioteca: INSTA_LIBRARY_DIR, senão config.json (library.dir), senão <dataDir>/library. */
 export function resolveLibraryDir(configDir: string, dataDir: string, env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = env[LIBRARY_DIR_ENV];
-  if (fromEnv !== undefined && fromEnv.trim() !== '') return absolute(fromEnv, LIBRARY_DIR_ENV);
+  if (fromEnv !== undefined && fromEnv.trim() !== '') return absoluteConfigPath(fromEnv, LIBRARY_DIR_ENV, libraryError);
   return libraryFromConfig(configDir) ?? join(resolve(dataDir), 'library');
 }
 

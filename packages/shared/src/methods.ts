@@ -89,6 +89,10 @@ export const Method = {
   // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
   /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
   download_list: 'download_list',
+  // Exportação para o video-script (sessão 3.2), resolvida pelo daemon: lê só o banco e a biblioteca, grava só na pasta do
+  // video-script da config. Não toca no Instagram nem no CDN.
+  /** Grava posts e contas do banco (e a mídia já baixada) na biblioteca do video-script (tool export_to_video_script, pnpm insta export). */
+  video_script_export: 'video_script_export',
 } as const;
 export type MethodName = (typeof Method)[keyof typeof Method];
 

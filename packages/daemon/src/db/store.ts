@@ -687,6 +687,43 @@ export class Store {
   }
 
   /**
+   * Os comentários de primeiro nível mais recentes de um post com texto (created_at decrescente; sem data por último), até limit
+   * (teto 100): os latest_comments da exportação para o video-script (sessão 3.2).
+   */
+  latestCommentsOf(postId: string, limit: number): CommentRow[] {
+    const n = Math.max(0, Math.min(100, Math.floor(limit)));
+    if (n === 0) return [];
+    return this.#all<CommentRow>(
+      `SELECT * FROM comments WHERE post_id = ? AND parent_id IS NULL AND text IS NOT NULL AND text <> ''
+       ORDER BY created_at IS NULL, created_at DESC, id DESC LIMIT ` + n,
+      postId,
+    );
+  }
+
+  /**
+   * Os jobs que viram cada post (job_items do tipo post), mais novos primeiro: tipo e params, para a exportação inferir o modo
+   * do video-script (sessão 3.2). Uma consulta só para a lista inteira; post sem job fica de fora do mapa.
+   */
+  jobsOfPosts(postIds: readonly string[]): Map<string, { id: string; type: string; params: unknown; createdAt: number }[]> {
+    const out = new Map<string, { id: string; type: string; params: unknown; createdAt: number }[]>();
+    const ids = [...new Set(postIds)];
+    if (ids.length === 0) return out;
+    const rows = this.#all<{ ref_id: string; id: string; type: string; params: string; created_at: number }>(
+      `SELECT DISTINCT i.ref_id AS ref_id, j.id AS id, j.type AS type, j.params AS params, j.created_at AS created_at, j.rowid AS rid
+       FROM job_items i JOIN jobs j ON j.id = i.job_id
+       WHERE i.kind = 'post' AND i.ref_id IN (SELECT value FROM json_each(?))
+       ORDER BY j.created_at DESC, rid DESC`,
+      JSON.stringify(ids),
+    );
+    for (const r of rows) {
+      const list = out.get(r.ref_id) ?? [];
+      list.push({ id: r.id, type: r.type, params: parseJson(r.params), createdAt: r.created_at });
+      out.set(r.ref_id, list);
+    }
+    return out;
+  }
+
+  /**
    * Grava o resultado da consulta de um shortcode (substitui a anterior). postId precisa estar gravado (ou null: sem post).
    */
   recordPostLookup(l: { shortcode: string; postId: string | null; code: string | null; commentsRead: boolean; jobId: string | null; readBy: string | null }): void {

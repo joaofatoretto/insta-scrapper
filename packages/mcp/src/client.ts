@@ -6,6 +6,8 @@ export class DaemonError extends Error {
   constructor(
     public readonly code: 'DAEMON_DOWN' | 'NO_TOKEN' | 'BAD_REPLY',
     message: string,
+    /** O daemon não respondeu no prazo (pode ainda estar trabalhando no pedido). */
+    public readonly timedOut = false,
   ) {
     super(message);
   }
@@ -21,7 +23,8 @@ export interface DaemonClientOptions {
 export class DaemonClient {
   constructor(private readonly opts: DaemonClientOptions) {}
 
-  async rpc(method: string, params?: unknown): Promise<RpcResponse> {
+  /** opts.timeoutMs: prazo desta chamada (padrão o do cliente, 40 s). */
+  async rpc(method: string, params?: unknown, opts: { timeoutMs?: number } = {}): Promise<RpcResponse> {
     const token = readToken(this.opts.configDir);
     if (!token) {
       throw new DaemonError(
@@ -36,12 +39,12 @@ export class DaemonClient {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ method, ...(params === undefined ? {} : { params }) }),
-        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 40_000),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? this.opts.timeoutMs ?? 40_000),
       });
     } catch (err) {
       const name = (err as Error).name;
       if (name === 'TimeoutError' || name === 'AbortError') {
-        throw new DaemonError('DAEMON_DOWN', 'O daemon não respondeu a tempo na porta ' + this.opts.port + '. Confira se ele está no ar (pnpm daemon).');
+        throw new DaemonError('DAEMON_DOWN', 'O daemon não respondeu a tempo na porta ' + this.opts.port + '. Confira se ele está no ar (pnpm daemon).', true);
       }
       throw new DaemonError(
         'DAEMON_DOWN',

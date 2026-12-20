@@ -256,6 +256,30 @@ Resposta: `library` (a pasta da biblioteca, caminho local), `ffmpeg` (`ok` ou `m
 
 Exemplo de chamada: `download_media({ "handle": "@conta_exemplo", "limit": 30 })` logo depois de `list_posts` do mesmo criador, ou `download_media({ "job_id": "<id do job do list_posts>" })`, ou `download_media({ "items": ["https://www.instagram.com/reel/EXEMPLORL1/"], "types": ["video", "audio"] })`.
 
+### `export_to_video_script`
+Grava posts que já estão no banco na biblioteca do video-script (sessão 3.2), **exatamente no formato que o `fetch.py` dele grava**, para os scripts seguintes do pipeline (`download.py`, `score.py`, `prep.py`) os aceitarem. Síncrono (não é job): chama o método `video_script_export` do `/rpc` e responde na hora. Não toca no Instagram nem no CDN: lê só o banco e a biblioteca de mídia (3.1) e grava só dentro da pasta do video-script, que vem **só da config do daemon** (nunca de um parâmetro: um texto do Instagram com prompt injection não escolhe onde gravar).
+
+| Parâmetro | Tipo | Padrão |
+|---|---|---|
+| `ids` | lista de 1 a 200: URL do post ou reel, shortcode, id ou pk do post | um alvo: `ids`, `handle` ou `job_id` (nenhum ou mais de um = `BAD_REQUEST`) |
+| `handle` | `"@handle"`, `"handle"` ou a URL do perfil: os posts dessa conta que estão no banco, mais novos primeiro | |
+| `job_id` | id de um job com posts no resultado (`list_posts`, `ig_search`, `get_post`, `download_media`), na ordem dele | |
+| `limit` | 1 a 200, só com `handle` ou `job_id` | 200 |
+| `run` | nome de run do video-script (`^[a-z0-9][a-z0-9._-]*$`, até 100): os ids exportados entram em `runs/<run>/reels.txt` | sem run |
+| `mode` | `ig-reels`, `ig-posts`, `ig-profiles`, `ig-tag`, `ig-urls`: o `source.mode` de todos os posts | inferido por post (abaixo) |
+
+Resposta: `videoScript` (a raiz), `run` e `runPosts` (posts no `reels.txt` depois), `code` (`NOT_IN_DB`: handle ou job sem posts no banco), `counts` (`posts`, `exported`, `partial`, `failed`, `metaKept` (meta.json mais novo que ficou), `files { linked, copied, converted, present }`, `accounts { written, kept, failed }`, `codes`), `posts` (por post: `id` (`ig_<shortcode>`), `shortcode` (ou `postId`), `status`, `code`; gravados também `downloaded` (a mídia que o video-script espera está toda na pasta), `mode`, `dir` (a pasta do post, caminho absoluto) e `missing` (arquivos de mídia que faltam)), `truncated` (a lista não coube em 16000 caracteres: as contagens valem para todos; a lista inteira sai do `pnpm -s insta export --json`) e `hints` (`NOT_IN_DB`, `NOT_DOWNLOADED`: `download_media` antes; `AUDIO_MISSING`: o `download.py` baixa e junta; `CHILDREN_MISSING`: `get_post`; `CONVERT_FAILED`: instalar o ffmpeg; erros de disco). Nenhum texto do Instagram (legenda, handle) e nenhuma URL de CDN na resposta: esses vão só para o `meta.json`.
+
+```json
+{"videoScript":"/home/usuario/video-script","run":"2026-12-20-teste","runPosts":2,
+ "counts":{"posts":2,"exported":1,"partial":1,"failed":0,"files":{"linked":2,"copied":0,"converted":0,"present":0},"accounts":{"written":1,"kept":0,"failed":0},"codes":{"NOT_DOWNLOADED":1}},
+ "posts":[{"id":"ig_EXEMPLORL1","shortcode":"EXEMPLORL1","status":"exported","downloaded":true,"mode":"ig-reels","dir":"/home/usuario/video-script/library/reels/ig_EXEMPLORL1"},
+  {"id":"ig_EXEMPLO01","shortcode":"EXEMPLO01","status":"partial","code":"NOT_DOWNLOADED","downloaded":false,"mode":"ig-reels","dir":"/home/usuario/video-script/library/reels/ig_EXEMPLO01","missing":["slide_01.jpg","thumb.jpg"]}],
+ "hints":["NOT_DOWNLOADED: a mídia desses posts não está (toda) na biblioteca: download_media com os mesmos posts e exporte de novo. …"]}
+```
+
+Fluxo típico: `list_posts` do criador → `download_media({ "job_id": "<id do list_posts>" })` → `export_to_video_script({ "job_id": "<id do list_posts>", "run": "2026-12-20-teste" })`. Erros: `VIDEO_SCRIPT_NOT_CONFIGURED` (a pasta não está na config: a dica diz como configurar; a tool nunca a recebe por parâmetro), `VIDEO_SCRIPT_NOT_FOUND` (a pasta configurada não tem `scripts/fetch.py` e `scripts/common.py`), `BAD_REQUEST`, `DAEMON_DOWN`. Detalhes do formato em [Exportação para o video-script](#exportação-para-o-video-script-sessão-32).
+
 ### `get_job`
 Um job: status, motivo de pausa e código, `retryAt`, progresso, resumo com contagens, contagem de itens por tipo, amostra e `resultPath`. Só lê o banco; não toca no Instagram.
 
@@ -300,6 +324,49 @@ Jobs mais novos primeiro. Só lê o banco.
 
 ### `resume_job`
 `{ id }`. Retoma um job pausado do cursor salvo (ele volta para a fila). Antes do próximo passo a conta ativa é conferida de novo: ainda outra conta = pausa outra vez com `ACCOUNT_CHANGED`. Outro status = `BAD_REQUEST`; disjuntor aberto = `BLOCKED` (parar até o prazo). Muda só a fila; as ações do job continuam passando pelo governador. Devolve `{ job }`.
+
+## Exportação para o video-script (sessão 3.2)
+
+Código em `packages/daemon/src/video-script/` (`config.ts`, `meta.ts`, `media.ts`, `export.ts`, `method.ts`); params e resultado em `packages/shared/src/video-script.ts`.
+
+**Pasta do video-script:** `INSTA_VIDEO_SCRIPT_DIR`, senão `config.json` `{ "videoScript": { "dir": "/caminho/absoluto" } }` (ou `~/...`), senão não configurada. Caminho relativo ou chave fora do formato = o daemon não sobe (as mesmas regras de `library.dir`); não configurada não impede o daemon de subir: o método responde `VIDEO_SCRIPT_NOT_CONFIGURED` com como configurar. Antes de gravar, o método confere que a pasta é a raiz do video-script (`scripts/fetch.py` e `scripts/common.py`), senão `VIDEO_SCRIPT_NOT_FOUND`. O daemon mostra a pasta ao subir.
+
+**Método `video_script_export` do `/rpc`** (síncrono, resolvido pelo daemon): params `{ posts | handle | jobId, limit?, run?, mode? }` (`posts`: 1 a 200 ids, pks, shortcodes ou URLs de post, procurados só no banco, a mesma resolução do job `download`, em `jobs/targets.ts`); campo desconhecido (como um `dir`) = `BAD_REQUEST`. Resultado `{ root, library, run, runPosts, code, counts, posts }` (`videoScriptExportResultSchema`; por post `id`, `postId`, `shortcode`, `status`, `code`, `kind`, `mode`, `downloaded`, `dir`, `missing`). O log do daemon só leva o nome do método, o resultado e o tempo.
+
+**CLI para scripts:** `pnpm -s insta export (--ids a,b | --handle h [--limit n] | --job <id> [--limit n]) [--run R] [--mode M] [--json]` (`packages/daemon/src/insta-cli.ts`): fala com o daemon no ar pelo `/rpc` com o token (como `pnpm breaker`). Sem `--json`, um resumo curto (contagens, run, códigos e os posts que não saíram completos); com `--json`, o resultado do método numa linha no stdout (para o `fetch.py` do video-script, sessão 3.3). Daemon fora do ar ou erro do daemon = mensagem no stderr e código 1; argumentos inválidos ou comando desconhecido = o uso e código 2.
+
+**Status por post:** `exported` (meta gravado e a mídia completa na pasta: `downloaded: true`), `partial` (meta gravado, mídia incompleta: `NOT_DOWNLOADED`, `AUDIO_MISSING`, `CHILDREN_MISSING`, `CONVERT_FAILED`, `COPY_FAILED`; o `download.py` baixa o que falta pelas URLs do meta, se não venceram), `failed` (nada gravado: `NOT_IN_DB`, `NO_SHORTCODE`, `NO_OWNER` (sem handle do dono no banco, ou um handle que não é nome de arquivo), `WRITE_ERROR`). `codes` conta o primeiro motivo de cada post; `RUN_WRITE_ERROR` = o `reels.txt` não foi gravado.
+
+**`library/reels/ig_<shortcode>/meta.json`:** as chaves e a ordem do `map_ig` do `fetch.py`, gravado como `json.dumps(indent=1, ensure_ascii=False)` (sem `\n` no fim), de forma atômica:
+
+| Chave | Do banco |
+|---|---|
+| `id`, `platform`, `kind`, `url` | `ig_<shortcode>`, `instagram`, `reel` (media_type vídeo) / `carousel` / `image`, `https://www.instagram.com/p/<shortcode>/` (também nos reels, como o Apify) |
+| `account`, `account_name` | `users.username` e `full_name` do dono |
+| `posted_at` | `taken_at` em ISO com milissegundos (`2026-11-18T14:29:43.000Z`), ou null |
+| `caption`, `hashtags`, `mentions` | a legenda (ou `""`) e as listas do banco (ou `[]`) |
+| `first_comment`, `latest_comments` | null (o banco não tem o `firstComment` do Apify); até 5 comentários de primeiro nível mais recentes `{ text (200), by_creator }` |
+| `product_type`, `duration_s` | `product_type`; `video_duration` nos reels, senão null |
+| `metrics` | `views` (reels: `play_count`, senão `view_count`, senão `combined_view_count`; carrossel e imagem: null), `likes`, `comments`, `shares` (`reshare_count`); negativo = null |
+| `music` | `{ title, artist, original, audio_id }`, ou null |
+| `media` | `video_url` (reel: a progressiva da posição 0, senão a DASH), `audio_url` (reel: o áudio DASH), `thumb_url` (a imagem da posição 0), `images` (carrossel: um `{ url, type: Image|Video, video_url }` por filho em ordem de posição; imagem: `[{ url, type: "Image" }]`; reel: `[]`). As URLs do CDN vão para o arquivo (o `fetch.py` também grava), nunca para log ou resposta |
+| `paid_partnership`, `pinned_post` | `is_paid_partnership` (bool ou null), `is_pinned` |
+| `source` | `{ mode, query, via: "insta-scrapper" }` (abaixo) |
+| `fetched_at` | a hora da leitura (`YYYY-MM-DDTHH:MM:SSZ`): no reel, `posts.views_read_at` (quando as views, a métrica dele, foram lidas; uma releitura por `get_post` não as traz), senão `posts.updated_at` (a última gravação; carrossel e imagem sempre). O `score.py` mede a idade do post por ele |
+| `runs`, `account_followers` | `[run]` com run; seguidores do dono (o banco, senão `library/accounts/<handle>.json`, senão o meta antigo), só quando conhecidos |
+| `downloaded` | true quando a mídia esperada está toda na pasta; senão o valor antigo (false sem um) |
+
+**`source.mode`:** o `mode` pedido; senão, com `job_id`, o modo desse job; senão, dos jobs que viram o post (`job_items`), a descoberta antes da releitura: `posts` (`kind` reels = `ig-reels`, senão `ig-posts`; query = o handle) > `search` (hashtag = `ig-tag` com a tag sem `#`; keyword = `ig-search` com o texto) > `profile`/`profile_probe` (`ig-profiles`, o handle do dono) > `post`/`media_probe` (`ig-urls`, a URL do post); nenhum = `ig-posts` com o handle do dono. Importa porque o `score.py` trata todo post com `source.mode` terminado em `urls` como fixado (sempre selecionado): um post achado por `list_posts` e relido por `get_post` continua `ig-reels`/`ig-posts`.
+
+**Meta que já estava** (ex.: do Apify): mesclado como o `save_meta`: `metrics_history` ganha as métricas antigas com o `fetched_at` antigo (as 10 últimas; nada quando o `fetched_at` é o mesmo, então exportar de novo deixa o arquivo igual), `downloaded` e `files` antigos ficam, `runs` = a união ordenada; o `first_comment` e os `latest_comments` antigos ficam quando os nossos vêm vazios. Meta que já estava com `fetched_at` **mais novo** que o nosso (uma leitura depois da do banco, ex. um fetch do Apify): fica como estava (métricas, histórico, `fetched_at`, `source`, URLs), só `runs` (a união ordenada) e `downloaded` mudam; o post vem com `metaKept: true` (e `mode` = o `source.mode` dele) e conta em `counts.metaKept`.
+
+**Mídia (T2):** a que a biblioteca da 3.1 já baixou (`readMeta`/`presentFiles`), nos nomes que o `download.py` e o `prep.py` procuram: reel `video.mp4`; imagem `slide_01.jpg` (da imagem, ou da capa, que é a mesma); carrossel `slide_NN.jpg` por filho e `slide_NN.mp4` dos filhos de vídeo (NN = a posição do filho em `media.images`, 1-based, casada pela posição com os `NN.jpg`/`NN.mp4` da biblioteca); e `thumb.jpg`. Hard link (`fs.link`; sem hard link (`EXDEV`, `EPERM`, `ENOTSUP`...), cópia num temporário posta no nome final por link ou por cópia exclusiva); vídeo cujo meta da 3.1 diz áudio `missing` (DASH sem ffmpeg, junção que falhou) não é ligado (`AUDIO_MISSING`: o `download.py` só junta o áudio no que ele mesmo baixa, então baixa e junta pelo `video_url` + `audio_url`), `ok`, `silent` e `unchecked` são; webp, png ou heic viram jpg pelo ffmpeg (sem ffmpeg ou sem decodificador = `CONVERT_FAILED`). Arquivo que já está na pasta fica (nunca sobrescrito) e conta em `present`. `downloaded: true` só com todos os exigidos (reel: `video.mp4`; imagem: `slide_01.jpg`; carrossel: todos os `slide_NN.jpg` e os `slide_NN.mp4`; `thumb.jpg` não conta); carrossel sem os filhos no banco = `CHILDREN_MISSING`, nunca `downloaded`.
+
+**`library/accounts/<handle>.json`:** para cada dono dos posts gravados com perfil lido (`users.profile_read_at`), as chaves do `map_profile` (`handle`, `full_name`, `followers`, `following`, `posts_count`, `verified`, `business_category`, `is_business`, `private`, `external_url`, `fetched_at` = `profile_read_at`). Arquivo com `fetched_at` igual ou mais novo, ou com `platform` de outra rede (LinkedIn e X usam a mesma pasta), fica.
+
+**Run:** `runs/<run>/reels.txt` como `common.add_run_ids` (a ordem antiga fica, sem repetir, um id por linha, `\n` no fim; a pasta é criada). Entram os posts gravados (`exported` e `partial`).
+
+**Caminhos:** shortcode (`IG_SHORTCODE_PATTERN`), handle (`IG_HANDLE_PATTERN`, sem ser só pontos) e run (a regra do `run_dir`) são conferidos antes de virar caminho, e cada caminho é conferido dentro da raiz: nada sai da pasta do video-script.
 
 ## Métodos da aba no `/rpc` (sem tool)
 

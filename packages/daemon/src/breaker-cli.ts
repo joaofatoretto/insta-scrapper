@@ -1,13 +1,14 @@
 // CLI do disjuntor (pnpm breaker): "status" mostra o estado; "reset" fecha o disjuntor antes do prazo. O reset é decisão do
 // usuário: só roda num terminal interativo (stdin e stdout TTY) e depois de ele digitar a palavra de confirmação. É o único
 // cliente do método breaker_reset do daemon; nenhuma tool MCP o chama ou expõe.
-import http from 'node:http';
 import { realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { BREAKER_RESET_CONFIRM, Method, breakerResetResultSchema, breakerStatusResultSchema } from '@insta/shared';
-import type { BreakerSnapshot, RpcResponse } from '@insta/shared';
+import type { BreakerSnapshot } from '@insta/shared';
 import { readToken, resolveConfigDir, resolvePort } from '@insta/shared/node';
+import { httpRpc } from './rpc-client';
+import type { Rpc } from './rpc-client';
 
 /** O que o usuário digita para confirmar o reset. */
 export const CONFIRM_WORD = 'RESETAR';
@@ -50,41 +51,12 @@ export interface BreakerCliIo extends Tty {
   ask(question: string): Promise<string>;
 }
 
-export type Rpc = (method: string, params?: unknown) => Promise<RpcResponse>;
+export type { Rpc } from './rpc-client';
 
 export function describe(b: BreakerSnapshot): string {
   if (!b.open) return 'disjuntor fechado';
   return 'disjuntor ABERTO: ' + b.code + ' (' + b.source + ') desde ' + new Date(b.openedAt!).toISOString() + ', fecha sozinho em ' +
     new Date(b.closesAt!).toISOString();
-}
-
-function httpRpc(port: number, token: string, timeoutMs = 40_000): Rpc {
-  return (method, params) =>
-    new Promise((resolve, reject) => {
-      const body = JSON.stringify(params === undefined ? { method } : { method, params });
-      const req = http.request(
-        {
-          host: '127.0.0.1', port, method: 'POST', path: '/rpc', timeout: timeoutMs,
-          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-        },
-        (res) => {
-          const chunks: Buffer[] = [];
-          res.on('data', (c: Buffer) => chunks.push(c));
-          res.on('end', () => {
-            try {
-              const r = JSON.parse(Buffer.concat(chunks).toString()) as RpcResponse;
-              if (typeof r?.ok !== 'boolean') throw new Error('formato');
-              resolve(r);
-            } catch {
-              reject(new Error('Resposta inesperada do daemon (outro programa na porta ' + port + '?).'));
-            }
-          });
-        },
-      );
-      req.on('timeout', () => req.destroy(new Error('O daemon não respondeu a tempo na porta ' + port + '.')));
-      req.on('error', (e) => reject(e.message.startsWith('O daemon') ? e : new Error('O daemon não está no ar na porta ' + port + ' (pnpm daemon).')));
-      req.end(body);
-    });
 }
 
 /** Roda a CLI; devolve o código de saída. rpc injetável nos testes. */

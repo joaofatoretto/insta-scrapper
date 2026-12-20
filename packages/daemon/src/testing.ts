@@ -178,6 +178,8 @@ export async function startTestDaemon(opts: Partial<DaemonOptions> = {}): Promis
     logger: (m) => logs.push(m),
     governorConfig: testGovernorConfig(),
     clock: offsetClock(),
+    // Nunca a pasta do video-script do ambiente (INSTA_VIDEO_SCRIPT_DIR): só a que o teste passar.
+    videoScript: { dir: null, convert: null },
     ...opts,
     configDir,
     dataDir,

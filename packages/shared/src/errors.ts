@@ -90,6 +90,11 @@ export const ErrorCode = {
    * demais): nenhuma nova tentativa automática; quem chama volta para a leitura pela tela.
    */
   DIRECT_CALL_FAILED: 'DIRECT_CALL_FAILED',
+  // Exportação para o video-script (sessão 3.2)
+  /** A pasta do video-script não está configurada (INSTA_VIDEO_SCRIPT_DIR ou config.json videoScript.dir). */
+  VIDEO_SCRIPT_NOT_CONFIGURED: 'VIDEO_SCRIPT_NOT_CONFIGURED',
+  /** A pasta configurada não parece a raiz do video-script (faltam scripts/fetch.py e scripts/common.py). */
+  VIDEO_SCRIPT_NOT_FOUND: 'VIDEO_SCRIPT_NOT_FOUND',
   // Ponte daemon ⇄ extensão
   TIMEOUT: 'TIMEOUT',
   EXTENSION_NOT_CONNECTED: 'EXTENSION_NOT_CONNECTED',

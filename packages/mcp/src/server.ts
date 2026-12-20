@@ -1,11 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { DaemonClient } from './client';
 import {
-  DOWNLOAD_MAX_POSTS, DOWNLOAD_WAIT_DEFAULT_S, JOB_WAIT_MAX_S, MCP_DOWNLOAD_TOOL_INPUT, MCP_JOB_TOOL_INPUTS, MCP_POST_TOOL_INPUT, MCP_POSTS_TOOL_INPUT, MCP_PROFILE_TOOL_INPUT, POST_COMMENTS_DEFAULT, POST_MAX_URLS,
+  DOWNLOAD_MAX_POSTS, DOWNLOAD_WAIT_DEFAULT_S, MCP_EXPORT_TOOL_INPUT, VIDEO_SCRIPT_MAX_POSTS, JOB_WAIT_MAX_S, MCP_DOWNLOAD_TOOL_INPUT, MCP_JOB_TOOL_INPUTS, MCP_POST_TOOL_INPUT, MCP_POSTS_TOOL_INPUT, MCP_PROFILE_TOOL_INPUT, POST_COMMENTS_DEFAULT, POST_MAX_URLS,
   POST_WAIT_DEFAULT_S, POSTS_DEFAULT_LIMIT, POSTS_MAX_LIMIT, POSTS_WAIT_DEFAULT_S, PROFILE_MAX_HANDLES, PROFILE_WAIT_DEFAULT_S, MCP_SEARCH_TOOL_INPUT,
   SEARCH_ACCOUNTS_DEFAULT_LIMIT, SEARCH_ACCOUNTS_MAX_LIMIT, SEARCH_MEDIA_DEFAULT_LIMIT, SEARCH_MEDIA_MAX_LIMIT, SEARCH_WAIT_DEFAULT_S,
 } from '@insta/shared';
 import { downloadMediaHandler } from './download-tool';
+import { exportToVideoScriptHandler } from './export-tool';
 import { cancelJobHandler, getJobHandler, listJobsHandler, resumeJobHandler } from './job-tools';
 import { getPostHandler } from './post-tool';
 import { listPostsHandler } from './posts-tool';
@@ -199,6 +200,29 @@ export function createMcpServer(client: DaemonClient): McpServer {
       inputSchema: MCP_DOWNLOAD_TOOL_INPUT,
     },
     (args) => downloadMediaHandler(client, args),
+  );
+  // Exportação para o video-script (sessão 3.2).
+  server.registerTool(
+    'export_to_video_script',
+    {
+      description:
+        'Grava posts que já estão no banco na biblioteca do video-script (a pasta configurada no daemon: INSTA_VIDEO_SCRIPT_DIR ou ' +
+        'videoScript.dir no config.json), exatamente no formato que o fetch.py dele grava: library/reels/ig_<shortcode>/meta.json (o ' +
+        'map_ig, com source.via insta-scrapper) e, para os donos com perfil lido, library/accounts/<handle>.json. A mídia que ' +
+        'download_media já baixou vai junto, nos nomes que o download.py espera (video.mp4, slide_NN.jpg, slide_NN.mp4, thumb.jpg; ' +
+        'hard link, sem baixar nada), e o post com a mídia completa sai downloaded (o download.py pula). Alvos: ids (URLs de post ou ' +
+        'reel, shortcodes ou ids, até ' + VIDEO_SCRIPT_MAX_POSTS + '), ou handle (os posts da conta no banco, do mais novo ao mais ' +
+        'velho), ou job_id (o resultado de um list_posts, ig_search ou get_post), com limit; run põe os ids em runs/<run>/reels.txt; ' +
+        'mode fixa source.mode (padrão: inferido dos jobs que leram cada post: list_posts = ig-reels/ig-posts, hashtag = ig-tag, ' +
+        'get_post sozinho = ig-urls, que o score.py trata como fixado). Não toca no Instagram nem no CDN e não é um job (responde na ' +
+        'hora). Fluxo: list_posts, download_media, export_to_video_script. Exportar de novo é seguro (o meta.json é mesclado como o ' +
+        'save_meta do video-script; arquivos de mídia já presentes ficam). Resposta: contagens (exported, partial, failed, arquivos ' +
+        'ligados, copiados, convertidos e já presentes, contas, códigos), a run e, por post, id, shortcode, status, código, ' +
+        'downloaded, o modo e a pasta. Sem texto do Instagram. Erros com código e o que fazer (VIDEO_SCRIPT_NOT_CONFIGURED, ' +
+        'VIDEO_SCRIPT_NOT_FOUND, BAD_REQUEST, DAEMON_DOWN...).',
+      inputSchema: MCP_EXPORT_TOOL_INPUT,
+    },
+    (args) => exportToVideoScriptHandler(client, args),
   );
   return server;
 }
