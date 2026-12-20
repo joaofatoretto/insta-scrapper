@@ -94,3 +94,8 @@ Sessão concluída: T1 a T4 marcadas, status review. **Nada commitado** (o coord
 - Conferi o banco real (só contagens): versão 6; 7 buscas terminadas (3 accounts com 5 resultados cada, uma delas com 5 hashtags; hashtag reels 30/30; keyword reels 30/30; keyword posts 10/10; hashtag inventada = HASHTAG_UNAVAILABLE). Todo resultado aponta para um user ou post existente.
 - Procurei no diff e nos arquivos novos todos os textos de busca, handles e hashtags gravados ao vivo: nenhum aparece no repositório. Fixtures só com dados inventados.
 - Desvios aceitos: hashtag e keyword abrem a página de resultados pela URL (a caixa só existe em /explore/); só a lista "top" existe na página; lugares não vieram em nenhuma resposta (só contados).
+
+### 2026-12-19 — Claude (coordenador da execução)
+
+#### Decisão do usuário (19/12/2026)
+- Hashtag e palavra-chave também devem ser digitadas na caixa: nova sessão 2.7 (Busca digitada para hashtag e palavra-chave).

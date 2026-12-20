@@ -97,3 +97,8 @@ Sessão concluída: T1 a T6 marcadas, status review. **Nada commitado** (o coord
 - Banco real (só contagens): versão 7; 2 posts com views_read_at, os do teste ao vivo.
 - Procurei no diff e nos arquivos novos os 550 shortcodes, ids e handles do banco real: nenhum aparece (só uma palavra comum que já estava nos docs).
 - Para o usuário confirmar: views velhas (mais de 24 h) só são relidas com refresh: true.
+
+### 2026-12-19 — Claude (coordenador da execução)
+
+#### Decisão (19/12/2026)
+- Confirmada a regra: views mais velhas que 24 h só são relidas com views: true e refresh: true (o caminho com menos visitas).

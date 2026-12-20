@@ -109,3 +109,10 @@ Registro final do subcoordenador (a nota de trabalho acima fica como histórico)
 - Procurei no diff e nos arquivos novos shortcodes, ids, handles e dados da conta do banco real e caminhos do Windows: nada.
 - T5 fica aberta de propósito: a rampa pede dias de observação antes de subir o teto (hoje 5 por hora e 20 por dia).
 - Para o usuário decidir: (1) o desvio do endpoint (refazer a consulta GraphQL que a página usa no lugar de /api/v1/media/pk/info/, que a página não chama); (2) o risco de impressão digital aceito (o pedido refeito repete o contador __req e os campos do modelo); (3) os comentários pela chamada direta nunca valem hoje (o modelo é recusado), uma sessão a seguir; (4) a chamada direta quase nunca se aplica sozinha (precisa de um carrossel aberto da grade nos últimos 5 min).
+
+### 2026-12-19 — Claude (coordenador da execução)
+
+#### Decisões depois da revisão (19/12/2026; o usuário deixou a escolha ao coordenador)
+- Desvio do endpoint aceito: refazer só o que a página usa (a consulta GraphQL do post) é mais seguro que chamar /api/v1/media/pk/info/, que ela não chama.
+- Chamada direta desligada por padrão (direct_call 0 por hora e 0 por dia em GOVERNOR_CLASS_DEFAULTS): o pedido refeito repete o contador __req e os campos do modelo, um rastro que nenhum navegador deixa, e a chamada quase nunca se aplica. Com o teto 0 o governador recusa com BUDGET_EXHAUSTED e get_post lê pela tela, como na 2.3. O código fica; testes verdes depois da mudança (shared 215, extensão 528, daemon 346, mcp 82). docs/arquitetura.md e docs/tools.md atualizados.
+- T5 (rampa) fica aberta e passa para a sessão 2.8 (Chamada direta sem rastro, backlog): contadores por pedido, modelo dos comentários, modelo vivo sem custo extra e, só então e por decisão do usuário, religar com a rampa.

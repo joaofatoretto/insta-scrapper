@@ -25,13 +25,15 @@ export interface ClassLimits {
 /**
  * Orçamentos e pausas padrão do governador, por classe. Leitura (page_view, list_scroll) no nível de um usuário pesado
  * (decisão do usuário em 19/12/2026: 200 posts de vários criadores por dia; 200 posts de um criador ≈ 80 rolagens, uns 6 a 8
- * min). Ações seguem conservadoras. Chamada direta (sessão 2.6): teto mínimo da rampa (poucas por hora, 20 por dia) e pausa
- * mais longa que a de uma pessoa; subir só por decisão do usuário (config.json), depois de dias sem nenhum sinal de bloqueio.
+ * min). Ações seguem conservadoras. Chamada direta (sessão 2.6): **desligada por padrão** (teto 0; decisão de 19/12/2026, revisão
+ * da execução 4): o pedido refeito repete o contador __req e os campos do modelo, um rastro que nenhum navegador deixa, e ela
+ * quase nunca se aplica (precisa de um modelo vivo). get_post lê pela tela. Religar só depois da sessão 2.8 e por decisão do
+ * usuário (config.json), começando em poucas por hora e 20 por dia, com pausa mais longa que a de uma pessoa.
  */
 export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLimits>>> = {
   page_view: { perHour: 80, perDay: 800, pause: pause(8 * S, 3 * S, 30 * S) },
   list_scroll: { perHour: 150, perDay: 1_500, pause: pause(4 * S, 1.5 * S, 15 * S) },
-  direct_call: { perHour: 5, perDay: 20, pause: pause(15 * S, 6 * S, 60 * S) },
+  direct_call: { perHour: 0, perDay: 0, pause: pause(15 * S, 6 * S, 60 * S) },
   follow: { perHour: 8, perDay: 40, ramp: { initial: 10, stepPerDay: 2 }, pause: pause(20 * S, 8 * S, 90 * S) },
   like: { perHour: 15, perDay: 100, ramp: { initial: 20, stepPerDay: 5 }, pause: pause(20 * S, 8 * S, 90 * S) },
   comment: { perHour: 4, perDay: 15, ramp: { initial: 3, stepPerDay: 1 }, pause: pause(60 * S, 25 * S, 240 * S) },
