@@ -14,7 +14,7 @@ import { SEARCH_SUGGEST_SETTLE_MS, VIA_KEYWORD_DIRECT, VIA_QUERY_TOO_LONG } from
 import type { JobRecord, JobStatus } from '../src/index';
 import { FakeClock, connectFakeExtension, rpcCall, startTestDaemon, testGovernorConfig } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
-import { FakeSearchTab, KW_FIRST, keywordBody, kwPostId, shortcodeOf, topSearchBody, topUserId } from './fake-ig-tab';
+import { FakeSearchTab, KW_FIRST, KW_NEXT, keywordBody, kwPostId, shortcodeOf, topSearchBody, topUserId } from './fake-ig-tab';
 import type { KwItem } from './fake-ig-tab';
 
 const realSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -78,6 +78,9 @@ async function finished(s: Setup, job: JobRecord): Promise<JobRecord> {
 }
 const navs = (tab: FakeSearchTab) => tab.calls.filter((c) => c.method === 'navigate').map((c) => c.params.url as string);
 const resultRows = (s: Setup, id: string) => s.store.searchResults(id, { limit: 1_000 });
+/** Esperas (timeoutMs) dos net_wait pela página seguinte de resultados. */
+const nextWaits = (tab: FakeSearchTab) =>
+  tab.calls.filter((c) => c.method === 'net_wait' && c.params.filter?.friendlyName === KW_NEXT).map((c) => c.params.timeoutMs);
 /** Nada do texto da busca, de handle, id ou shortcode no resumo, no log ou na auditoria. */
 function noSecrets(s: Setup, job: JobRecord, secrets: string[]): void {
   const audit = JSON.stringify(s.db.sql.prepare('SELECT * FROM audit').all());
@@ -366,6 +369,8 @@ describe('job search: hashtag e keyword (página de resultados)', () => {
     const a = await finished(s, startSearch(s.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 10 }));
     expect(a.summary).toMatchObject({ results: 3, scrolls: 3, stop: 'stalled' });
     expect(a.summary).not.toHaveProperty('code');
+    // A espera do job posts (sessão 2.9): 3 s, e 10 s só na rolagem que, vazia, declara a lista parada.
+    expect(nextWaits(tab)).toEqual([3_000, 3_000, 10_000]);
 
     const hidden = new FakeSearchTab({ pages: [keywordBody(kw(range(1, 3)), true)] });
     hidden.scrollHidden = true;
@@ -374,6 +379,16 @@ describe('job search: hashtag e keyword (página de resultados)', () => {
     await until(statusIs(s2.q, b.id, 'paused'), 'paused');
     expect(s2.q.get(b.id)).toMatchObject({ pauseReason: ErrorCode.TAB_HIDDEN });
     expect(s2.store.getSearch(b.id)).toMatchObject({ result_count: 3, finished_at: null });
+  });
+
+  it('página de resultados que chega depois da espera curta: lida no passo seguinte, sem outra rolagem', async () => {
+    const tab = new FakeSearchTab({ pages: [keywordBody(kw(range(1, 3)), true), keywordBody(kw(range(4, 6)), true), keywordBody(kw(range(7, 9)), false)] });
+    tab.lateScrolls = new Set([1]);
+    const s = setup(tab);
+    const done = await finished(s, startSearch(s.q, { type: 'keyword', query: QUERY, kind: 'reels', limit: 20 }));
+    expect(done.summary).toMatchObject({ results: 9, stop: 'end', pages: 3, scrolls: 2 });
+    expect(tab.count('scroll')).toBe(2);
+    expect(nextWaits(tab)).toEqual([3_000, 3_000]);
   });
 
   it('WRONG_PAGE: reabre a página uma vez e segue sem repetir; a página recarregada também; WRONG_PAGE em laço = stalled', async () => {

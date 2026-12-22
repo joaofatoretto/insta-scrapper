@@ -119,11 +119,18 @@ export function governorStatePath(dataDir: string): string {
   return join(stateDir(dataDir), 'governor.json');
 }
 
-/** Intervalo humano antes de uma ação da classe: a pausa da classe mais, com a probabilidade configurada, uma pausa longa. */
-export function sampleGap(config: GovernorConfig, cls: ActionClass, rng: () => number): { ms: number; long: boolean } {
-  const base = randomDelay(config.classes[cls].pause, rng);
-  const long = rng() < config.longPause.probability;
-  return { ms: base + (long ? randomDelay(config.longPause.spec, rng) : 0), long };
+/**
+ * Intervalo humano antes de uma ação da classe: a pausa da classe (com burst, a pausa dentro da rajada ou, com a chance
+ * stopChance, uma parada entre rajadas) mais, com a probabilidade configurada, uma pausa longa (a da classe, se houver; senão
+ * a global). stop = o intervalo foi uma parada; long = levou a pausa longa.
+ */
+export function sampleGap(config: GovernorConfig, cls: ActionClass, rng: () => number): { ms: number; long: boolean; stop: boolean } {
+  const c = config.classes[cls];
+  const stop = c.burst != null && rng() < c.burst.stopChance;
+  const base = randomDelay(stop ? c.burst!.stop : c.pause, rng);
+  const lp = c.longPause ?? config.longPause;
+  const long = rng() < lp.probability;
+  return { ms: base + (long ? randomDelay(lp.spec, rng) : 0), long, stop };
 }
 
 const iso = (t: number) => new Date(t).toISOString();

@@ -29,7 +29,7 @@ import { POST_ID_PATTERN, USER_ID_PATTERN } from '../db/store';
 import type { SearchWrite } from '../db/store';
 import { findInPage, navigateTo, waitFor } from './capture';
 import type { CaptureAt } from './capture';
-import { POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, budgetEnd, checkVisible } from './posts';
+import { POSTS_MAX_EMPTY_SCROLLS, budgetEnd, checkVisible, scrollWaitMs } from './posts';
 import { JobInterrupt } from './types';
 import type { JobItem, JobType, SearchStep, StepContext, StepResult } from './types';
 
@@ -560,7 +560,9 @@ async function scrollOnce(r: Run): Promise<void> {
   // Aba em segundo plano: a página não redesenha nem pede a próxima. Pausa na hora.
   if (!sr.data.visible && sr.data.moved <= 0) throw new JobInterrupt(ErrorCode.TAB_HIDDEN);
   if (sr.data.pageId !== scan.pageId) return;
-  const e = await waitFor(ctx, KEYWORD_NEXT_Q, { pageId: scan.pageId, afterSeq: scan.nextSeq }, POSTS_PAGE_WAIT_MS);
+  // A espera do job posts (sessão 2.9): curta, a longa só antes de declarar a lista parada; uma página que chega depois da
+  // espera curta fica no buffer depois de c.afterSeq e é lida por pending no próximo passo.
+  const e = await waitFor(ctx, KEYWORD_NEXT_Q, { pageId: scan.pageId, afterSeq: scan.nextSeq }, scrollWaitMs(c.empty));
   c.wrongPage = 0;
   const page = e === null ? null : keywordPage(e, [KEYWORD_NEXT_Q]);
   if (e !== null && page !== null) return consumeEntry(r, e, page);

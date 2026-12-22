@@ -13,8 +13,9 @@ export type { MediaProbeParams, MediaTarget } from './media-probe';
 export { PROFILE, PROFILE_POSTS_WAIT_MS, PROFILE_QUERY_WAIT_MS, profileJob, profileParamsSchema } from './profile';
 export type { ProfileParams } from './profile';
 export {
-  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_REELS_WAIT_MS, TABS, budgetEnd, checkVisible,
-  defaultMaxScrolls, openList, postsJob, postsParamsSchema, resultMarks, scrollList,
+  POSTS, POSTS_BUDGET_CODES, POSTS_BUDGET_WAIT_MAX_MS, POSTS_MAX_EMPTY_SCROLLS, POSTS_PAGE_WAIT_MS, POSTS_RATIO_MAX, POSTS_RATIO_MIN, POSTS_REELS_WAIT_MS,
+  POSTS_STALL_WAIT_MS, POSTS_UNKNOWN_RATIO, TABS, budgetEnd, checkVisible, defaultMaxScrolls, openList, postsJob, postsParamsSchema, profileMaxScrolls,
+  resultMarks, scrollList, scrollWaitMs,
 } from './posts';
 export type { ListState, PostsParams, ScrollOutcome, Tab, TabSpec } from './posts';
 export {

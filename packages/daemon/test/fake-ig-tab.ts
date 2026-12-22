@@ -85,12 +85,13 @@ export function clipsBody(items: ReelItem[], hasNext: boolean): string {
   return JSON.stringify(j);
 }
 
-/** Perfil do fixture (conta_exemplo, 1000000001), com privacidade, amizade e total de reels quando pedidos. */
-export function profileBody(opts: { isPrivate?: boolean; following?: boolean; clipsCount?: number } = {}): string {
+/** Perfil do fixture (conta_exemplo, 1000000001), com privacidade, amizade, total de posts e de reels quando pedidos. */
+export function profileBody(opts: { isPrivate?: boolean; following?: boolean; clipsCount?: number; mediaCount?: number } = {}): string {
   const j = JSON.parse(fixtureText('profile-page'));
   if (opts.isPrivate !== undefined) j.data.user.is_private = opts.isPrivate;
   if (opts.following !== undefined) j.data.user.friendship_status.following = opts.following;
   if (opts.clipsCount !== undefined) j.data.user.total_clips_count = opts.clipsCount;
+  if (opts.mediaCount !== undefined) j.data.user.media_count = opts.mediaCount;
   return JSON.stringify(j);
 }
 
@@ -121,9 +122,15 @@ export class FakeIgTab {
   alwaysWrongPage = false;
   /** Chamado antes de cada scroll (ex.: recarregar a aba no meio). */
   beforeScroll: ((n: number) => void) | null = null;
+  /**
+   * Rolagens (1, 2, ...) cuja página chega atrasada (sessão 2.9): depois da espera do net_wait, a tempo do próximo
+   * net_responses.
+   */
+  lateScrolls = new Set<number>();
   #pageNo = 0;
   #seq = 0;
   #buffer: Entry[] = [];
+  #late: { friendlyName: string; body: string }[] = [];
   #tab: 'grid' | 'reels' | 'post' | null = null;
   #handle = '';
   #profileServed = false;
@@ -179,6 +186,7 @@ export class FakeIgTab {
     this.calls.push({ method, params });
     const ok = (result: unknown): Answer => ({ ok: true, result });
     if (method === 'net_responses') {
+      for (const l of this.#late.splice(0)) this.#push(l.friendlyName, l.body);
       const after = params.pageId !== undefined && params.pageId !== this.pageId ? 0 : (params.afterSeq ?? 0);
       const entries = this.#buffer.filter((e) => e.seq > after);
       return ok({ pageId: this.pageId, entries, nextSeq: this.#seq, truncated: false, missed: 0, stats: STATS });
@@ -205,7 +213,8 @@ export class FakeIgTab {
       return e ? ok({ pageId: this.pageId, entry: e }) : { ok: false, code: 'TIMEOUT', message: 'nada novo' };
     }
     if (method === 'scroll') {
-      this.beforeScroll?.(++this.#scrolls);
+      const n = ++this.#scrolls;
+      this.beforeScroll?.(n);
       if (this.scrollError) return { ok: false, ...this.scrollError };
       // Como a extensão: a aba precisa estar na lista pedida (grade em /<handle>/, aba Reels em /<handle>/reels/).
       const want = params.target === 'profile_reels' ? 'reels' : 'grid';
@@ -215,10 +224,12 @@ export class FakeIgTab {
       const { key, pages } = this.#list(tab);
       const i = this.#served.get(key) ?? 0;
       if (i > 0 && i < pages.length) {
-        this.#push(tab === 'grid' ? GRID_NEXT : REELS_NEXT, pages[i]!);
+        const name = tab === 'grid' ? GRID_NEXT : REELS_NEXT;
+        if (this.lateScrolls.has(n)) this.#late.push({ friendlyName: name, body: pages[i]! });
+        else this.#push(name, pages[i]!);
         this.#served.set(key, i + 1);
       }
-      return ok({ pageId: this.pageId, moved: 800, atBottom: false, visible: true, steps: 1, ms: 5 });
+      return ok({ pageId: this.pageId, moved: 800, atBottom: false, visible: true, steps: params.steps ?? 1, ms: 5 });
     }
     return { ok: false, code: 'UNKNOWN_METHOD', message: 'x' };
   }
@@ -373,11 +384,14 @@ export class FakeSearchTab {
   scrollError: { code: string; message: string; retryAt?: number } | null = null;
   alwaysWrongPage = false;
   beforeScroll: ((n: number) => void) | null = null;
+  /** Rolagens (1, 2, ...) cuja página chega depois da espera do net_wait, a tempo do próximo net_responses (sessão 2.9). */
+  lateScrolls = new Set<number>();
   url: string;
   #pageNo = 0;
   #seq = 0;
   #buffer: Entry[] = [];
   #late: Entry[] = [];
+  #lateScroll: Entry[] = [];
   #served = 0;
   #scrolls = 0;
   /** Texto na caixa (search_type), até a página mudar; e as contagens das sugestões desde a última digitação. */
@@ -439,6 +453,7 @@ export class FakeSearchTab {
     this.calls.push({ method, params });
     const ok = (result: unknown): Answer => ({ ok: true, result });
     if (method === 'net_responses') {
+      for (const e of this.#lateScroll.splice(0)) this.#push(e);
       const after = params.pageId !== undefined && params.pageId !== this.pageId ? 0 : (params.afterSeq ?? 0);
       const entries = this.#buffer.filter((e) => e.seq > after);
       return ok({ pageId: this.pageId, entries, nextSeq: this.#seq, truncated: false, missed: 0, stats: STATS });
@@ -493,13 +508,16 @@ export class FakeSearchTab {
       return e ? ok({ pageId: this.pageId, entry: e }) : { ok: false, code: 'TIMEOUT', message: 'nada novo' };
     }
     if (method === 'scroll') {
-      this.beforeScroll?.(++this.#scrolls);
+      const n = ++this.#scrolls;
+      this.beforeScroll?.(n);
       if (this.scrollError) return { ok: false, ...this.scrollError };
       if (this.alwaysWrongPage || params.target !== 'search_results' || !this.#onResults()) return { ok: false, code: 'WRONG_PAGE', message: 'página errada' };
       if (this.scrollHidden) return ok({ pageId: this.pageId, moved: 0, atBottom: false, visible: false, steps: params.steps ?? 1, ms: 5 });
       const pages = this.#o.pages;
       if (this.#served > 0 && this.#served < pages.length) {
-        this.#push(this.#entry(KW_NEXT, pages[this.#served]!));
+        const e = this.#entry(KW_NEXT, pages[this.#served]!);
+        if (this.lateScrolls.has(n)) this.#lateScroll.push(e);
+        else this.#push(e);
         this.#served++;
       }
       return ok({ pageId: this.pageId, moved: 800, atBottom: false, visible: true, steps: params.steps ?? 1, ms: 5 });

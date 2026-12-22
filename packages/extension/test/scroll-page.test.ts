@@ -110,9 +110,9 @@ describe('performScroll', () => {
     // Cada passo seguinte só sai depois de a rolagem anterior chegar ao alvo.
     const second = f.log.indexOf('scrollBy:850');
     expect(f.log.slice(0, second)).toContain('delay:entre');
-    expect(PAUSE_BETWEEN_SCROLL_STEPS.minMs).toBeGreaterThanOrEqual(300);
-    expect(PAUSE_BETWEEN_SCROLL_STEPS.maxMs).toBeLessThanOrEqual(900);
-    expect(PAUSE_AFTER_SCROLL_STEPS.maxMs).toBeLessThanOrEqual(1_000);
+    // Pessoa rápida (sessão 2.9): 150 a 800 ms entre passos e no fim.
+    expect(PAUSE_BETWEEN_SCROLL_STEPS).toEqual({ medianMs: 350, sigma: 0.4, minMs: 150, maxMs: 800 });
+    expect(PAUSE_AFTER_SCROLL_STEPS).toEqual({ medianMs: 350, sigma: 0.35, minMs: 150, maxMs: 800 });
   });
 
   it('chegou ao fim do documento: para antes dos passos que faltam e responde atBottom', async () => {

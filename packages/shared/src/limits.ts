@@ -18,14 +18,33 @@ export interface ClassLimits {
   perDay: number;
   /** Rampa de aquecimento: teto diário no 1º dia sem bloqueio e quanto sobe por dia. Ausente = teto cheio desde o 1º dia. */
   ramp?: { initial: number; stepPerDay: number };
-  /** Intervalo humano antes de uma ação desta classe (desde a última ação de qualquer classe). */
+  /**
+   * Intervalo humano antes de uma ação desta classe (desde a última ação de qualquer classe). Com burst, é o intervalo dentro
+   * de uma rajada.
+   */
   pause: DelaySpec;
+  /**
+   * Rajadas (sessão 2.9): com esta chance por ação o intervalo sai de stop (uma parada entre rajadas) em vez de pause; o
+   * tamanho da rajada fica geométrico (média 1 / stopChance ações). Ausente = um intervalo só (pause).
+   */
+  burst?: { stopChance: number; stop: DelaySpec };
+  /** Pausa longa ocasional desta classe; ausente = a global (LONG_PAUSE). */
+  longPause?: { probability: number; spec: DelaySpec };
 }
 
 /**
  * Orçamentos e pausas padrão do governador, por classe. Leitura (page_view, list_scroll) no ritmo de uma pessoa rápida (decisão
  * do usuário em 22/12/2026, depois da run /viral da sessão 3.3 bater o teto de 80 page_view/h: os tetos antigos, 80/h e 150/h
- * com pausas de 8 s e 4 s, eram mais lentos que uma pessoa real). Antes: no nível de um usuário pesado
+ * com pausas de 8 s e 4 s, eram mais lentos que uma pessoa real).
+ *
+ * Rajadas na leitura (decisão de 22/12/2026, sessão 2.9): a pessoa rápida rola várias vezes em seguida e de vez em quando para.
+ * pause é o intervalo dentro da rajada; com a chance burst.stopChance o intervalo é uma parada (burst.stop). page_view: 2,2 s
+ * (1–8 s) na rajada, parada de 5 s (2,5–15 s) com chance 0,2; list_scroll: 0,6 s (0,25–2 s) na rajada, parada de 2,5 s
+ * (1,2–8 s) com chance 0,15. Pausa longa da leitura própria, 1% das ações, 8 s a 60 s (mediana 20 s): a global (2%, 15 s a
+ * 2 min) custava, medida no log de auditoria, uns 0,9 s por ação de leitura, quase o intervalo inteiro de um list_scroll.
+ * Intervalo médio (rajadas e paradas): uns 3,1 s no page_view e 1,0 s no list_scroll; com a pausa longa, 3,4 s e 1,2 s (no
+ * commit 929a515, com medianas de 3 s e 1,2 s e a pausa longa global, eram uns 4,3 s e 2,3 s). Medianas agora: uns 2,5 s e
+ * 0,7 s. Ações e chamada direta: sem rajada, com a pausa longa global. Antes: no nível de um usuário pesado
  * (decisão do usuário em 19/12/2026: 200 posts de vários criadores por dia; 200 posts de um criador ≈ 80 rolagens, uns 6 a 8
  * min). Ações seguem conservadoras. Chamada direta (sessão 2.6): **desligada por padrão** (teto 0; decisão de 19/12/2026, revisão
  * da execução 4): o pedido refeito repete o contador __req e os campos do modelo, um rastro que nenhum navegador deixa, e ela
@@ -33,8 +52,16 @@ export interface ClassLimits {
  * usuário (config.json), começando em poucas por hora e 20 por dia, com pausa mais longa que a de uma pessoa.
  */
 export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLimits>>> = {
-  page_view: { perHour: 300, perDay: 3_000, pause: pause(3 * S, 1.2 * S, 12 * S) },
-  list_scroll: { perHour: 900, perDay: 9_000, pause: pause(1.2 * S, 0.4 * S, 5 * S) },
+  page_view: {
+    perHour: 300, perDay: 3_000, pause: pause(2.2 * S, 1 * S, 8 * S),
+    burst: { stopChance: 0.2, stop: pause(5 * S, 2.5 * S, 15 * S) },
+    longPause: { probability: 0.01, spec: pause(20 * S, 8 * S, 60 * S) },
+  },
+  list_scroll: {
+    perHour: 900, perDay: 9_000, pause: pause(0.6 * S, 0.25 * S, 2 * S),
+    burst: { stopChance: 0.15, stop: pause(2.5 * S, 1.2 * S, 8 * S) },
+    longPause: { probability: 0.01, spec: pause(20 * S, 8 * S, 60 * S) },
+  },
   direct_call: { perHour: 0, perDay: 0, pause: pause(15 * S, 6 * S, 60 * S) },
   follow: { perHour: 8, perDay: 40, ramp: { initial: 10, stepPerDay: 2 }, pause: pause(20 * S, 8 * S, 90 * S) },
   like: { perHour: 15, perDay: 100, ramp: { initial: 20, stepPerDay: 5 }, pause: pause(20 * S, 8 * S, 90 * S) },
@@ -52,7 +79,10 @@ export const SHARED_BUDGETS: readonly Readonly<{ classes: readonly Classes[]; ca
   { classes: ['page_view', 'direct_call'], capsOf: 'page_view' },
 ];
 
-/** Pausa longa ocasional, somada ao intervalo humano: com esta probabilidade por ação. Curta, para lotes grandes não demorarem. */
+/**
+ * Pausa longa ocasional, somada ao intervalo humano: com esta probabilidade por ação. Curta, para lotes grandes não demorarem.
+ * Vale para as classes sem longPause própria (ações e chamada direta; a leitura tem a sua, sessão 2.9).
+ */
 export const LONG_PAUSE: Readonly<{ probability: number; spec: DelaySpec }> = { probability: 0.02, spec: pause(40 * S, 15 * S, 2 * MIN) };
 
 /** Blocos de uso: quanto dura um bloco de atividade e o descanso entre blocos. */

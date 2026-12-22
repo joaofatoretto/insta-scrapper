@@ -31,14 +31,24 @@ const rampSchema = z
   })
   .strict();
 
+/** Rajadas (sessão 2.9): com a chance stopChance o intervalo sai de stop (parada entre rajadas) em vez de pause. */
+const burstSchema = z.object({ stopChance: z.number().min(0).max(1), stop: delaySpecSchema }).strict();
+
+/** Pausa longa ocasional, somada ao intervalo humano, com esta probabilidade por ação. */
+const longPauseSchema = z.object({ probability: z.number().min(0).max(1), spec: delaySpecSchema }).strict();
+
 const classSchema = z
   .object({
     perHour: z.number().int().min(0),
     perDay: z.number().int().min(0),
     /** Rampa de aquecimento; null ou ausente = teto cheio desde o primeiro dia. */
     ramp: rampSchema.nullable().optional(),
-    /** Intervalo humano mínimo antes de uma ação desta classe (desde a última ação de qualquer classe). */
+    /** Intervalo humano mínimo antes de uma ação desta classe (desde a última ação de qualquer classe); com burst, dentro da rajada. */
     pause: delaySpecSchema,
+    /** Rajadas; null ou ausente = um intervalo só (pause). */
+    burst: burstSchema.nullable().optional(),
+    /** Pausa longa própria da classe; null ou ausente = a global (longPause). */
+    longPause: longPauseSchema.nullable().optional(),
   })
   .strict();
 
@@ -58,8 +68,8 @@ const classesShape = Object.fromEntries(ACTION_CLASSES.map((c) => [c, classSchem
 export const governorConfigSchema = z
   .object({
     classes: z.object(classesShape).strict(),
-    /** Pausa longa ocasional somada ao intervalo humano, com esta probabilidade por ação. */
-    longPause: z.object({ probability: z.number().min(0).max(1), spec: delaySpecSchema }).strict(),
+    /** Pausa longa ocasional somada ao intervalo humano, com esta probabilidade por ação (classes sem longPause própria). */
+    longPause: longPauseSchema,
     /** Blocos de uso: duração de um bloco e do descanso entre blocos. */
     usageBlocks: z.object({ block: delaySpecSchema, break: delaySpecSchema }).strict(),
     /**
@@ -120,7 +130,17 @@ export function defaultGovernorConfig(timeZone: string = systemTimeZone()): Gove
   const classes = Object.fromEntries(
     ACTION_CLASSES.map((c) => {
       const d = GOVERNOR_CLASS_DEFAULTS[c];
-      return [c, { perHour: d.perHour, perDay: d.perDay, ...(d.ramp ? { ramp: { ...d.ramp } } : {}), pause: copy(d.pause) }];
+      return [
+        c,
+        {
+          perHour: d.perHour,
+          perDay: d.perDay,
+          ...(d.ramp ? { ramp: { ...d.ramp } } : {}),
+          pause: copy(d.pause),
+          ...(d.burst ? { burst: { stopChance: d.burst.stopChance, stop: copy(d.burst.stop) } } : {}),
+          ...(d.longPause ? { longPause: { probability: d.longPause.probability, spec: copy(d.longPause.spec) } } : {}),
+        },
+      ];
     }),
   ) as GovernorConfig['classes'];
   return {

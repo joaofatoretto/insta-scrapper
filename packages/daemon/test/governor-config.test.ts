@@ -48,6 +48,29 @@ describe('padrões', () => {
     }
     expect(d.classes.dm_new).toMatchObject({ perDay: 35, ramp: { initial: 10, stepPerDay: 1 } });
   });
+
+  it('leitura com rajadas e pausa longa própria (sessão 2.9); ações e chamada direta sem rajada, com a pausa longa global', () => {
+    const d = defaultGovernorConfig('UTC');
+    const ms = (medianMs: number, minMs: number, maxMs: number) => ({ medianMs, sigma: 0.5, minMs, maxMs });
+    const readingLong = { probability: 0.01, spec: ms(20_000, 8_000, 60_000) };
+    expect(d.classes.page_view).toEqual({
+      perHour: 300, perDay: 3_000, pause: ms(2_200, 1_000, 8_000), burst: { stopChance: 0.2, stop: ms(5_000, 2_500, 15_000) }, longPause: readingLong,
+    });
+    expect(d.classes.list_scroll).toEqual({
+      perHour: 900, perDay: 9_000, pause: ms(600, 250, 2_000), burst: { stopChance: 0.15, stop: ms(2_500, 1_200, 8_000) }, longPause: readingLong,
+    });
+    for (const cls of ['direct_call', 'follow', 'like', 'comment', 'dm_new', 'dm_reply'] as const) {
+      expect(d.classes[cls], cls).not.toHaveProperty('burst');
+      expect(d.classes[cls], cls).not.toHaveProperty('longPause');
+    }
+    expect(d.classes.direct_call).toMatchObject({ perHour: 0, perDay: 0 });
+    expect(d.longPause).toEqual({ probability: 0.02, spec: ms(40_000, 15_000, 120_000) });
+    // Objetos novos a cada chamada: mexer num não muda o outro nem as constantes.
+    d.classes.page_view.burst!.stop.medianMs = 1;
+    d.classes.page_view.longPause!.spec.medianMs = 1;
+    expect(defaultGovernorConfig('UTC').classes.page_view.burst!.stop.medianMs).toBe(5_000);
+    expect(defaultGovernorConfig('UTC').classes.page_view.longPause!.spec.medianMs).toBe(20_000);
+  });
 });
 
 describe('loadGovernorConfig', () => {
@@ -80,6 +103,39 @@ describe('loadGovernorConfig', () => {
     const old = loadError({ governor: { activeHours: { start: '09:00', end: '21:00' } } });
     expect(old).toContain('governor.activeHours: start e end ficam em window');
     expect(old).toContain('"window": { "start": "09:00", "end": "21:00" }');
+  });
+
+  it('burst e longPause por classe: override parcial mesclado; null desliga; classe de ação pode ganhar os dois', () => {
+    const c = loadGovernorConfig(
+      withConfig({
+        governor: {
+          classes: {
+            list_scroll: { burst: { stopChance: 0.3 }, longPause: { probability: 0 } },
+            page_view: { burst: null, longPause: null },
+            like: { burst: { stopChance: 0.5, stop: { medianMs: 60_000, sigma: 0.4, minMs: 30_000, maxMs: 120_000 } } },
+          },
+        },
+      }),
+      { timeZone: 'UTC' },
+    );
+    const d = defaultGovernorConfig('UTC');
+    expect(c.classes.list_scroll.burst).toEqual({ ...d.classes.list_scroll.burst, stopChance: 0.3 });
+    expect(c.classes.list_scroll.longPause).toEqual({ ...d.classes.list_scroll.longPause, probability: 0 });
+    expect(c.classes.page_view.burst).toBeNull();
+    expect(c.classes.page_view.longPause).toBeNull();
+    expect(c.classes.like.burst).toEqual({ stopChance: 0.5, stop: { medianMs: 60_000, sigma: 0.4, minMs: 30_000, maxMs: 120_000 } });
+  });
+
+  it('burst e longPause inválidos são recusados com o caminho do campo', () => {
+    expect(loadError({ governor: { classes: { list_scroll: { burst: { stopChance: 1.2 } } } } })).toContain('governor.classes.list_scroll.burst.stopChance');
+    expect(loadError({ governor: { classes: { list_scroll: { burst: { stopChance: -0.1 } } } } })).toContain('governor.classes.list_scroll.burst.stopChance');
+    expect(loadError({ governor: { classes: { page_view: { burst: { stop: { minMs: 6_000 } } } } } })).toContain('governor.classes.page_view.burst.stop.minMs');
+    expect(loadError({ governor: { classes: { page_view: { burst: { chance: 0.2 } } } } })).toMatch(/governor\.classes\.page_view\.burst.*chance/);
+    // Classe sem burst nos padrões: um burst parcial não basta (falta stop).
+    expect(loadError({ governor: { classes: { follow: { burst: { stopChance: 0.2 } } } } })).toContain('governor.classes.follow.burst.stop');
+    expect(loadError({ governor: { classes: { list_scroll: { longPause: { probability: 2 } } } } })).toContain('governor.classes.list_scroll.longPause.probability');
+    expect(loadError({ governor: { classes: { list_scroll: { longPause: { spec: { minMs: 30_000 } } } } } })).toContain('governor.classes.list_scroll.longPause.spec.minMs');
+    expect(loadError({ governor: { classes: { list_scroll: { longPause: { probability: 0.1, extra: 1 } } } } })).toMatch(/governor\.classes\.list_scroll\.longPause.*extra/);
   });
 
   it('ramp null desliga a rampa da classe', () => {

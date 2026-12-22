@@ -36,6 +36,10 @@ describe('randomDelay (pausas log-normais)', () => {
       expect(s.minMs).toBeLessThanOrEqual(s.medianMs);
       expect(s.medianMs).toBeLessThanOrEqual(s.maxMs);
     }
+    // Pessoa rápida (sessão 2.9).
+    expect(PAUSE_BEFORE_CLICK).toEqual({ medianMs: 550, sigma: 0.45, minMs: 200, maxMs: 2_000 });
+    expect(PAUSE_AFTER_SCROLL).toEqual({ medianMs: 700, sigma: 0.35, minMs: 300, maxMs: 2_000 });
+    expect(PAUSE_BEFORE_LOCATION).toEqual({ medianMs: 800, sigma: 0.45, minMs: 300, maxMs: 2_500 });
   });
 });
 

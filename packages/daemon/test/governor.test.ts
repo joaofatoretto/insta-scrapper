@@ -284,15 +284,18 @@ describe('horário ativo (T2)', () => {
 });
 
 describe('pausas humanas (T2)', () => {
-  it('distribuição com rng de semente: mediana perto da da config, presa entre min e max; pausas longas com ~a probabilidade', () => {
+  it('distribuição com rng de semente (classe sem rajada): mediana perto da da config, presa entre min e max; pausas longas globais com ~a probabilidade', () => {
     const config = defaultGovernorConfig('UTC');
     const rng = seededRng(42);
-    const spec = config.classes.page_view.pause;
+    const spec = config.classes.follow.pause;
+    expect(config.classes.follow.burst).toBeUndefined();
+    expect(config.classes.follow.longPause).toBeUndefined();
     const base: number[] = [];
     let longs = 0;
     const N = 20_000;
     for (let i = 0; i < N; i++) {
-      const g = sampleGap(config, 'page_view', rng);
+      const g = sampleGap(config, 'follow', rng);
+      expect(g.stop).toBe(false);
       if (g.long) {
         longs++;
         expect(g.ms).toBeGreaterThanOrEqual(spec.minMs + config.longPause.spec.minMs);
@@ -306,6 +309,81 @@ describe('pausas humanas (T2)', () => {
     const p = config.longPause.probability;
     expect(longs / N).toBeGreaterThan(p - 0.01);
     expect(longs / N).toBeLessThan(p + 0.01);
+  });
+
+  it('rajadas (sessão 2.9): a maioria dos intervalos dentro da rajada, as paradas com ~stopChance; pausa longa da própria classe', () => {
+    const config = defaultGovernorConfig('UTC');
+    for (const cls of ['page_view', 'list_scroll'] as const) {
+      const c = config.classes[cls];
+      const burst = c.burst!;
+      const lp = c.longPause!;
+      const rng = seededRng(11);
+      const inBurst: number[] = [];
+      const stops: number[] = [];
+      let longs = 0;
+      const N = 20_000;
+      for (let i = 0; i < N; i++) {
+        const g = sampleGap(config, cls, rng);
+        if (g.long) {
+          longs++;
+          // A pausa longa da classe (8 a 60 s), não a global (15 s a 2 min).
+          expect(g.ms).toBeGreaterThanOrEqual(Math.min(c.pause.minMs, burst.stop.minMs) + lp.spec.minMs);
+          expect(g.ms).toBeLessThanOrEqual(Math.max(c.pause.maxMs, burst.stop.maxMs) + lp.spec.maxMs);
+          continue;
+        }
+        (g.stop ? stops : inBurst).push(g.ms);
+      }
+      expect(inBurst.length).toBeGreaterThan(stops.length * 3);
+      const stopShare = stops.length / (inBurst.length + stops.length);
+      expect(Math.abs(stopShare - burst.stopChance), cls).toBeLessThan(0.01);
+      inBurst.sort((a, b) => a - b);
+      stops.sort((a, b) => a - b);
+      const med = (xs: number[]) => xs[Math.floor(xs.length / 2)]!;
+      expect(Math.abs(med(inBurst) - c.pause.medianMs) / c.pause.medianMs).toBeLessThan(0.05);
+      expect(Math.abs(med(stops) - burst.stop.medianMs) / burst.stop.medianMs).toBeLessThan(0.05);
+      expect(inBurst[0]).toBeGreaterThanOrEqual(c.pause.minMs);
+      expect(inBurst.at(-1)).toBeLessThanOrEqual(c.pause.maxMs);
+      expect(stops[0]).toBeGreaterThanOrEqual(burst.stop.minMs);
+      expect(stops.at(-1)).toBeLessThanOrEqual(burst.stop.maxMs);
+      expect(Math.abs(longs / N - lp.probability)).toBeLessThan(0.005);
+    }
+  });
+
+  it('pausa longa: a da classe quando há (page_view, list_scroll), a global nas outras (follow); burst e longPause pela config', () => {
+    const always = { probability: 1, spec: fixed(7 * SEC) };
+    const config = cfg({
+      longPause: { probability: 1, spec: fixed(50 * SEC) },
+      classes: {
+        page_view: { pause: fixed(SEC), longPause: always },
+        list_scroll: { pause: fixed(SEC), burst: { stopChance: 1, stop: fixed(3 * SEC) }, longPause: always },
+        follow: { pause: fixed(SEC) },
+      },
+    });
+    const rng = seededRng(3);
+    expect(sampleGap(config, 'page_view', rng)).toEqual({ ms: 8 * SEC, long: true, stop: false });
+    expect(sampleGap(config, 'list_scroll', rng)).toEqual({ ms: 10 * SEC, long: true, stop: true });
+    expect(sampleGap(config, 'follow', rng)).toEqual({ ms: 51 * SEC, long: true, stop: false });
+    // stopChance 0: sempre dentro da rajada; longPause null = volta para a global.
+    const off = resolveGovernorConfig({ classes: { list_scroll: { burst: { stopChance: 0 }, longPause: null } } }, config);
+    expect(sampleGap(off, 'list_scroll', rng)).toEqual({ ms: 51 * SEC, long: true, stop: false });
+  });
+
+  it('o intervalo sorteado com rajada é reaproveitado num novo pedido (nada de tentar até sair curto)', async () => {
+    const { gov, clock } = rig({ classes: { list_scroll: { pause: fixed(SEC), burst: { stopChance: 0.5, stop: fixed(30 * SEC) } } } }, { seed: 5 });
+    granted(await gov.acquire('list_scroll'));
+    const gaps: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const first = await gov.acquire('list_scroll', { maxWaitMs: 0 });
+      if (first.ok) throw new Error('esperava PACING');
+      const again = denied(await gov.acquire('list_scroll', { maxWaitMs: 0 }));
+      expect(again.retryAt).toBe(first.retryAt);
+      gaps.push(first.retryAt! - clock.now());
+      clock.setNow(first.retryAt!);
+      granted(await gov.acquire('list_scroll', { maxWaitMs: 0 }));
+    }
+    // Com semente: rajadas (1 s) e paradas (30 s) misturadas.
+    expect(gaps.some((g) => g === SEC)).toBe(true);
+    expect(gaps.some((g) => g === 30 * SEC)).toBe(true);
   });
 
   it('randomDelay compartilhado: extremos presos em min e max', () => {

@@ -6,12 +6,17 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ErrorCode, Method } from '@insta/shared';
 import { parseUserTimeline } from '@insta/shared/ig';
-import { AuditLog, Breaker, JobQueue, JobRegistry, Store, defaultMaxScrolls, openDatabase, postsJob, profileJob, resultMarks } from '../src/index';
+import {
+  AuditLog, Breaker, JobQueue, JobRegistry, POSTS_PAGE_WAIT_MS, POSTS_STALL_WAIT_MS, Store, defaultMaxScrolls, openDatabase, postsJob, profileJob,
+  profileMaxScrolls, resultMarks,
+} from '../src/index';
+import { JobInterrupt } from '../src/jobs';
+import type { StepContext } from '../src/jobs/types';
 import type { JobRecord, JobStatus } from '../src/index';
 import { FakeClock, connectFakeExtension, rpcCall, startTestDaemon, testGovernorConfig } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
 import {
-  FakeIgTab, OWNER_HANDLE, OWNER_ID, clipsBody, postId, postPk, profileBody, shortcodeOf, timelineBody,
+  FakeIgTab, GRID_NEXT, OWNER_HANDLE, OWNER_ID, clipsBody, postId, postPk, profileBody, shortcodeOf, timelineBody,
 } from './fake-ig-tab';
 import type { GridItem, ReelItem } from './fake-ig-tab';
 
@@ -131,14 +136,16 @@ describe('job posts', () => {
   });
 
   it('kind reels: aba Reels (principal, com views) e a grade como complemento (legenda e data); para quando cobre', async () => {
+    // As listas vão do mais novo ao mais velho (pk maior primeiro). Reels 160, 150, 140, 130, 120 e 110; na grade, 160 e 150 na
+    // 1ª página (lida no perfil, achada depois no buffer), 140, 130 e 110 na 2ª (o 120 não está na grade).
+    const R = [160, 150, 140, 130, 120, 110];
     const tab = new FakeIgTab({
-      // A grade: os reels 101 e 102 na 1ª página (lida no perfil, achada depois no buffer), 103, 104 e 106 na 2ª (o 105 não está na grade).
       grid: [
-        timelineBody([{ n: 1 }, { n: 101, type: 'reel', cvc: null }, { n: 102, type: 'reel', cvc: null }], true),
-        timelineBody([{ n: 103, type: 'reel' }, { n: 104, type: 'reel' }, { n: 2 }, { n: 106, type: 'reel' }, { n: 3 }], true),
-        timelineBody(grid([4]), false),
+        timelineBody([{ n: 170 }, { n: 160, type: 'reel', cvc: null }, { n: 150, type: 'reel', cvc: null }], true),
+        timelineBody([{ n: 140, type: 'reel' }, { n: 130, type: 'reel' }, { n: 125 }, { n: 110, type: 'reel' }, { n: 100 }], true),
+        timelineBody(grid([90]), false),
       ],
-      reels: [clipsBody(reels(range(101, 104)), true), clipsBody(reels([105, 106]), false)],
+      reels: [clipsBody(reels(R.slice(0, 4)), true), clipsBody(reels(R.slice(4)), false)],
     });
     const s = setup(tab);
     const job = startPosts(s.q, { kind: 'reels', limit: 10 });
@@ -150,12 +157,12 @@ describe('job posts', () => {
     expect(navs(tab)).toEqual(['/' + OWNER_HANDLE + '/', '/' + OWNER_HANDLE + '/reels/', '/' + OWNER_HANDLE + '/']);
     expect(scrolls(tab)).toEqual(['profile_reels', 'profile_grid']);
     // O resultado é só o dos reels, na ordem da aba Reels; nenhum post da grade que não é deles.
-    expect(resultIds(s, job.id)).toEqual(range(101, 106).map(postId));
-    expect(s.store.getPost(postId(1))).toBeNull();
+    expect(resultIds(s, job.id)).toEqual(R.map(postId));
+    expect(s.store.getPost(postId(170))).toBeNull();
     // O banco juntou as duas formas: views da aba Reels, legenda e data da grade.
-    expect(s.store.getPost(postId(101))).toMatchObject({ play_count: 101_000, taken_at: 1_765_000_101 });
-    expect(s.store.getPost(postId(101))!.caption).not.toBeNull();
-    expect(s.store.getPost(postId(105))).toMatchObject({ play_count: 105_000, taken_at: null, caption: null });
+    expect(s.store.getPost(postId(160))).toMatchObject({ play_count: 160_000, taken_at: 1_765_000_160 });
+    expect(s.store.getPost(postId(160))!.caption).not.toBeNull();
+    expect(s.store.getPost(postId(120))).toMatchObject({ play_count: 120_000, taken_at: null, caption: null });
   });
 
   it('kind reels sem reels no perfil (total_clips_count 0): termina no primeiro passo, sem abrir a aba', async () => {
@@ -395,6 +402,146 @@ describe('job posts', () => {
     expect(defaultMaxScrolls('reels', 30)).toBe(24);
     // 200 posts com kind all: 34 da grade + 80 da aba Reels + 6 de folga, abaixo do teto de 150 (sessão 1.9).
     expect(defaultMaxScrolls('all', 200)).toBe(120);
+  });
+});
+
+describe('job posts: leitura mais rápida (sessão 2.9)', () => {
+  /** Esperas (timeoutMs) dos net_wait pela página seguinte da lista. */
+  const nextWaits = (tab: FakeIgTab, name = GRID_NEXT) =>
+    tab.calls.filter((c) => c.method === 'net_wait' && c.params.filter.friendlyName === name).map((c) => c.params.timeoutMs);
+
+  it('passos de roda por lista: 2 na grade, 1 na aba Reels', async () => {
+    const tab = new FakeIgTab({
+      grid: [timelineBody([{ n: 170 }, { n: 160, type: 'reel' }], true), timelineBody([{ n: 150, type: 'reel' }, { n: 140, type: 'reel' }], false)],
+      reels: [clipsBody(reels([160, 150]), true), clipsBody(reels([140]), false)],
+    });
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'reels', limit: 10 }));
+    expect(done.summary).toMatchObject({ collected: 3, stop: 'end', complementStop: 'covered', undated: 0, scrolls: 2 });
+    expect(tab.calls.filter((c) => c.method === 'scroll').map((c) => c.params)).toEqual([
+      { target: 'profile_reels', steps: 1 }, { target: 'profile_grid', steps: 2 },
+    ]);
+  });
+
+  it('espera curta (3 s) depois de cada rolagem; 10 s só na rolagem que, vazia, declara a lista parada', async () => {
+    const tab = new FakeIgTab({ grid: [timelineBody(grid(range(1, 12)), true)] });
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'posts', limit: 30 }));
+    expect(done.summary).toMatchObject({ collected: 12, stop: 'stalled', scrolls: 3 });
+    expect(POSTS_PAGE_WAIT_MS).toBe(3_000);
+    expect(POSTS_STALL_WAIT_MS).toBe(10_000);
+    expect(nextWaits(tab)).toEqual([3_000, 3_000, 10_000]);
+  });
+
+  it('página que chega depois da espera curta: lida no passo seguinte, sem outra rolagem', async () => {
+    const tab = new FakeIgTab({
+      grid: [timelineBody(grid(range(1, 12)), true), timelineBody(grid(range(13, 24)), true), timelineBody(grid(range(25, 30)), false)],
+    });
+    tab.lateScrolls = new Set([1]);
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'posts', limit: 50 }));
+    expect(done.summary).toMatchObject({ collected: 30, stop: 'end', pages: 3, scrolls: 2 });
+    expect(resultIds(s, done.id)).toEqual(range(1, 30).map(postId));
+    expect(tab.count('scroll')).toBe(2);
+    // A rolagem vazia (página atrasada) não levou à espera longa: a página atrasada zerou as vazias.
+    expect(nextWaits(tab)).toEqual([3_000, 3_000]);
+  });
+
+  it('profileMaxScrolls: kind reels pela razão posts/reels do perfil (presa em 1..8; sem reels contados = 3); posts e all como antes', () => {
+    // limit 30: aba Reels 12, grade ceil(30 * razão / 12) * 2, mais 6.
+    expect(profileMaxScrolls('reels', 30, 240, 30)).toBe(12 + 40 + 6);
+    expect(profileMaxScrolls('reels', 30, 30, 30)).toBe(defaultMaxScrolls('reels', 30));
+    expect(profileMaxScrolls('reels', 30, 10, 30)).toBe(defaultMaxScrolls('reels', 30));
+    expect(profileMaxScrolls('reels', 30, 9_000, 30)).toBe(58);
+    expect(profileMaxScrolls('reels', 30, 42, 17)).toBe(12 + 14 + 6);
+    expect(profileMaxScrolls('reels', 30, 100, 0)).toBe(12 + 16 + 6);
+    expect(profileMaxScrolls('reels', 30, null, 10)).toBe(34);
+    expect(profileMaxScrolls('reels', 30, 100, null)).toBe(34);
+    expect(profileMaxScrolls('reels', 200, 2_000, 100)).toBe(150);
+    expect(profileMaxScrolls('posts', 30, 240, 30)).toBe(defaultMaxScrolls('posts', 30));
+    expect(profileMaxScrolls('all', 30, 240, 30)).toBe(defaultMaxScrolls('all', 30));
+  });
+
+  it('kind reels numa conta cheia de carrosséis: o teto pelo perfil alcança os reels velhos na grade; com o teto de antes, não', async () => {
+    // 5 reels; na grade, o 1º na 1ª página, depois 11 páginas só de carrosséis e os outros 4 na 13ª.
+    const make = () =>
+      new FakeIgTab({
+        profile: profileBody({ mediaCount: 400, clipsCount: 50 }),
+        reels: [clipsBody(reels([500, 400, 300, 200, 100]), true)],
+        grid: [
+          timelineBody([{ n: 600, type: 'carousel' }, { n: 500, type: 'reel' }], true),
+          ...range(1, 11).map((k) => timelineBody([{ n: 490 - k, type: 'carousel' }], true)),
+          timelineBody([400, 300, 200, 100].map((n) => ({ n, type: 'reel' as const })), false),
+        ],
+      });
+    const tab = make();
+    const s = setup(tab);
+    const job = startPosts(s.q, { kind: 'reels', limit: 5 });
+    const done = await finished(s, job);
+    // limit 5, razão 8: 2 + ceil(40 / 12) * 2 + 6 = 16 (o padrão de antes dava 10).
+    expect(done.summary).toMatchObject({ collected: 5, stop: 'limit', complementStop: 'covered', undated: 0, scrolls: 12, maxScrolls: 16 });
+    expect(s.q.get(job.id)!.cursor).toMatchObject({ maxScrolls: 16 });
+    expect(defaultMaxScrolls('reels', 5)).toBe(10);
+    // maxScrolls explícito sempre vence (e não vai para o cursor).
+    const tab2 = make();
+    const s2 = setup(tab2);
+    const job2 = startPosts(s2.q, { kind: 'reels', limit: 5, maxScrolls: 10 });
+    const d2 = await finished(s2, job2);
+    expect(d2.summary).toMatchObject({ collected: 5, complementStop: 'budget', undated: 4, scrolls: 10, maxScrolls: 10 });
+    expect(s2.q.get(job2.id)!.cursor).not.toHaveProperty('maxScrolls');
+  });
+
+  it('cursor antigo, sem maxScrolls: o teto volta a ser defaultMaxScrolls', async () => {
+    const tab = new FakeIgTab({ grid: [timelineBody(grid(range(1, 12)), true), timelineBody(grid([13]), false)] });
+    tab.answer('navigate', { url: 'https://www.instagram.com/' + OWNER_HANDLE + '/' });
+    const call = async (m: string, p?: unknown) => {
+      const r = tab.dispatch(m, p);
+      if (!r.ok) throw new JobInterrupt(r.error.code, r.error.retryAt ?? null);
+      return r.result;
+    };
+    const read = { postsByIds: () => [], getMedia: () => [] };
+    const ctx = { jobId: 'job-2-2', signal: new AbortController().signal, call, rpc: async () => tab.dispatch('ping', {}), read, now: () => Date.now() } as unknown as StepContext;
+    const old = {
+      stage: 'main', entered: true, pageId: tab.pageId, afterSeq: 99, hasNext: true, scrolls: 12, empty: 0, pages: 1, warnings: 0, userId: OWNER_ID,
+      posts: [{ id: postId(1), t: 'i', f: 8 }], skippedPinned: 0, skipped: [], stop: null, complementStop: null, code: null, retryAt: null,
+    };
+    const out = await postsJob.step(ctx, { id: 'job-2-2', params: { handle: OWNER_HANDLE, kind: 'posts', limit: 30 }, cursor: old });
+    expect(out.done).toMatchObject({ stop: 'budget', scrolls: 12, maxScrolls: defaultMaxScrolls('posts', 30) });
+    expect(tab.count('scroll')).toBe(0);
+  });
+
+  it('complemento passou dos reels que faltam (a página inteira é mais velha): covered, e eles ficam sem data', async () => {
+    const tab = new FakeIgTab({
+      reels: [clipsBody(reels([160, 150, 140, 130]), false)],
+      grid: [
+        timelineBody([{ n: 170 }, { n: 160, type: 'reel' }], true),
+        timelineBody([{ n: 150, type: 'reel' }, { n: 145 }], true),
+        // Um fixado novo no topo da página não conta; 120 e 110 são mais velhos que o 130 (o mais velho que falta).
+        timelineBody([{ n: 900, pinned: true }, { n: 120 }, { n: 110 }], true),
+        timelineBody([{ n: 140, type: 'reel' }, { n: 130, type: 'reel' }], false),
+      ],
+    });
+    const s = setup(tab);
+    const job = startPosts(s.q, { kind: 'reels', limit: 10 });
+    const done = await finished(s, job);
+    expect(done.summary).toMatchObject({ collected: 4, stop: 'end', complementStop: 'covered', undated: 2, scrolls: 2, pages: 4 });
+    expect(s.store.getPost(postId(140))).toMatchObject({ taken_at: null });
+    expect(s.store.getPost(postId(150))).toMatchObject({ taken_at: 1_765_000_150 });
+  });
+
+  it('complemento: uma página com um mais velho e um mais novo que o que falta não encerra', async () => {
+    const tab = new FakeIgTab({
+      reels: [clipsBody(reels([160, 150, 140, 130]), false)],
+      grid: [
+        timelineBody([{ n: 170 }, { n: 160, type: 'reel' }], true),
+        timelineBody([{ n: 150, type: 'reel' }, { n: 145 }], true),
+        timelineBody([{ n: 135 }, { n: 120 }], true),
+        timelineBody([{ n: 132 }, { n: 110 }], false),
+      ],
+    });
+    const s = setup(tab);
+    const done = await finished(s, startPosts(s.q, { kind: 'reels', limit: 10 }));
+    expect(done.summary).toMatchObject({ collected: 4, complementStop: 'end', undated: 2, scrolls: 3, pages: 5 });
   });
 });
 

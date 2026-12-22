@@ -28,14 +28,14 @@ Claude Code ⇄ (stdio) packages/mcp ⇄ (HTTP 127.0.0.1:47822) packages/daemon 
 ## Ritmo e proteção (valores iniciais, em `config.json`)
 Meta não publica limites; os números são ajustados pelo uso real. **Todos ficam num arquivo só: `packages/shared/src/limits.ts`** (sessão 1.9): orçamentos por classe, pausas, pausa longa, blocos de uso, disjuntor, tetos absolutos da extensão e teto de rolagens por job. O daemon e a extensão usam essas constantes; para um ajuste só seu, sem mexer no código, use o `config.json` (abaixo), sempre abaixo dos tetos absolutos.
 
-| Classe | Por hora / por dia (padrão) | Teto absoluto | Pausa antes (mediana, mín.–máx.) |
-|---|---|---|---|
-| `page_view` | 300 / 3000 | 450 / 4500 | 3 s, 1,2–12 s |
-| `list_scroll` | 900 / 9000 | 1500 / 15000 | 1,2 s, 0,4–5 s |
-| `direct_call` | 0 / 0 (**desligada por padrão**, decisão de 19/12/2026; ver Chamada direta) | 40 / 200 | 15 s, 6–60 s |
-| `follow`, `like`, `comment`, `dm_new`, `dm_reply` | conservadores, com rampa | ~2x | 20 s a 90 s |
+| Classe | Por hora / por dia (padrão) | Teto absoluto | Pausa antes (mediana, mín.–máx.; com rajada, dentro dela) | Chance de parada | Parada entre rajadas |
+|---|---|---|---|---|---|
+| `page_view` | 300 / 3000 | 450 / 4500 | 2,2 s, 1–8 s | 0,2 | 5 s, 2,5–15 s |
+| `list_scroll` | 900 / 9000 | 1500 / 15000 | 0,6 s, 0,25–2 s | 0,15 | 2,5 s, 1,2–8 s |
+| `direct_call` | 0 / 0 (**desligada por padrão**, decisão de 19/12/2026; ver Chamada direta) | 40 / 200 | 15 s, 6–60 s | sem rajada | — |
+| `follow`, `like`, `comment`, `dm_new`, `dm_reply` | conservadores, com rampa | ~2x | 20 s a 90 s | sem rajada | — |
 
-Leitura no ritmo de uma pessoa rápida (decisão do usuário em 22/12/2026, depois de a run /viral da sessão 3.3 bater o teto antigo de 80 `page_view` por hora; antes, 80/h e 150/h com pausas de 8 s e 4 s). 200 posts de um criador ≈ 80 rolagens. `page_view` e `direct_call` **somam** contra os tetos de `page_view` (`SHARED_BUDGETS`, sessão 2.6): uma chamada direta conta como uma página aberta, além do teto próprio. Pausa longa: 2% das ações, 15 s a 2 min. Blocos de uso de ~45 min (25–75) com descanso de ~5 min (2–10).
+Leitura no ritmo de uma pessoa rápida (decisão do usuário em 22/12/2026, depois de a run /viral da sessão 3.3 bater o teto antigo de 80 `page_view` por hora; antes, 80/h e 150/h com pausas de 8 s e 4 s). 200 posts de um criador ≈ 80 rolagens. `page_view` e `direct_call` **somam** contra os tetos de `page_view` (`SHARED_BUDGETS`, sessão 2.6): uma chamada direta conta como uma página aberta, além do teto próprio. Rajadas na leitura (decisão de 22/12/2026, sessão 2.9): a pessoa rápida rola ou abre páginas várias vezes em seguida e de vez em quando para; a cada ação, com a chance de parada o intervalo sai da parada em vez da pausa dentro da rajada (rajadas de tamanho geométrico, em média 5 páginas ou 6 a 7 rolagens). Intervalo médio: uns 3,1 s no `page_view` e 1,0 s no `list_scroll` (3,4 s e 1,2 s com a pausa longa). Pausa longa: na leitura, 1% das ações, 8 s a 60 s (mediana 20 s; a global custava, medida no log de auditoria, uns 0,9 s por ação de leitura, quase o intervalo inteiro de uma rolagem); nas ações e na chamada direta, 2% das ações, 15 s a 2 min. As duas (`burst` e `longPause` de cada classe) também mudam pelo `config.json`, em `governor.classes.<classe>`; `null` desliga. Blocos de uso (sem mudança) de ~45 min (25–75) com descanso de ~5 min (2–10).
 - Classes de ação com teto por hora e por dia: `page_view`, `list_scroll`, `direct_call`, `follow`, `like`, `comment`, `dm_new`, `dm_reply`.
 - DMs novas (a frio): começa em 10/dia, sobe até ~30–40 ao longo de semanas sem bloqueio; sem link na primeira mensagem; sempre personalizada; preferir quem já interagiu com o nicho (comentou ou curtiu).
 - Pausas com distribuição log-normal, pausas longas ocasionais, blocos de uso com intervalos, horário ativo (padrão: o dia inteiro, sem janela, desde 18/12/2026; uma janela é opcional em `config.json`: `"governor": { "activeHours": { "window": { "start": "HH:MM", "end": "HH:MM" } } }`, no fuso local ou em `activeHours.timeZone`).

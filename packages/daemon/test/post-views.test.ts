@@ -15,7 +15,7 @@ import {
 import type { JobRecord, JobStatus } from '../src/index';
 import { FakeClock, rpcCall, startTestDaemon, testGovernorConfig } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
-import { FakeIgTab, OWNER_HANDLE, OWNER_ID, clipsBody, postPk, shortcodeOf, timelineBody } from './fake-ig-tab';
+import { FakeIgTab, OWNER_HANDLE, OWNER_ID, REELS_NEXT, clipsBody, postPk, shortcodeOf, timelineBody } from './fake-ig-tab';
 import type { ReelItem } from './fake-ig-tab';
 
 const realSleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -208,6 +208,9 @@ describe('job post: estágio das views (aba Reels do dono)', () => {
     expect(done.summary).toMatchObject({ views: { found: 2, scrolls: 1, maxScrolls: 6, pages: 2, visits: 1, stops: { covered: 1 } } });
     expect(tab.calls.filter((c) => c.method === 'scroll').map((c) => c.params.target)).toEqual(['profile_reels']);
     expect(s.store.getPost(idOf(p2[3]!))!.play_count).toBe(9_000);
+    // A rolagem do job posts (sessão 2.9): um passo de roda na aba Reels e a espera curta de 3 s.
+    expect(tab.calls.filter((c) => c.method === 'scroll').map((c) => c.params.steps)).toEqual([1]);
+    expect(tab.calls.filter((c) => c.method === 'net_wait' && c.params.filter.friendlyName === REELS_NEXT).map((c) => c.params.timeoutMs)).toEqual([3_000]);
   });
 
   it('passed: um fixado velho no topo não para; o primeiro não fixado mais velho que o pedido para; não achado fica sem views', async () => {
