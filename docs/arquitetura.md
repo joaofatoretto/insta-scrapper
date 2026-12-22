@@ -30,8 +30,8 @@ Meta não publica limites; os números são ajustados pelo uso real. **Todos fic
 
 | Classe | Por hora / por dia (padrão) | Teto absoluto | Pausa antes (mediana, mín.–máx.; com rajada, dentro dela) | Chance de parada | Parada entre rajadas |
 |---|---|---|---|---|---|
-| `page_view` | 300 / 3000 | 450 / 4500 | 2,2 s, 1–8 s | 0,2 | 5 s, 2,5–15 s |
-| `list_scroll` | 900 / 9000 | 1500 / 15000 | 0,6 s, 0,25–2 s | 0,15 | 2,5 s, 1,2–8 s |
+| `page_view` | 600 / 6000 | 900 / 9000 | 2,2 s, 1–8 s | 0,2 | 5 s, 2,5–15 s |
+| `list_scroll` | 1800 / 18000 | 3000 / 30000 | 0,6 s, 0,25–2 s | 0,15 | 2,5 s, 1,2–8 s |
 | `direct_call` | 0 / 0 (**desligada por padrão**, decisão de 19/12/2026; ver Chamada direta) | 40 / 200 | 15 s, 6–60 s | sem rajada | — |
 | `follow`, `like`, `comment`, `dm_new`, `dm_reply` | conservadores, com rampa | ~2x | 20 s a 90 s | sem rajada | — |
 

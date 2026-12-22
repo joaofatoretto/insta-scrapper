@@ -34,7 +34,8 @@ export interface ClassLimits {
 
 /**
  * Orçamentos e pausas padrão do governador, por classe. Leitura (page_view, list_scroll) no ritmo de uma pessoa rápida (decisão
- * do usuário em 22/12/2026, depois da run /viral da sessão 3.3 bater o teto de 80 page_view/h: os tetos antigos, 80/h e 150/h
+ * do usuário em 22/12/2026, depois da run /viral da sessão 3.3 bater o teto de 80 page_view/h; tetos dobrados de novo no mesmo
+ * dia, 600/h e 1800/h, para runs de milhares de posts: os tetos antigos, 80/h e 150/h
  * com pausas de 8 s e 4 s, eram mais lentos que uma pessoa real).
  *
  * Rajadas na leitura (decisão de 22/12/2026, sessão 2.9): a pessoa rápida rola várias vezes em seguida e de vez em quando para.
@@ -53,12 +54,12 @@ export interface ClassLimits {
  */
 export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLimits>>> = {
   page_view: {
-    perHour: 300, perDay: 3_000, pause: pause(2.2 * S, 1 * S, 8 * S),
+    perHour: 600, perDay: 6_000, pause: pause(2.2 * S, 1 * S, 8 * S),
     burst: { stopChance: 0.2, stop: pause(5 * S, 2.5 * S, 15 * S) },
     longPause: { probability: 0.01, spec: pause(20 * S, 8 * S, 60 * S) },
   },
   list_scroll: {
-    perHour: 900, perDay: 9_000, pause: pause(0.6 * S, 0.25 * S, 2 * S),
+    perHour: 1_800, perDay: 18_000, pause: pause(0.6 * S, 0.25 * S, 2 * S),
     burst: { stopChance: 0.15, stop: pause(2.5 * S, 1.2 * S, 8 * S) },
     longPause: { probability: 0.01, spec: pause(20 * S, 8 * S, 60 * S) },
   },
@@ -104,8 +105,8 @@ export const BREAKER_DEFAULTS: Readonly<{ baseHours: number; stepHours: number; 
  * aceita teto acima deles. Leitura com folga sobre os padrões (para o config.json poder subir); ações em cerca de 2x.
  */
 export const LOCAL_HARD_CAPS: Readonly<Record<Classes, Readonly<HardCap>>> = {
-  page_view: { perHour: 450, perDay: 4_500 },
-  list_scroll: { perHour: 1_500, perDay: 15_000 },
+  page_view: { perHour: 900, perDay: 9_000 },
+  list_scroll: { perHour: 3_000, perDay: 30_000 },
   direct_call: { perHour: 40, perDay: 200 },
   follow: { perHour: 16, perDay: 80 },
   like: { perHour: 30, perDay: 200 },

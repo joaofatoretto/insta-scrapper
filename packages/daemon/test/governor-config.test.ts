@@ -54,10 +54,10 @@ describe('padrões', () => {
     const ms = (medianMs: number, minMs: number, maxMs: number) => ({ medianMs, sigma: 0.5, minMs, maxMs });
     const readingLong = { probability: 0.01, spec: ms(20_000, 8_000, 60_000) };
     expect(d.classes.page_view).toEqual({
-      perHour: 300, perDay: 3_000, pause: ms(2_200, 1_000, 8_000), burst: { stopChance: 0.2, stop: ms(5_000, 2_500, 15_000) }, longPause: readingLong,
+      perHour: 600, perDay: 6_000, pause: ms(2_200, 1_000, 8_000), burst: { stopChance: 0.2, stop: ms(5_000, 2_500, 15_000) }, longPause: readingLong,
     });
     expect(d.classes.list_scroll).toEqual({
-      perHour: 900, perDay: 9_000, pause: ms(600, 250, 2_000), burst: { stopChance: 0.15, stop: ms(2_500, 1_200, 8_000) }, longPause: readingLong,
+      perHour: 1_800, perDay: 18_000, pause: ms(600, 250, 2_000), burst: { stopChance: 0.15, stop: ms(2_500, 1_200, 8_000) }, longPause: readingLong,
     });
     for (const cls of ['direct_call', 'follow', 'like', 'comment', 'dm_new', 'dm_reply'] as const) {
       expect(d.classes[cls], cls).not.toHaveProperty('burst');

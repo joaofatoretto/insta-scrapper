@@ -55,7 +55,7 @@ export function parseGuardState(raw: unknown): GuardState {
     const r = raw as { grants?: unknown; block?: unknown };
     if (typeof r.grants === 'object' && r.grants !== null) {
       for (const [cls, list] of Object.entries(r.grants as Record<string, unknown>)) {
-        if (isActionClass(cls) && Array.isArray(list)) grants[cls] = list.filter(isTs).slice(-2_000);
+        if (isActionClass(cls) && Array.isArray(list)) grants[cls] = list.filter(isTs).slice(-Math.max(2_000, LOCAL_HARD_CAPS[cls].perDay));
       }
     }
     const b = r.block as Partial<LocalBlock> | null | undefined;
