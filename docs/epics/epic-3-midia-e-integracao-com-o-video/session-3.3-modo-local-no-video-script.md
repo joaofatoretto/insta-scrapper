@@ -20,6 +20,7 @@ Sessão no repositório `../video-script` (seguir o CLAUDE.md dele e a regra de 
 ## Detalhes
 ### T1 — Cliente local no fetch.py
 - Sem daemon no ar, erro claro sugerindo `--source apify`.
+- Decisão do usuário (22/12/2026): as duas formas ficam sempre disponíveis, para os metadados e para o download dos vídeos. `local` (insta-scrapper: leitura pelo daemon, `download_media` e exportação) é o padrão; `--source apify` continua fazendo tudo como hoje (atores do Apify e `download.py` pelas URLs do CDN). Nenhum caminho do Apify é removido.
 ### T2 — Paridade
 - Diferenças aceitáveis documentadas.
 ### T3 — Agentes e docs
@@ -41,3 +42,9 @@ Sessão no repositório `../video-script` (seguir o CLAUDE.md dele e a regra de 
 - Os arquivos que a sessão edita (scripts/fetch.py, CLAUDE.md, .claude/agents/vf-scout.md, .claude/skills/viral/SKILL.md, docs/research/run-learnings.md) têm mudanças grandes do usuário ainda não commitadas no video-script (cerca de 1.900 linhas só em scripts/). Uma worktree partiria do HEAD sem elas, e um commit da sessão levaria junto o trabalho do usuário.
 - O Pronto quando (uma run /viral completa) usa a conta real e gasta tokens dos agentes do pipeline.
 - Para começar: o usuário aprova a mudança no pipeline, diz o que fazer com as mudanças não commitadas do video-script (commitar antes, ou editar por cima sem commit) e autoriza a run /viral de validação.
+
+### 2026-12-22 — Claude (coordenador)
+
+#### Decisão do usuário: duas fontes, local como padrão
+- O usuário aprovou o modo local com o Apify mantido como opção: `--source local` (padrão) usa o insta-scrapper para ler e baixar; `--source apify` segue o caminho atual inteiro. Registrado em Detalhes, T1.
+- Ainda em aberto antes de começar: o que fazer com as mudanças não commitadas do video-script e se a run /viral de validação pode usar a conta real.
