@@ -23,7 +23,9 @@ export interface ClassLimits {
 }
 
 /**
- * Orçamentos e pausas padrão do governador, por classe. Leitura (page_view, list_scroll) no nível de um usuário pesado
+ * Orçamentos e pausas padrão do governador, por classe. Leitura (page_view, list_scroll) no ritmo de uma pessoa rápida (decisão
+ * do usuário em 22/12/2026, depois da run /viral da sessão 3.3 bater o teto de 80 page_view/h: os tetos antigos, 80/h e 150/h
+ * com pausas de 8 s e 4 s, eram mais lentos que uma pessoa real). Antes: no nível de um usuário pesado
  * (decisão do usuário em 19/12/2026: 200 posts de vários criadores por dia; 200 posts de um criador ≈ 80 rolagens, uns 6 a 8
  * min). Ações seguem conservadoras. Chamada direta (sessão 2.6): **desligada por padrão** (teto 0; decisão de 19/12/2026, revisão
  * da execução 4): o pedido refeito repete o contador __req e os campos do modelo, um rastro que nenhum navegador deixa, e ela
@@ -31,8 +33,8 @@ export interface ClassLimits {
  * usuário (config.json), começando em poucas por hora e 20 por dia, com pausa mais longa que a de uma pessoa.
  */
 export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLimits>>> = {
-  page_view: { perHour: 80, perDay: 800, pause: pause(8 * S, 3 * S, 30 * S) },
-  list_scroll: { perHour: 150, perDay: 1_500, pause: pause(4 * S, 1.5 * S, 15 * S) },
+  page_view: { perHour: 300, perDay: 3_000, pause: pause(3 * S, 1.2 * S, 12 * S) },
+  list_scroll: { perHour: 900, perDay: 9_000, pause: pause(1.2 * S, 0.4 * S, 5 * S) },
   direct_call: { perHour: 0, perDay: 0, pause: pause(15 * S, 6 * S, 60 * S) },
   follow: { perHour: 8, perDay: 40, ramp: { initial: 10, stepPerDay: 2 }, pause: pause(20 * S, 8 * S, 90 * S) },
   like: { perHour: 15, perDay: 100, ramp: { initial: 20, stepPerDay: 5 }, pause: pause(20 * S, 8 * S, 90 * S) },
@@ -72,8 +74,8 @@ export const BREAKER_DEFAULTS: Readonly<{ baseHours: number; stepHours: number; 
  * aceita teto acima deles. Leitura com folga sobre os padrões (para o config.json poder subir); ações em cerca de 2x.
  */
 export const LOCAL_HARD_CAPS: Readonly<Record<Classes, Readonly<HardCap>>> = {
-  page_view: { perHour: 150, perDay: 1_500 },
-  list_scroll: { perHour: 250, perDay: 2_500 },
+  page_view: { perHour: 450, perDay: 4_500 },
+  list_scroll: { perHour: 1_500, perDay: 15_000 },
   direct_call: { perHour: 40, perDay: 200 },
   follow: { perHour: 16, perDay: 80 },
   like: { perHour: 30, perDay: 200 },

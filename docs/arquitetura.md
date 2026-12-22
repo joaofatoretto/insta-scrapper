@@ -30,12 +30,12 @@ Meta não publica limites; os números são ajustados pelo uso real. **Todos fic
 
 | Classe | Por hora / por dia (padrão) | Teto absoluto | Pausa antes (mediana, mín.–máx.) |
 |---|---|---|---|
-| `page_view` | 80 / 800 | 150 / 1500 | 8 s, 3–30 s |
-| `list_scroll` | 150 / 1500 | 250 / 2500 | 4 s, 1,5–15 s |
+| `page_view` | 300 / 3000 | 450 / 4500 | 3 s, 1,2–12 s |
+| `list_scroll` | 900 / 9000 | 1500 / 15000 | 1,2 s, 0,4–5 s |
 | `direct_call` | 0 / 0 (**desligada por padrão**, decisão de 19/12/2026; ver Chamada direta) | 40 / 200 | 15 s, 6–60 s |
 | `follow`, `like`, `comment`, `dm_new`, `dm_reply` | conservadores, com rampa | ~2x | 20 s a 90 s |
 
-Leitura no nível de um usuário pesado (decisão do usuário em 19/12/2026: 200 posts de vários criadores por dia; 200 posts de um criador ≈ 80 rolagens, uns 6 a 8 min). `page_view` e `direct_call` **somam** contra os tetos de `page_view` (`SHARED_BUDGETS`, sessão 2.6): uma chamada direta conta como uma página aberta, além do teto próprio. Pausa longa: 2% das ações, 15 s a 2 min. Blocos de uso de ~45 min (25–75) com descanso de ~5 min (2–10).
+Leitura no ritmo de uma pessoa rápida (decisão do usuário em 22/12/2026, depois de a run /viral da sessão 3.3 bater o teto antigo de 80 `page_view` por hora; antes, 80/h e 150/h com pausas de 8 s e 4 s). 200 posts de um criador ≈ 80 rolagens. `page_view` e `direct_call` **somam** contra os tetos de `page_view` (`SHARED_BUDGETS`, sessão 2.6): uma chamada direta conta como uma página aberta, além do teto próprio. Pausa longa: 2% das ações, 15 s a 2 min. Blocos de uso de ~45 min (25–75) com descanso de ~5 min (2–10).
 - Classes de ação com teto por hora e por dia: `page_view`, `list_scroll`, `direct_call`, `follow`, `like`, `comment`, `dm_new`, `dm_reply`.
 - DMs novas (a frio): começa em 10/dia, sobe até ~30–40 ao longo de semanas sem bloqueio; sem link na primeira mensagem; sempre personalizada; preferir quem já interagiu com o nicho (comentou ou curtiu).
 - Pausas com distribuição log-normal, pausas longas ocasionais, blocos de uso com intervalos, horário ativo (padrão: o dia inteiro, sem janela, desde 18/12/2026; uma janela é opcional em `config.json`: `"governor": { "activeHours": { "window": { "start": "HH:MM", "end": "HH:MM" } } }`, no fuso local ou em `activeHours.timeZone`).
