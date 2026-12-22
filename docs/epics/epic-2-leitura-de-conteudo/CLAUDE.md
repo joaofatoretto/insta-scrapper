@@ -20,6 +20,7 @@ Perfis, posts, post avulso e busca. Não cobre download de mídia nem público (
 6. [Sessão 2.6 — Chamada direta com segurança](./session-2.6-chamada-direta-com-seguranca.md)
 7. [Sessão 2.7 — Busca digitada para hashtag e palavra-chave](./session-2.7-busca-digitada-para-hashtag-e-palavra.md)
 8. [Sessão 2.8 — Chamada direta sem rastro](./session-2.8-chamada-direta-sem-rastro.md)
+9. [Sessão 2.9 — Leitura mais rápida e orçamentos de leitura maiores](./session-2.9-leitura-mais-rapida-e-orcamentos-de.md)
 
 ## Pronto quando
 - `get_profile`, `list_posts`, `get_post` e `ig_search` funcionam em contas reais dentro do orçamento.
