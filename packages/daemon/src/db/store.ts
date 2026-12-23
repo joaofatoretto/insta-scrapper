@@ -1174,7 +1174,7 @@ export class Store {
    * banco. afterSeq pagina (só os que apareceram depois); limit até 1000.
    */
   jobPosts(jobId: string, opts: { limit?: number; afterSeq?: number } = {}): JobPostRow[] {
-    const limit = Math.max(1, Math.min(1_000, Math.floor(opts.limit ?? 100)));
+    const limit = Math.max(1, Math.min(2_000, Math.floor(opts.limit ?? 100))); // acima de POSTS_MAX_LIMIT: o resultado inteiro de um job
     return this.#all<JobPostRow>(
       `SELECT p.*, j.seq AS seq FROM (
          SELECT MIN(seq) AS seq, ref_id FROM job_items WHERE job_id = ? AND kind = 'post' GROUP BY ref_id HAVING MIN(seq) > ?

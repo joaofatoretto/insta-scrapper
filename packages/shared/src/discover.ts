@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { COMPACT, JOB_ID_PATTERN, jobViewSchema } from './jobs';
 import { SIMILAR_MAX_ACCOUNTS, SIMILAR_MAX_PROFILES } from './limits';
-import { LIST_POSTS_FIELDS, POSTS_MAX_LIMIT } from './posts';
+import { LIST_POSTS_FIELDS } from './posts';
 import type { ListPostsField } from './posts';
 
 // Contas parecidas ------------------------------------------------------------------------------------------------------
@@ -105,7 +105,7 @@ export const MCP_SIMILAR_TOOL_INPUT = {
 // Marcações -------------------------------------------------------------------------------------------------------------
 /** get_tagged sem limit (12 por página). */
 export const TAGGED_DEFAULT_LIMIT = 30;
-export const TAGGED_MAX_LIMIT = POSTS_MAX_LIMIT;
+export const TAGGED_MAX_LIMIT = 200;
 /** Job terminado há menos que isto responde get_tagged sem tocar no Instagram (a não ser com refresh). */
 export const TAGGED_CACHE_MAX_AGE_MS = 6 * 3_600_000;
 /** fields de get_tagged: os de list_posts, sem pinned (o fixado é do dono do post, não da aba de marcados). */

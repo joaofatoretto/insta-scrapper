@@ -348,6 +348,29 @@ describe('job posts', () => {
     expect(navs(tab)).toEqual(['/' + OWNER_HANDLE + '/', '/' + OWNER_HANDLE + '/']);
   });
 
+  it('perfil inteiro: 1.300 posts num job só; pausa no meio, retoma pelo cursor sem contar duas vezes, e posts_list acha o último', async () => {
+    const pages = Math.ceil(1_300 / 12);
+    const tab = new FakeIgTab({
+      grid: Array.from({ length: pages }, (_, i) => timelineBody(grid(range(i * 12 + 1, Math.min((i + 1) * 12, 1_300))), i < pages - 1)),
+    });
+    tab.beforeScroll = (n) => {
+      if (n === 60) tab.scrollHidden = true;
+    };
+    const s = setup(tab);
+    const job = startPosts(s.q, { kind: 'posts', limit: 1_500, maxScrolls: POSTS_MAX_SCROLLS });
+    await until(statusIs(s.q, job.id, 'paused'), 'pausa');
+    const before = resultMarks(s.q.get(job.id)!.cursor)!.size;
+    expect(before).toBeGreaterThan(200);
+    expect(before).toBeLessThan(1_300);
+    tab.beforeScroll = null;
+    tab.scrollHidden = false;
+    expect(s.q.resume(job.id).ok).toBe(true);
+    const done = await finished(s, job);
+    expect(done.summary).toMatchObject({ limit: 1_500, collected: 1_300, stop: 'end', items: { posts: 1_300 } });
+    expect(resultMarks(done.cursor)!.size).toBe(1_300);
+    expect(s.store.jobPosts(job.id, { limit: 2_000 }).map((p) => p.id)).toEqual(range(1, 1_300).map(postId));
+  });
+
   it('página recarregada no meio de uma rolagem: o passo seguinte abre a aba de novo', async () => {
     const tab = new FakeIgTab({
       grid: [timelineBody(grid(range(1, 12)), true), timelineBody(grid(range(13, 20)), false)],
@@ -392,11 +415,11 @@ describe('job posts', () => {
     expect(s3.store.profileLookups([OWNER_HANDLE])[0]).toMatchObject({ code: ErrorCode.PRIVATE, user_id: OWNER_ID });
   });
 
-  it('params: handle válido em minúsculas, kind, limit 1..200, since, skipPinned, maxScrolls 1..400; extras recusados', () => {
+  it('params: handle válido em minúsculas, kind, limit 1..1500, since, skipPinned, maxScrolls 1..400; extras recusados', () => {
     const s = setup(new FakeIgTab());
     for (const bad of [
       { handle: '@conta', kind: 'all', limit: 1 }, { handle: 'explore', kind: 'all', limit: 1 }, { handle: 'conta', kind: 'stories', limit: 1 },
-      { handle: 'conta', kind: 'all', limit: 0 }, { handle: 'conta', kind: 'all', limit: 201 }, { handle: 'conta', kind: 'all', limit: 1.5 },
+      { handle: 'conta', kind: 'all', limit: 0 }, { handle: 'conta', kind: 'all', limit: 1_501 }, { handle: 'conta', kind: 'all', limit: 1.5 },
       { handle: 'conta', kind: 'all', limit: 1, since: -1 }, { handle: 'conta', kind: 'all', limit: 1, maxScrolls: 401 },
       { handle: 'conta', kind: 'all', limit: 1, skipPinned: 'sim' }, { handle: 'conta', kind: 'all', limit: 1, extra: 1 }, { kind: 'all', limit: 1 },
     ]) {

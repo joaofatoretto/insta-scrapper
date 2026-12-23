@@ -7,8 +7,11 @@ import { COMPACT, JOB_ID_PATTERN, jobViewSchema } from './jobs';
 /** O que listar: reels (aba Reels), posts (a grade inteira: reels, carrosséis e imagens) ou all (a grade, com as views da aba Reels). */
 export const POSTS_KINDS = ['reels', 'posts', 'all'] as const;
 export type PostsKind = (typeof POSTS_KINDS)[number];
-/** Posts por job (limit). */
-export const POSTS_MAX_LIMIT = 200;
+/**
+ * Posts por job (limit). 1.500 (antes 200) para ler o perfil inteiro de um criador num job só (estudo de criador do video-script);
+ * é só o tamanho do job: o ritmo continua no governador, e exportar e baixar seguem em lotes de 200 (VIDEO_SCRIPT_MAX_POSTS, DOWNLOAD_MAX_POSTS).
+ */
+export const POSTS_MAX_LIMIT = 1_500;
 /** list_posts sem limit. Cabe em poucas telas: 12 na grade, 12 + 5 por rolagem na aba Reels. */
 export const POSTS_DEFAULT_LIMIT = 30;
 /** Teto de rolagens (scroll) de um job, somando os estágios. */
