@@ -2,7 +2,8 @@
 // na biblioteca do video-script, pelo método video_script_export do daemon no ar (o token de ~/.config/insta/token). Saída
 // padrão: um resumo curto (só números, ids e códigos); --json: o resultado JSON do daemon no stdout (para o fetch.py do
 // video-script, sessão 3.3). "retention" (sessão 5.1) mostra quantos leads frios sairiam, e com --apply os apaga (leads_retention).
-// "export-leads" (sessão 5.2) grava uma lista de leads em CSV (leads_export).
+// "export-leads" (sessão 5.2) grava uma lista de leads em CSV (leads_export). "approve" e "resolve" (sessão 6.1) são as decisões do usuário sobre
+// uma mensagem a enviar, só num terminal (outbound/cli.ts).
 // Daemon fora do ar ou erro do daemon = mensagem no stderr e código 1; argumentos inválidos = uso e 2.
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -13,6 +14,8 @@ import {
 } from '@insta/shared';
 import type { LeadsExportParams, LeadsRetentionResult, VideoScriptExportParams, VideoScriptExportResult } from '@insta/shared';
 import { readToken, resolveConfigDir, resolvePort } from '@insta/shared/node';
+import { createInterface } from 'node:readline/promises';
+import { MESSAGE_USAGE, runMessageCli } from './outbound/cli';
 import { httpRpc } from './rpc-client';
 import type { Rpc } from './rpc-client';
 
@@ -47,6 +50,8 @@ export const USAGE = [
   '',
   'Grava uma lista de leads em CSV, numa pasta que já existe e fora de qualquer repositório git. --status (' + LEAD_STATUSES.join(', ') + ')',
   'e --tag exportam só parte da lista: repetidos, um dos status e todas as etiquetas. Um arquivo que já existe só é substituído com --overwrite.',
+  '',
+  ...MESSAGE_USAGE,
 ].join('\n');
 
 /** O relatório da retenção: só contagens. */
@@ -56,6 +61,7 @@ export function describeRetention(r: LeadsRetentionResult): string[] {
     (r.applied ? 'apagados: ' : 'prévia, nada foi apagado: ') + r.leads + ' leads frios (sem atividade há mais de ' + r.days + ' dias)' + (statuses === '' ? '' : ': ' + statuses),
     'perfis: ' + r.profiles.deleted + ' apagados, ' + r.profiles.kept + ' mantidos (criadores que outras leituras usam); com eles, ' + r.posts + ' posts, ' + r.comments + ' comentários e ' +
       r.relations + ' relações',
+    'mensagens a eles: ' + r.messages + ' (das enviadas fica só que foram, sem o texto)',
     'listas salvas de filtros: ' + r.peopleLists,
     'leads que ficam: ' + r.remaining,
     ...(r.applied || (r.leads === 0 && r.peopleLists === 0) ? [] : ['Para apagar: pnpm -s insta retention --apply']),
@@ -91,6 +97,9 @@ export function parseExportLeadsArgs(args: readonly string[], cwd: string): Lead
 export interface InstaCliIo {
   out(line: string): void;
   err(line: string): void;
+  /** Só approve e resolve: há um terminal, e a pergunta. */
+  tty?: boolean;
+  ask?(question: string): Promise<string>;
 }
 
 type Parsed = { ok: true; params: VideoScriptExportParams; json: boolean } | { ok: false; reason: string };
@@ -179,7 +188,7 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     io.out(USAGE);
     return 0;
   }
-  if (cmd !== 'export' && cmd !== 'retention' && cmd !== 'export-leads') {
+  if (cmd !== 'export' && cmd !== 'retention' && cmd !== 'export-leads' && cmd !== 'approve' && cmd !== 'resolve') {
     if (cmd !== undefined) io.err('insta: comando desconhecido: ' + cmd);
     io.err(USAGE);
     return 2;
@@ -196,6 +205,9 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     if (!token) throw new Error('Token não encontrado (rode pnpm daemon uma vez para criá-lo).');
     return httpRpc(resolvePort(env), token, timeoutMs);
   };
+  if (cmd === 'approve' || cmd === 'resolve') {
+    return runMessageCli(cmd, argv.slice(1), { out: io.out, err: io.err, tty: io.tty === true && io.ask !== undefined, ask: async (q) => io.ask!(q) }, () => connect(40_000));
+  }
   if (cmd === 'retention') return retention(argv.slice(1), io, connect);
   // O pnpm roda o script na raiz do projeto: INIT_CWD é a pasta de quem chamou.
   if (cmd === 'export-leads') return exportLeads(argv.slice(1), io, connect, (deps.env ?? process.env).INIT_CWD ?? process.cwd());
@@ -273,6 +285,18 @@ if (entry) {
     isMain = false;
   }
   if (isMain) {
-    process.exitCode = await runInstaCli(process.argv.slice(2), { out: (l) => console.log(l), err: (l) => console.error(l) });
+    process.exitCode = await runInstaCli(process.argv.slice(2), {
+      out: (l) => console.log(l),
+      err: (l) => console.error(l),
+      tty: process.stdin.isTTY === true && process.stdout.isTTY === true,
+      async ask(q) {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          return await rl.question(q);
+        } finally {
+          rl.close();
+        }
+      },
+    });
   }
 }

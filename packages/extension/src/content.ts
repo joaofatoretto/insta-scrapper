@@ -7,7 +7,8 @@
 // de resultados com um gesto (clique na sugestão dos resultados do texto exato ou Enter na caixa; search-open-page.ts) e, desde a
 // sessão 4.1, rola a lista de comentários de um post e abre as respostas de um comentário (replies-page.ts) e, desde a 4.2, abre
 // a lista de quem curtiu o post (likes-page.ts) e, desde a 4.3, a de seguidores ou de seguindo de um perfil (connections-page.ts).
-// Nenhuma outra ação na página.
+// Desde a sessão 6.1, escreve e age (act-page.ts): abre uma conversa, digita e envia o que está na caixa, segue e curte. Nenhuma outra
+// ação na página.
 // Sessão 1.6: uma vez por carga, põe no buffer o JSON embutido no HTML (kind 'embedded') e lê a conta ativa a cada
 // CONTENT_STATUS (cookie ds_user_id, link Perfil e o último data.viewer desta página). Id e handle nunca vão para log.
 // Sessão 2.6: repassa DIRECT_STATUS e DIRECT_GO ao hook do main world (chamada direta: a página refaz um pedido que ela mesma
@@ -19,7 +20,8 @@ import { DirectClient, answerDirect } from './content-direct';
 import { answerNet } from './content-net';
 import { navigationEntryUrl, startEmbeddedRead } from './embedded-page';
 import { createBlockWatch, startPageWatch } from './block-watch';
-import { CONNECTIONS_GO, CONTENT_STATUS, HELLO, LIKES_GO, NAV_GO, REPLIES_GO, SCROLL_GO, SEARCH_OPEN_GO, SEARCH_TYPE_GO } from './messages';
+import { createActor, domActPage, parseActRequest } from './act-page';
+import { ACT_GO, CONNECTIONS_GO, CONTENT_STATUS, HELLO, LIKES_GO, NAV_GO, REPLIES_GO, SCROLL_GO, SEARCH_OPEN_GO, SEARCH_TYPE_GO } from './messages';
 import { createConnectionsOpener, domConnectionsPage, parseConnectionsRequest } from './connections-page';
 import { createLikesOpener, domLikesPage, parseLikesRequest } from './likes-page';
 import { createNavigator, domNavigatePage, parseNavigateRequest } from './navigate-page';
@@ -89,6 +91,8 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
   const openLikes = createLikesOpener(domLikesPage(window));
   // Abrir a lista de seguidores ou de seguindo do perfil (sessão 4.3): um pedido por vez nesta aba.
   const openConnections = createConnectionsOpener(domConnectionsPage(window));
+  // Conversa, caixa, enviar, seguir e curtir (sessão 6.1): um gesto por vez nesta aba.
+  const act = createActor(domActPage(window, () => buffer.lastSeq));
   // Uma digitação na busca por vez nesta aba (a segunda responde BUSY sem agir).
   const searchType = createSearchTyper(domSearchPage(window));
   // Da caixa à página de resultados (sessão 2.7): um pedido por vez nesta aba (o segundo responde BUSY sem agir).
@@ -156,6 +160,18 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
         return false;
       }
       void openConnections(req).then(
+        (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
+        () => sendResponse({ error: 'INTERNAL' }),
+      );
+      return true;
+    }
+    if (type === ACT_GO) {
+      const req = parseActRequest(message);
+      if (!req) {
+        sendResponse({ error: 'BAD_REQUEST' });
+        return false;
+      }
+      void act(req).then(
         (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
         () => sendResponse({ error: 'INTERNAL' }),
       );

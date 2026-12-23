@@ -69,6 +69,8 @@ export const leadsRetentionResultSchema = z.object({
   posts: count,
   comments: count,
   relations: count,
+  /** Mensagens a eles (sessão 6.1): apagadas, ou, das enviadas, só o texto e o handle. */
+  messages: count,
   /** Listas salvas por filter_users, mais velhas que o prazo. */
   peopleLists: count,
   /** Leads que ficam. */

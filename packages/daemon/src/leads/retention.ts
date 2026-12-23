@@ -2,11 +2,14 @@
 //
 // Frio = o status de agora não é respondeu nem convertido (quem respondeu e depois foi descartado também esfria), sem atividade no lead há
 // mais de N dias (origem, lista, etiqueta, nota, status), sem nenhuma leitura da pessoa nesse prazo (users.updated_at), fora das listas salvas
-// por filter_users nesse prazo e fora da fila de leitura de um job que ainda não terminou. Então só some o que tem mais de N dias: nenhum
+// por filter_users nesse prazo, fora da fila de leitura de um job que ainda não terminou, e sem mensagem aprovada ou com o envio sem resposta
+// certa (sessão 6.1). Então só some o que tem mais de N dias: nenhum
 // resultado recente perde gente.
 // O que sai: o lead (origens, listas, etiquetas, notas, histórico), o perfil, os posts que o perfil trouxe, os comentários da pessoa, as
 // relações, e as linhas dela nos resultados dos jobs (banco e arquivos). O que fica:
 //   - suppressions: quem não pode receber DM continua sem poder (só id, motivo e data);
+//   - messages (sessão 6.1): das que foram enviadas, o id da pessoa, as datas e o hash do texto (sem o texto nem o handle), para ninguém receber a
+//     mesma mensagem duas vezes; as outras saem inteiras;
 //   - lead_past_contacts: quem já foi contatado (só id, até onde e se estava descartado), para não voltar como novo;
 //   - o perfil e os dados de quem também é um criador que outra leitura usa (creatorsAmong): desses sai só o lead;
 //   - ids numéricos soltos (cursores de jobs, coautores), e o que outras pessoas escreveram (uma menção numa legenda ou num comentário) ou já
@@ -87,8 +90,10 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
       `SELECT l.user_id AS id, l.status AS status FROM leads l JOIN users u ON u.id = l.user_id
        WHERE l.status IN (SELECT value FROM json_each(?)) AND l.updated_at < ? AND u.updated_at < ?
          AND NOT EXISTS (SELECT 1 FROM people_list_items i WHERE i.user_id = l.user_id)
+         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = l.user_id AND m.status IN ('approved', 'sending', 'uncertain'))
          AND (u.username IS NULL OR lower(u.username) NOT IN (
            SELECT h.value FROM jobs j, json_each(j.params, '$.handles') h WHERE j.type = 'profile' AND j.status NOT IN ${FINISHED}
+           UNION SELECT json_extract(j.params, '$.handle') FROM jobs j WHERE j.type = 'engage' AND j.status NOT IN ${FINISHED} AND json_extract(j.params, '$.handle') IS NOT NULL
            UNION SELECT h.value FROM jobs j, json_each(j.cursor, '$.queue') h WHERE j.type = 'similar' AND j.status NOT IN ${FINISHED} AND j.cursor IS NOT NULL))`,
       JSON.stringify(LEAD_COLD_STATUSES), cutoff, cutoff,
     );
@@ -99,12 +104,18 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
       if (reached !== null) run('INSERT OR REPLACE INTO lead_past_contacts (user_id, status, discarded, at) VALUES (?, ?, ?, ?)', l.id, reached, l.status === 'descartado' ? 1 : 0, now);
       run('DELETE FROM leads WHERE user_id = ?', l.id);
     }
+    // De todo lead frio (também do que fica como criador: a conversa com ele era do CRM), e as mais velhas que o prazo a quem não é lead.
+    const old = `(user_id IN (SELECT value FROM json_each(?)) OR (updated_at < ? AND (user_id IS NULL OR user_id NOT IN (SELECT user_id FROM leads))))`;
+    const whose = [JSON.stringify(cold.map((l) => l.id)), cutoff] as const;
+    const messages = run(`DELETE FROM messages WHERE status IN ('draft', 'failed', 'cancelled') AND ${old}`, ...whose) +
+      run(`UPDATE messages SET text = NULL, handle = NULL WHERE status = 'sent' AND text IS NOT NULL AND ${old}`, ...whose);
+    run('UPDATE message_approvals SET text = NULL WHERE message_id IN (SELECT id FROM messages WHERE text IS NULL)');
     const creators = creatorsAmong(store, cold.map((l) => l.id));
     const gone = new Set(cold.map((l) => l.id).filter((id) => !creators.has(id)));
     run('INSERT INTO temp.purged (id) SELECT value FROM json_each(?)', JSON.stringify([...gone]));
     const erased = gone.size === 0 ? { posts: 0, comments: 0, relations: 0 } : erasePeople(gone);
     return {
-      applied: apply, days, cutoff, leads: cold.length, byStatus, profiles: { deleted: gone.size, kept: creators.size }, ...erased, peopleLists,
+      applied: apply, days, cutoff, leads: cold.length, byStatus, profiles: { deleted: gone.size, kept: creators.size }, ...erased, messages, peopleLists,
       remaining: all<{ n: number }>('SELECT COUNT(*) AS n FROM leads')[0]!.n,
     };
   };
@@ -143,6 +154,7 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
         if (kept.length !== list.length) run(`UPDATE jobs SET ${column} = ? WHERE id = ?`, JSON.stringify({ ...o, [field]: kept }), j.id);
       }
     }
+    run(`UPDATE jobs SET params = json_remove(params, '$.handle') WHERE type = 'engage' AND status IN ${FINISHED} AND json_extract(params, '$.handle') IN (SELECT value FROM json_each(?))`, JSON.stringify([...handles]));
     run('DELETE FROM users WHERE id IN (SELECT id FROM temp.purged)');
     return { posts, comments, relations };
   };
@@ -169,7 +181,8 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
 /**
  * Destas pessoas, as que também são criadores que outra leitura usa: a conta do próprio usuário, o alvo de um job (list_posts, audiência,
  * seguidores, parecidas...), ou o dono de um post que um job, uma busca, get_post ou um download trouxe. Os posts que vieram só com a
- * leitura do perfil (get_profile, enrich_users, os perfis que similar_accounts abre) não contam. O alvo de um job vale pelo id do cursor e pelo
+ * leitura do perfil (get_profile, enrich_users, os perfis que similar_accounts abre) não contam, nem o alvo de um engage ou de uma mensagem
+ * (sessão 6.1): aquecer um lead não o torna criador. O alvo de um job vale pelo id do cursor e pelo
  * handle pedido: o criador pode ter trocado de handle depois.
  */
 function creatorsAmong(store: Store, ids: readonly string[]): Set<string> {
@@ -179,13 +192,13 @@ function creatorsAmong(store: Store, ids: readonly string[]): Set<string> {
       `SELECT value AS id FROM json_each(?) WHERE value IN (
          SELECT id FROM accounts
          UNION SELECT p.owner_id FROM job_items i JOIN jobs j ON j.id = i.job_id JOIN posts p ON p.id = i.ref_id
-           WHERE i.kind = 'post' AND j.type NOT IN ('profile', 'similar') AND p.owner_id IS NOT NULL
+           WHERE i.kind = 'post' AND j.type NOT IN ('profile', 'similar', 'engage', 'outbound') AND p.owner_id IS NOT NULL
          UNION SELECT json_extract(cursor, '$.userId') FROM jobs WHERE cursor IS NOT NULL AND json_extract(cursor, '$.userId') IS NOT NULL
          UNION SELECT json_extract(cursor, '$.rootId') FROM jobs WHERE cursor IS NOT NULL AND json_extract(cursor, '$.rootId') IS NOT NULL
          UNION SELECT p.owner_id FROM post_lookups l JOIN posts p ON p.id = l.post_id WHERE p.owner_id IS NOT NULL
          UNION SELECT p.owner_id FROM search_results s JOIN posts p ON p.id = s.post_id WHERE p.owner_id IS NOT NULL
-         UNION SELECT u.id FROM jobs j JOIN users u ON u.username = json_extract(j.params, '$.handle')
-         UNION SELECT l.user_id FROM jobs j JOIN profile_lookups l ON l.handle = json_extract(j.params, '$.handle') WHERE l.user_id IS NOT NULL
+         UNION SELECT u.id FROM jobs j JOIN users u ON u.username = json_extract(j.params, '$.handle') WHERE j.type <> 'engage'
+         UNION SELECT l.user_id FROM jobs j JOIN profile_lookups l ON l.handle = json_extract(j.params, '$.handle') WHERE l.user_id IS NOT NULL AND j.type <> 'engage'
          UNION SELECT t.value FROM jobs j, json_tree(j.cursor) t WHERE j.type = 'download' AND j.cursor IS NOT NULL AND t.key = 'owner' AND t.value IS NOT NULL
        )`,
     )

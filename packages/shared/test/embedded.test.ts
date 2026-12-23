@@ -178,7 +178,9 @@ describe('conta ativa: data.viewer (ig/viewer)', () => {
     expect(viewerIdOfBody(body({ pk: '42' }))).toBe('42');
     expect(viewerIdOfBody(body({ id: 42, pk: '42' }))).toBe('42');
     expect(viewerIdOfBody(body({ id: '41', pk: '42' }))).toBeNull();
-    expect(viewerIdOfBody(body({ id: 'abc' }))).toBeNull();
+    // Só o id, sem pk: é outro número da mesma conta (PolarisViewerSettingsQuery, ao abrir uma conversa), não o do cookie.
+    expect(viewerIdOfBody(body({ id: '70000000000000001' }))).toBeNull();
+    expect(viewerIdOfBody(body({ pk: 'abc' }))).toBeNull();
     expect(viewerIdOfBody(body({ id: -1 }))).toBeNull();
     expect(viewerIdOfBody(body({ id: 1.5 }))).toBeNull();
     expect(viewerIdOfBody(body({ id: 2 ** 60 }))).toBeNull();
@@ -190,10 +192,10 @@ describe('conta ativa: data.viewer (ig/viewer)', () => {
     expect(viewerIdOfBody('{"data":{"x":{"can_viewer_reshare":true}}}')).toBeNull();
     expect(parse).not.toHaveBeenCalled();
     parse.mockRestore();
-    const big = JSON.stringify({ data: { viewer: { user: { id: '7' } }, pad: 'x'.repeat(VIEWER_SCAN_MAX_CHARS) } });
+    const big = JSON.stringify({ data: { viewer: { user: { pk: '7' } }, pad: 'x'.repeat(VIEWER_SCAN_MAX_CHARS) } });
     expect(viewerIdOfBody(big)).toBeNull();
     expect(viewerIdOfBody('{"data":{"viewer":')).toBeNull();
-    const parts = '{"data":{"outra":1}}\n{"data":{"viewer":{"user":{"id":"8"}}}}\n';
+    const parts = '{"data":{"outra":1}}\n{"data":{"viewer":{"user":{"pk":"8"}}}}\n';
     expect(viewerIdOfBody(parts)).toBe('8');
     for (const bad of [null, 1, {}, undefined]) expect(viewerIdOfBody(bad)).toBeNull();
     // viewer aninhado (não em data.viewer) não conta.

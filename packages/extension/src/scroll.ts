@@ -6,7 +6,7 @@ import {
   connectionsOpenParamsSchema, likesOpenParamsSchema, repliesOpenParamsSchema, scrollClassOf, scrollParamsSchema,
 } from '@insta/shared';
 import type { ActionClass, BlockCode, BlockSource, ConnectionsOpenResult, LikesOpenResult, RepliesOpenResult, ScrollResult, ScrollTarget } from '@insta/shared';
-import type { LocalGuard } from './local-guard';
+import type { GuardDecision, LocalGuard } from './local-guard';
 import { CONNECTIONS_GO, LIKES_GO, REPLIES_GO, SCROLL_GO } from './messages';
 import { openPostOf } from './selectors';
 import { IG_STATUS_BUDGET_MS, frontmost, selectIgTab, withTimeout } from './tabs';
@@ -83,10 +83,10 @@ const LIST_OF: Partial<Record<ScrollTarget, 'comments' | 'likers' | 'followers' 
   post_comments: 'comments', post_likers: 'likers', profile_followers: 'followers', profile_following: 'following',
 };
 
-/** Um gesto numa lista da aba (rolar, abrir respostas): o que muda entre os métodos. */
-interface ListGesture<A> {
-  /** A classe que a guarda local conta. */
-  cls: Extract<ActionClass, 'list_scroll' | 'connections_scroll'>;
+/** Um gesto na página da aba (rolar uma lista, abrir respostas, e desde a sessão 6.1 escrever, enviar, seguir e curtir): o que muda entre os métodos. */
+export interface ListGesture<A> {
+  /** A classe que a guarda local conta; null = nenhuma (o gesto não muda nada na conta), mas um bloqueio local ainda o impede. */
+  cls: ActionClass | null;
   timeoutMs: number;
   /** A aba está na página em que o gesto vale. */
   onPage(url: string | undefined): boolean;
@@ -99,11 +99,17 @@ interface ListGesture<A> {
   parse(raw: unknown): A | null;
 }
 
+/** Sem classe para contar, a guarda ainda diz se a extensão está bloqueada. */
+async function blockedOnly(guard: LocalGuard): Promise<GuardDecision> {
+  const b = await guard.current();
+  return b === null ? { ok: true } : { ok: false, code: 'BLOCKED', retryAt: b.until, message: 'Bloqueio local da extensão (' + b.code + ') até ' + new Date(b.until).toISOString() + ': nenhuma ação até lá.' };
+}
+
 /**
  * Escolhe a aba, recusa num desafio, deslogada ou noutra página, conta o gesto na guarda local, manda o pedido ao content
  * script e confere o desafio de novo. Um gesto por vez por aba.
  */
-async function listGesture<A extends { visible: boolean }>(
+export async function listGesture<A extends { visible: boolean }>(
   api: BrowserApi, g: ListGesture<A>, opts: ScrollTabOptions,
 ): Promise<{ ok: true; answer: A; visible: boolean; ms: number } | ScrollFailure> {
   const now = opts.now ?? Date.now;
@@ -118,17 +124,17 @@ async function listGesture<A extends { visible: boolean }>(
     opts.onSignal?.('CHALLENGE_URL', 'url');
     return fail(ErrorCode.BLOCKED, 'A aba está num desafio de segurança do Instagram: disjuntor aberto, nenhuma ação até o prazo.');
   }
-  if (!sel.status.loggedIn) return fail(ErrorCode.NOT_LOGGED_IN, 'A aba do Instagram está deslogada; nada foi rolado.');
+  if (!sel.status.loggedIn) return fail(ErrorCode.NOT_LOGGED_IN, 'A aba do Instagram está deslogada; nada foi feito.');
   // Página errada (um post aberto, outra aba do perfil, outra rota): não rola nem conta na guarda; quem pediu abre a lista de novo.
   if (!g.onPage(sel.tab.tab.url)) return fail(ErrorCode.WRONG_PAGE, g.wrongPage);
-  if (busyTabs.has(tabId)) return fail(ErrorCode.BUSY, 'Já há uma rolagem em andamento nesta aba.');
+  if (busyTabs.has(tabId)) return fail(ErrorCode.BUSY, 'Já há um gesto em andamento nesta aba.');
   busyTabs.add(tabId);
   try {
     // Rede de segurança: mesmo que o daemon erre, a extensão não passa do teto absoluto nem rola com o bloqueio local ligado.
     if (opts.guard) {
       let d;
       try {
-        d = await opts.guard.acquire(g.cls);
+        d = g.cls !== null ? await opts.guard.acquire(g.cls) : await blockedOnly(opts.guard);
       } catch {
         return fail(ErrorCode.INTERNAL, 'A guarda local da extensão não respondeu; nada foi feito.');
       }
@@ -148,7 +154,7 @@ async function listGesture<A extends { visible: boolean }>(
     }
     const refusal = typeof raw === 'object' && raw !== null ? (raw as { error?: unknown }).error : undefined;
     if (refusal === 'TIMEOUT') return timeout();
-    if (refusal === 'BUSY') return fail(ErrorCode.BUSY, 'Já há uma rolagem em andamento nesta aba.');
+    if (refusal === 'BUSY') return fail(ErrorCode.BUSY, 'Já há um gesto em andamento nesta aba.');
     const refused = typeof refusal === 'string' && Object.hasOwn(g.refusals, refusal) ? g.refusals[refusal] : undefined;
     if (refused !== undefined) return fail(refused.code, refused.message);
     const ans = g.parse(raw);

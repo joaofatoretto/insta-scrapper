@@ -9,7 +9,7 @@ export const ENDPOINT_WORDS: readonly string[] = [
   'media', 'comments', 'child_comments', 'comment_likers', 'likers', 'usertags', 'tagged',
   'friendships', 'followers', 'following', 'show', 'show_many', 'chaining', 'discover',
   'clips', 'reels', 'highlights', 'highlights_tray', 'stories', 'story',
-  'direct_v2', 'inbox', 'pending_inbox', 'threads', 'items',
+  'direct_v2', 'inbox', 'pending_inbox', 'threads', 'items', 'create_group_thread',
   'accounts', 'edit', 'current_user', 'news', 'notifications', 'activity', 'saved', 'collections', 'explore',
   // Sessão 1.3 (sondagem): /api/v1/web/fxcal/ig_sso_users/ (contas do aparelho) e /api/v1/discover/topical_explore/.
   'fxcal', 'ig_sso_users', 'topical_explore',

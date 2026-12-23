@@ -73,6 +73,23 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.CONNECTIONS_DAY_LIMIT]:
     'O teto diário das listas de seguidores e seguindo (pessoas ou gestos, as duas listas juntas) acabou: são as que o Instagram mais vigia. O que já foi lido está ' +
     'guardado. Não contorne o teto; ig_limits mostra o uso.',
+  [ErrorCode.CANNOT_MESSAGE]: 'A pessoa não recebe mensagens desta conta (sem o botão, sem onde escrever, ou o Instagram diz que não dá para alcançá-la). Não insista.',
+  [ErrorCode.REQUEST_PENDING]:
+    'Há uma solicitação de mensagem à espera: a pessoa precisa aceitar a da conta, ou é ela quem mandou uma e só o usuário decide se aceita. Nada mais sai para ela até lá.',
+  [ErrorCode.SUPPRESSED]: 'A pessoa pediu para parar, recusou, bloqueou ou já é cliente: nunca recebe. Não tente por outro caminho.',
+  [ErrorCode.NOT_APPROVED]: 'Só o usuário aprova, num terminal: pnpm -s insta approve <id>. Um texto editado pede outra aprovação.',
+  [ErrorCode.WRONG_PERSON]: 'O handle agora é de outra pessoa: leia o perfil de novo (get_profile com refresh: true) e escreva outra mensagem para quem for o certo.',
+  [ErrorCode.BOX_NOT_EMPTY]: 'A caixa já tem um texto que não é este (um rascunho do usuário?): peça a ele para enviar ou apagar, e tente de novo.',
+  [ErrorCode.BOX_MISMATCH]: 'O texto da caixa não ficou igual ao pedido (alguém mexeu nela, ou o Instagram trocou algo, como ":)" por um emoji): nada foi enviado. Confira a aba.',
+  [ErrorCode.NO_CONTROL]:
+    'A página não mostra o controle na forma conhecida, e nada foi clicado: numa DM, a pessoa pode não receber mensagens desta conta; senão a página demorou, ou a interface do Instagram ' +
+    'mudou (docs/dom-map.md). Confira na aba.',
+  [ErrorCode.SEND_REFUSED]: 'O Instagram respondeu que não enviou. Não insista: veja a conversa na aba e ig_status.',
+  [ErrorCode.SEND_UNCERTAIN]:
+    'A mensagem pode ter ido. Nunca mande de novo, nem outra igual: peça ao usuário para olhar a conversa e rodar pnpm -s insta resolve <id>. Até lá nada mais sai para essa pessoa.',
+  [ErrorCode.DUPLICATE_MESSAGE]: 'Esta pessoa (ou este post) já recebeu este mesmo texto: ninguém recebe a mesma mensagem duas vezes.',
+  [ErrorCode.WRONG_STATUS]: 'Veja o estado da mensagem antes de qualquer outra coisa: se ela já foi enviada, não escreva outra; só uma que falhou ou foi cancelada pede uma mensagem nova, se o usuário quiser.',
+  [ErrorCode.NOT_CHANGED]: 'O clique não mudou o botão, ou o Instagram não o aceitou: confira na aba antes de repetir.',
   [ErrorCode.POST_UNAVAILABLE]:
     'O post abriu sem os dados e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ' +
     'ou outro motivo): tente de novo mais tarde (get_post lê outra vez) ou confira na aba do Instagram.',

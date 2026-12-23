@@ -11,7 +11,7 @@
 
 import { detectBlockInPath } from '@insta/shared/block';
 import { CONNECTION_KINDS, IG_HANDLE_PATTERN, SEARCH_TARGET_ROLES } from '@insta/shared/constants';
-import type { ConnectionKind, SearchLinkClass, SearchOpenAt, SearchTargetRole } from '@insta/shared/constants';
+import type { ConnectionKind, SearchLinkClass, SearchOpenAt, SearchTargetRole, ThreadState } from '@insta/shared/constants';
 import { pageRouteOf } from '@insta/shared/navigation';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -91,7 +91,13 @@ export const LABELS = {
   unread: L(['Não lido'], ['Unread']),
   // conversa
   threadInfo: L(['Informações da conversa'], ['Conversation information', 'Chat info']),
-  threadSend: L([], ['Enviar', 'Send']),
+  threadSend: L(['Enviar'], ['Send']),
+  /** aria-label do link com a foto e o nome no topo de uma conversa ({handle}): diz de quem ela é. */
+  threadProfile: L(['Abrir a página de perfil de {handle}'], ['Open the profile page of {handle}']),
+  /** A conta está impedida de mandar mensagens. O texto é o do próprio código do Instagram (2026-12-23); na tela, nunca visto. */
+  threadRestricted: L([], ['Você não pode enviar mensagens no momento', "You can't send messages right now", "You can't send messages for now"]),
+  /** A conversa em que o Instagram espera a pessoa aceitar o convite (nunca vista). */
+  threadLimited: L([], ['Convite enviado', 'Solicitação enviada', 'Aguardando aprovação', 'Invite sent', 'Request sent']),
   // diálogo Nova mensagem
   newMessageConfirm: L(['Conversa'], ['Chat']),
   close: L(['Fechar'], ['Close']),
@@ -108,6 +114,8 @@ export const LABELS = {
   follow: L(['Seguir'], ['Follow']),
   following: L(['Seguindo'], ['Following']),
   requested: L([], ['Solicitado', 'Requested']),
+  /** O item do diálogo que o botão "Seguindo" abre. */
+  unfollowConfirm: L(['Deixar de seguir'], ['Unfollow']),
   followBack: L([], ['Seguir de volta', 'Follow back']),
   profileMessage: L(['Enviar mensagem'], ['Message']),
   profileOptions: L(['Opções'], ['Options']),
@@ -118,7 +126,7 @@ export const LABELS = {
   followingCounter: L(['seguindo'], ['following']),
   // post
   like: L(['Curtir'], ['Like']),
-  unlike: L([], ['Descurtir', 'Unlike']),
+  unlike: L(['Descurtir'], ['Unlike']),
   comment: L(['Comentar'], ['Comment']),
   share: L(['Compartilhar', 'Compartilhar post'], ['Share', 'Share post']),
   save: L(['Salvar'], ['Save']),
@@ -353,7 +361,9 @@ const CONTROLS = {
     what: 'Compositor de mensagem (editor Lexical, aria-placeholder "Mensagem..."). Não existe em solicitações ainda não aceitas.',
   },
   threadInfo: { css: svgLabelSelector(LABELS.threadInfo.all), via: 'aria', labels: LABELS.threadInfo, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Informações da conversa" (também existe em solicitações).' },
-  threadSend: { css: ROLE_BUTTON, via: 'text', labels: LABELS.threadSend, role: 'button', status: 'hipotese', what: 'Botão "Enviar" do compositor: só aparece com texto digitado, que a sondagem não fez. Use findThreadSend (procura perto do compositor).' },
+  threadSend: { css: labelSelector('[role="button"]', 'aria-label', LABELS.threadSend.all), via: 'aria', labels: LABELS.threadSend, role: 'button', status: 'observado', what: 'Botão "Enviar" do compositor (div[role=button] com aria-label; o svg de dentro diz "Send"): só existe com texto na caixa. Use findThreadSend, que parte do compositor.' },
+  threadMessages: { css: '[data-pagelet="IGDMessagesList"]', via: 'none', role: 'list', status: 'observado', what: 'As mensagens da conversa aberta.' },
+  threadProfileLink: { css: 'a[role="link"][aria-label][href^="/"]', via: 'none', labels: LABELS.threadProfile, role: 'link', status: 'observado', what: 'Candidatos ao link do topo da conversa ("Abrir a página de perfil de <handle>"). Use findThread, que confere o rótulo e o href.' },
 
   // ---- Diálogo Nova mensagem ----
   newMessageQuery: { css: 'input[name="queryBox"]', via: 'none', role: 'textbox', status: 'observado', what: 'Campo de busca do diálogo Nova mensagem (placeholder "Pesquisar...").' },
@@ -364,6 +374,7 @@ const CONTROLS = {
     status: 'observado',
     what: 'Checkbox de cada contato sugerido; o aria-label é o nome do contato (use recipientCheckboxSelector).',
   },
+  newMessageOption: { css: '[role="dialog"] [role="listbox"] [role="option"]', via: 'none', role: 'option', status: 'observado', what: 'Cada pessoa da busca do diálogo Nova mensagem: o nome e, por último, o handle; aria-selected diz se está escolhida. Use findRecipientOption (o nome pode imitar o handle de outra pessoa).' },
   newMessageConfirm: { css: '[role="dialog"] [role="button"]', via: 'text', labels: LABELS.newMessageConfirm, role: 'button', status: 'observado', what: 'Botão "Conversa" do diálogo; vem com aria-disabled="true" até haver destinatário.' },
 
   // ---- Diálogos genéricos ----
@@ -408,7 +419,7 @@ const CONTROLS = {
     status: 'observado',
     what: 'Ícone "Curtir" da section de ações (altura 24). O "Curtir" de comentário tem altura 16: use findPostLike, que separa os dois.',
   },
-  postUnlike: { css: svgLabelSelector(LABELS.unlike.all, 'section'), via: 'aria', labels: LABELS.unlike, role: 'button', clickable: CLICKABLE, status: 'hipotese', what: 'Ícone "Descurtir" (estado curtido): não observado, rótulo esperado.' },
+  postUnlike: { css: svgLabelSelector(LABELS.unlike.all, 'section'), via: 'aria', labels: LABELS.unlike, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Descurtir" (estado curtido), no mesmo lugar do "Curtir".' },
   postComment: { css: svgLabelSelector(LABELS.comment.all, 'section'), via: 'aria', labels: LABELS.comment, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Comentar" da section de ações.' },
   postShare: { css: svgLabelSelector(LABELS.share.all, 'section'), via: 'aria', labels: LABELS.share, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Compartilhar" (na página do post) ou "Compartilhar post" (no modal).' },
   postSave: { css: svgLabelSelector(LABELS.save.all, 'section'), via: 'aria', labels: LABELS.save, role: 'button', clickable: CLICKABLE, status: 'observado', what: 'Ícone "Salvar" da section de ações.' },
@@ -616,10 +627,14 @@ export function findCommentSubmit(root: RootLike): ElementLike | null {
   return box === null ? null : nearbyButton(box, CONTROLS.postCommentSubmit.css, LABELS.commentSubmit.all);
 }
 
-/** O botão "Enviar" (hipótese) perto do compositor da conversa: sobe do compositor até achar um botão com o rótulo. */
+/** O botão "Enviar" do compositor: sobe dele até achar um só botão com o rótulo; mais de um, ou desabilitado = null. */
 export function findThreadSend(root: RootLike): ElementLike | null {
   const box = findOne(root, 'threadComposer');
-  return box === null ? null : nearbyButton(box, CONTROLS.threadSend.css, LABELS.threadSend.all);
+  for (let scope = box?.parentElement ?? null, depth = 0; scope !== null && depth < 8; depth++, scope = scope.parentElement) {
+    const hits = Array.from(scope.querySelectorAll(CONTROLS.threadSend.css));
+    if (hits.length > 0) return hits.length === 1 && !isDisabled(hits[0]!) ? hits[0]! : null;
+  }
+  return null;
 }
 
 /** Aviso de bloqueio na tela (hipótese): diálogo ou alerta com o texto "Tente novamente mais tarde". */
@@ -1169,4 +1184,152 @@ export function inPeopleDialog(el: ElementLike): boolean {
 /** Uma lista de seguidores ou de seguindo está aberta na tela? */
 export function connectionsListOpen(root: RootLike): boolean {
   return CONNECTION_KINDS.some((list) => findConnectionsDialog(root, list) !== null);
+}
+
+// Conversa, seguir e curtir (sessão 6.1) ---------------------------------------------------------------------------------
+
+/** Uma conversa aberta: na página /direct/t/<id>/ ou na janela sobre outra página. composer null = não há onde escrever. */
+export interface OpenThread {
+  root: ElementLike;
+  composer: ElementLike | null;
+}
+
+/** De quem é a conversa deste link do topo (minúsculas): o rótulo inteiro segue o modelo e o href é de um perfil. Senão null. */
+function threadLinkHandle(a: ElementLike): string | null {
+  const label = normalizeText(a.getAttribute('aria-label') ?? '');
+  const known = LABELS.threadProfile.all.some((t) => label.startsWith(normalizeText(t.replace('{handle}', ''))));
+  return known ? (handleFromProfileHref(a.getAttribute('href'))?.toLowerCase() ?? null) : null;
+}
+
+/**
+ * A conversa com handle (minúsculas) aberta na tela: sobe do link do topo dela até o bloco que tem as mensagens ou o compositor. Nenhuma, mais
+ * de uma, ou um bloco que também é de outra conversa = null: na dúvida não há onde escrever.
+ */
+export function findThread(root: RootLike, handle: string): OpenThread | null {
+  const own = Array.from(root.querySelectorAll(CONTROLS.threadProfileLink.css)).filter((a) => threadLinkHandle(a) === handle);
+  if (own.length !== 1) return null;
+  for (let p = own[0]!.parentElement; p !== null; p = p.parentElement) {
+    if (Array.from(p.querySelectorAll(CONTROLS.threadProfileLink.css)).filter((a) => threadLinkHandle(a) !== null).length !== 1) return null;
+    const composers = Array.from(p.querySelectorAll(CONTROLS.threadComposer.css));
+    if (composers.length > 1) return null;
+    if (composers.length === 1 || p.querySelector(CONTROLS.threadMessages.css) !== null) return { root: p, composer: composers[0] ?? null };
+  }
+  return null;
+}
+
+/** O estado da conversa. Os avisos do Instagram só valem fora das mensagens: o texto delas é de terceiros. */
+export function threadState(thread: OpenThread): ThreadState {
+  // Nem o nome dela, no topo, que pode imitar um aviso: só um texto solto, fora de links.
+  const notice = (labels: Labels): boolean =>
+    Array.from(thread.root.querySelectorAll('span, div')).some((el) =>
+      el.children.length === 0 && labelMatches(visibleText(el), labels.all) && el.closest(CONTROLS.threadMessages.css + ', a[href], [contenteditable="true"]') === null);
+  if (notice(LABELS.threadRestricted)) return 'restricted';
+  if (thread.composer !== null) return 'ready';
+  if (findOne(thread.root, 'requestAccept') !== null) return 'request';
+  return notice(LABELS.threadLimited) ? 'limited' : 'closed';
+}
+
+/** Para comparar o que foi digitado com o que apareceu, os espaços e as quebras não contam: a página os desenha de outro jeito. */
+const packed = (s: string): string => s.normalize('NFC').replace(/\s+/g, '');
+
+/** O texto de um bloco com os emojis, que a página desenha como imagens (o emoji fica no alt), sem espaços; null = passou de max. */
+function packedText(el: NodeLike, max: number): string | null {
+  let out = '';
+  const walk = (node: NodeLike): boolean => {
+    for (const child of Array.from(node.childNodes)) {
+      const name = child.nodeName.toLowerCase();
+      if (child.nodeType === 3) out += packed(child.textContent ?? '');
+      else if (name === 'img') out += packed((child as NodeLike & ElementLike).getAttribute('alt') ?? '');
+      else if (child.nodeType === 1 && name !== 'svg' && !walk(child)) return false;
+      if (out.length > max) return false;
+    }
+    return true;
+  };
+  return walk(el) ? out : null;
+}
+
+/** Quantos blocos com exatamente este texto há na tela, só os mais internos, fora de uma caixa de escrever. */
+function countText(root: ElementLike, text: string): number {
+  const want = packed(text);
+  const hits = Array.from(root.querySelectorAll('span, div, h1')).filter(
+    (el) => packedText(el, want.length) === want && el.closest('[contenteditable="true"], form') === null,
+  );
+  return innermost(hits).length;
+}
+
+/** Quantas vezes o texto aparece nas mensagens da conversa. */
+export function shownInThread(thread: OpenThread, text: string): number {
+  return countText(thread.root.querySelector(CONTROLS.threadMessages.css) ?? thread.root, text);
+}
+
+/** Quantas vezes o texto aparece nos comentários do post aberto. */
+export function shownInPost(root: RootLike, text: string): number {
+  const main = Array.from(root.querySelectorAll('main, [role="main"]'));
+  return main.length === 1 ? countText(main[0]!, text) : 0;
+}
+
+/** O botão "Enviar mensagem" do perfil de handle (minúsculas), ou null: nenhum, mais de um, ou um diálogo aberto por cima. */
+export function findMessageButton(root: RootLike, handle: string): ElementLike | null {
+  const header = profileHeaderOf(root, handle);
+  if (header === null || openDialogs(root).length > 0) return null;
+  const hits = Array.from(header.querySelectorAll(ROLE_BUTTON)).filter((el) => labelMatches(visibleText(el), LABELS.profileMessage.all));
+  return hits.length === 1 && !isDisabled(hits[0]!) ? hits[0]! : null;
+}
+
+/** O botão de seguir do perfil de handle e o estado dele; nenhum conhecido, mais de um, ou um diálogo aberto por cima = null. */
+export function findFollowControl(root: RootLike, handle: string): { el: ElementLike; state: NonNullable<ReturnType<typeof followState>> } | null {
+  const header = profileHeaderOf(root, handle);
+  if (header === null || openDialogs(root).length > 0) return null;
+  // Só o button de verdade: depois de seguir, o cabeçalho abre uma fila de contas sugeridas, cada uma com um div[role=button] "Seguir".
+  const hits = Array.from(header.querySelectorAll(CONTROLS.profileFollow.css.replace('header ', ''))).flatMap((el) => {
+    const state = followState(visibleText(el));
+    return state === null ? [] : [{ el, state }];
+  });
+  return hits.length === 1 && !isDisabled(hits[0]!.el) ? hits[0]! : null;
+}
+
+/** O "Deixar de seguir" do diálogo que o botão "Seguindo" abre, se o diálogo diz que é de handle e é o único aberto. */
+export function findUnfollowConfirm(root: RootLike, handle: string): ElementLike | null {
+  const open = openDialogs(root);
+  if (open.length !== 1) return null;
+  const dialog = open[0]!;
+  // O nome sozinho no primeiro diálogo; "Deixar de seguir @<handle>?" num segundo, que o Instagram tem para contas privadas (nunca visto).
+  const names = [handle, ...LABELS.unfollowConfirm.all.map((l) => l.toLowerCase() + ' @' + handle + '?')];
+  const named = Array.from(dialog.querySelectorAll('span, div, h1, h2')).some((el) => names.includes(visibleTextUpTo(el, 80)?.trim().toLowerCase() ?? ''));
+  const hits = Array.from(dialog.querySelectorAll(ROLE_BUTTON)).filter((el) => labelMatches(visibleText(el), LABELS.unfollowConfirm.all));
+  return named && hits.length === 1 && !isDisabled(hits[0]!) ? hits[0]! : null;
+}
+
+/** O coração do post aberto (o botão em volta do ícone) e se está curtido; nenhum, ou mais de um = null. */
+export function findHeart(root: RootLike): { el: ElementLike; liked: boolean } | null {
+  const heart = postHeart(root);
+  const el = heart?.closest(ROLE_BUTTON) ?? null;
+  if (heart === null || el === null || isDisabled(el) || el.querySelectorAll('svg').length !== 1) return null;
+  return { el, liked: LABELS.unlike.all.includes(heart.getAttribute('aria-label') ?? '') };
+}
+
+/** O botão "Nova mensagem" do inbox (o que recebe o clique), ou null. */
+export function findNewMessage(root: RootLike): ElementLike | null {
+  const hits = findAll(root, 'inboxNewMessage');
+  return hits.length === 1 && openDialogs(root).length === 0 ? clickTarget(hits[0]!, 'inboxNewMessage') : null;
+}
+
+/** O handle de uma opção do diálogo Nova mensagem: o último texto dela. O nome vem antes e é escrito pela pessoa: nunca decide. */
+function optionHandle(option: ElementLike): string | null {
+  const texts = innermost(Array.from(option.querySelectorAll('span')).filter((el) => visibleText(el).trim() !== '')).map((el) => visibleText(el).trim());
+  return texts.length >= 1 && texts.length <= 2 ? texts.at(-1)!.toLowerCase() : null;
+}
+
+/** A opção de handle (minúsculas) na busca do diálogo Nova mensagem; nenhuma ou mais de uma = null. */
+export function findRecipientOption(root: RootLike, handle: string): ElementLike | null {
+  const hits = findAll(root, 'newMessageOption').filter((el) => optionHandle(el) === handle);
+  return hits.length === 1 ? hits[0]! : null;
+}
+
+/** O botão "Conversa" do diálogo, habilitado, com handle como a única pessoa escolhida; senão null. */
+export function findStartChat(root: RootLike, handle: string): ElementLike | null {
+  const chosen = findAll(root, 'newMessageOption').filter((el) => el.getAttribute('aria-selected') === 'true');
+  if (chosen.length !== 1 || optionHandle(chosen[0]!) !== handle) return null;
+  const hits = findAll(root, 'newMessageConfirm');
+  return hits.length === 1 && !isDisabled(hits[0]!) ? hits[0]! : null;
 }

@@ -1,0 +1,96 @@
+{
+  "data": {
+    "get_slide_thread_nullable": {
+      "as_ig_direct_thread": {
+        "id": "8000000000000001",
+        "thread_subtype": "IG_ONE_TO_ONE",
+        "viewer_id": "9000000001",
+        "thread_title": "Pessoa Exemplo",
+        "users": [
+          {
+            "interop_messaging_user_fbid": "7000000000000001",
+            "username": "conta_exemplo_dois",
+            "full_name": "Pessoa Exemplo",
+            "id": "2000000001",
+            "pk": "2000000001",
+            "is_verified": false,
+            "friendship_status": {
+              "blocking": false,
+              "is_restricted": false,
+              "following": true
+            },
+            "__typename": "XDTUserDict"
+          }
+        ],
+        "thread_key": "7000000000000001",
+        "thread_fbid": "8000000000000001",
+        "slide_messages": {
+          "edges": [
+            {
+              "node": {
+                "id": "n1",
+                "sender_fbid": "7000000000000009",
+                "content": {
+                  "__typename": "SlideMessageText",
+                  "text_body": "Mensagem inventada da conta"
+                },
+                "message_id": "mid.$inventado1",
+                "content_type": "TEXT",
+                "timestamp_ms": "1000000000100",
+                "text_body": "Mensagem inventada da conta",
+                "sender": {
+                  "name": "Conta Teste",
+                  "id": "7000000000000009",
+                  "igid": "9000000001"
+                },
+                "__typename": "SlideMessage"
+              },
+              "cursor": "c1"
+            },
+            {
+              "node": {
+                "id": "n2",
+                "sender_fbid": "7000000000000001",
+                "content": {
+                  "__typename": "SlideMessageText",
+                  "text_body": "Resposta inventada"
+                },
+                "message_id": "mid.$inventado2",
+                "content_type": "TEXT",
+                "timestamp_ms": "1000000000200",
+                "text_body": "Resposta inventada",
+                "sender": {
+                  "name": "Pessoa Exemplo",
+                  "id": "7000000000000001",
+                  "igid": "2000000001"
+                },
+                "__typename": "SlideMessage"
+              },
+              "cursor": "c2"
+            }
+          ],
+          "page_info": {
+            "end_cursor": null,
+            "has_next_page": false,
+            "has_previous_page": false,
+            "start_cursor": null
+          }
+        },
+        "viewer": {
+          "id": "9000000001",
+          "username": "conta_exemplo_eu"
+        },
+        "is_group": false,
+        "reachability_status": "REACHABLE",
+        "thread_id": "300000000000000000000000000000000000001",
+        "system_folder": "INBOX",
+        "input_mode": 0,
+        "marked_as_unread": false
+      },
+      "id": "8000000000000001"
+    }
+  },
+  "extensions": {
+    "is_final": true
+  }
+}

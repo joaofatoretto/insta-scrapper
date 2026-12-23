@@ -4,8 +4,8 @@ import {
   ACCOUNT_REASONS, DIRECT_MEDIA_ID_PATTERN, IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, IG_USER_ID_PATTERN, NET_BATCH_MAX_BYTES,
   NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN, PAGE_NOTICES,
 } from '@insta/shared/constants';
-import type { AccountReason, DirectCallKind, PageNotice } from '@insta/shared/constants';
-import type { ActiveAccount, NetFilter } from '@insta/shared';
+import type { AccountReason, DirectCallKind, FollowAction, LikeAction, PageNotice, ThreadVia } from '@insta/shared/constants';
+import type { ActiveAccount, Box, NetFilter, Typing } from '@insta/shared';
 import { isBlockCode, isBlockSource } from '@insta/shared/block';
 import type { BlockCode, BlockSource } from '@insta/shared/block';
 import { parseNetFilter } from './net-validate';
@@ -32,6 +32,15 @@ export const REPLIES_GO = 'insta:replies';
 export const LIKES_GO = 'insta:likes';
 /** service worker -> content script: abrir a lista de seguidores ou de seguindo do perfil aberto (sessão 4.3). */
 export const CONNECTIONS_GO = 'insta:connections';
+/** service worker -> content script: abrir uma conversa, escrever, enviar, seguir ou curtir (sessão 6.1; act-page.ts). */
+export const ACT_GO = 'insta:act';
+/** O gesto pedido com ACT_GO, com o prazo dele. */
+export type ActRequest =
+  | { op: 'open'; handle: string; via: ThreadVia; budgetMs: number }
+  | { op: 'type'; box: Box; text: string; typing: Typing; budgetMs: number }
+  | { op: 'submit'; box: Box; text: string; accountId: string; budgetMs: number }
+  | { op: 'follow'; handle: string; action: FollowAction; budgetMs: number }
+  | { op: 'like'; shortcode: string; action: LikeAction; budgetMs: number };
 /** service worker -> content script: digitar um texto na caixa de busca como pessoa (sessão 2.4). */
 export const SEARCH_TYPE_GO = 'insta:searchType';
 /**

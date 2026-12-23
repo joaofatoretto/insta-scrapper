@@ -23,5 +23,7 @@ export * from './comments';
 export * from './people-filter';
 export * from './people';
 export * from './leads';
+export * from './text';
+export * from './outbound';
 export * from './media';
 export * from './video-script';

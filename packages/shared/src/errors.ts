@@ -67,6 +67,33 @@ export const ErrorCode = {
   UNEXPECTED_DIALOG: 'UNEXPECTED_DIALOG',
   /** O teto de 24 h das listas de seguidores e seguindo acabou (pessoas ou gestos): o job pausa com o cursor salvo e o retryAt. */
   CONNECTIONS_DAY_LIMIT: 'CONNECTIONS_DAY_LIMIT',
+  // Mensagens e ações na tela (sessão 6.1)
+  /** A pessoa não recebe mensagens desta conta: sem botão, sem onde escrever, ou o Instagram diz que não dá para alcançá-la. */
+  CANNOT_MESSAGE: 'CANNOT_MESSAGE',
+  /** Há uma solicitação de mensagem à espera: a da conta, que a pessoa não aceitou, ou a da pessoa, que o usuário não aceitou. */
+  REQUEST_PENDING: 'REQUEST_PENDING',
+  /** A pessoa está na lista de supressão: nunca recebe. */
+  SUPPRESSED: 'SUPPRESSED',
+  /** A mensagem não tem uma aprovação que valha para este texto e esta pessoa. */
+  NOT_APPROVED: 'NOT_APPROVED',
+  /** O handle ou a conversa aberta é de outra pessoa que não a da mensagem: nada digitado. */
+  WRONG_PERSON: 'WRONG_PERSON',
+  /** A caixa já tem outro texto (um rascunho do usuário): nada digitado nem apagado. */
+  BOX_NOT_EMPTY: 'BOX_NOT_EMPTY',
+  /** O texto da caixa não ficou igual ao da mensagem: nada enviado. */
+  BOX_MISMATCH: 'BOX_MISMATCH',
+  /** A página não mostra a caixa, o botão ou o controle na forma conhecida: nada clicado. */
+  NO_CONTROL: 'NO_CONTROL',
+  /** O Instagram respondeu que não enviou. */
+  SEND_REFUSED: 'SEND_REFUSED',
+  /** O clique saiu e não deu para saber se a mensagem foi: nunca repetir; o usuário confere na conversa. */
+  SEND_UNCERTAIN: 'SEND_UNCERTAIN',
+  /** Esta pessoa (ou este post) já recebeu este mesmo texto: ninguém recebe a mesma mensagem duas vezes. */
+  DUPLICATE_MESSAGE: 'DUPLICATE_MESSAGE',
+  /** A mensagem não está num estado em que isto vale (ex.: já enviada). */
+  WRONG_STATUS: 'WRONG_STATUS',
+  /** O clique em seguir ou curtir não mudou o controle no prazo. */
+  NOT_CHANGED: 'NOT_CHANGED',
   // Busca (sessão 2.4)
   /** search_type: nenhuma caixa de busca visível na página; nada foi clicado nem digitado (abra /explore/ e tente de novo). */
   NO_SEARCH_BOX: 'NO_SEARCH_BOX',

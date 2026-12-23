@@ -64,7 +64,7 @@ const INBOX = NAV +
 
 const THREAD = '<main><div><svg aria-label="Informações da conversa"></svg></div>' +
   '<div class="x"><div role="textbox" contenteditable="true" data-lexical-editor="true" aria-placeholder="Mensagem..."></div>' +
-  '<div role="button" id="enviar">Enviar</div></div></main>';
+  '<div role="button" aria-label="Enviar" tabindex="0" id="enviar"><svg aria-label="Send"></svg></div></div></main>';
 
 const REQUEST_THREAD = '<main><svg aria-label="Voltar"></svg><div role="button">Bloquear</div><div role="button">Excluir</div><div role="button">Accept</div>' +
   '<div role="button"><svg aria-label="Informações da conversa"></svg></div></main>';
@@ -209,15 +209,15 @@ describe('inbox', () => {
 });
 
 describe('conversa e solicitação', () => {
-  it('compositor Lexical, informações e o Enviar (hipótese) perto do compositor', () => {
-    const doc = dom(THREAD + '<div role="button" id="outro">Enviar</div>');
+  it('compositor Lexical, informações e o Enviar perto do compositor', () => {
+    const doc = dom(THREAD + '<div role="button" aria-label="Enviar" id="outro"></div>');
     expect(findOne(doc, 'threadComposer')?.getAttribute('aria-placeholder')).toBe('Mensagem...');
     expect(findOne(doc, 'threadInfo')).not.toBeNull();
     expect(findThreadSend(doc)?.id).toBe('enviar');
     expect(findThreadSend(dom('<main></main>'))).toBeNull();
   });
   it('sem texto digitado não há Enviar', () => {
-    const doc = dom(THREAD.replace('<div role="button" id="enviar">Enviar</div>', ''));
+    const doc = dom(THREAD.replace('<div role="button" aria-label="Enviar" tabindex="0" id="enviar"><svg aria-label="Send"></svg></div>', ''));
     expect(findThreadSend(doc)).toBeNull();
   });
   it('solicitação: sem compositor, com Accept e Bloquear', () => {

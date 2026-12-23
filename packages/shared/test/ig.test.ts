@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { NetEntry } from '../src/index';
 import {
-  IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseCommentReplies, parseComments, parseCommentsMedia,
-  parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseSuggestedUsers,
+  IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseCommentCreate, parseCommentReplies, parseComments, parseCommentsMedia,
+  parseCreatedThread, parseDirectSend, parseDirectThread, parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseSuggestedUsers,
   parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from '../src/ig/index';
 import type { ParseResult, Post, User } from '../src/ig/index';
@@ -48,6 +48,10 @@ const CASES: [string, string, (j: unknown) => ParseResult<unknown>][] = [
   // A fixture é o data embutido (como embedded-post): o parser recebe { data }.
   ['parseCommentsMedia', 'comments-media', (j) => parseCommentsMedia({ data: j })],
   ['parseCommentReplies', 'comment-replies', parseCommentReplies],
+  ['parseDirectThread', 'direct-thread', parseDirectThread],
+  ['parseCreatedThread', 'created-thread', parseCreatedThread],
+  ['parseDirectSend', 'direct-send', parseDirectSend],
+  ['parseCommentCreate', 'comment-create', parseCommentCreate],
 ];
 
 describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos', () => {
@@ -687,6 +691,47 @@ describe('registro: resposta capturada → parser', () => {
     expect(reels).toMatchObject({ kind: 'clipsFeed', result: { warnings: [], value: { nextCursor: 'cursor_inventado_feed0', hasMore: true } } });
     expect(parseEmbedded({ xdt_api__v1__profile_timeline: {} })).toBeNull();
     for (const bad of [null, 'x', 1, [], {}]) expect(parseEmbedded(bad)).toBeNull();
+  });
+});
+
+describe('conversas (sessão 6.1)', () => {
+  const GQL = 'https://www.instagram.com/api/graphql';
+  const T = 'https://www.instagram.com/api/v1/direct_v2/create_group_thread/';
+  const entry = (url: string, body: unknown, friendlyName?: string) => ({ url, body: JSON.stringify(body), friendlyName });
+  const send = (body: unknown) => parseDirectSend(body).value;
+
+  it('a conversa aberta: com quem é, se dá para escrever e as mensagens com quem as mandou', () => {
+    const r = parseNetEntry(entry(GQL, fx('direct-thread'), 'IGDChatTabRootOffMsysQuery'));
+    expect(r).toMatchObject({ kind: 'directThread', result: { warnings: [] } });
+    expect(r!.result.value).toEqual({
+      id: '8000000000000001', viewerId: '9000000001', isGroup: false, users: [{ id: '2000000001', username: 'conta_exemplo_dois' }], reachable: true, pending: false, requestLimit: null,
+      messages: [
+        { id: 'mid.$inventado1', senderId: '9000000001', text: 'Mensagem inventada da conta', at: 1_000_000_000_100 },
+        { id: 'mid.$inventado2', senderId: '2000000001', text: 'Resposta inventada', at: 1_000_000_000_200 },
+      ],
+    });
+    expect(igKindOf(entry(GQL, {}, 'IGDThreadDetailQuery'))).toBe('directThread');
+    const j = fx('direct-thread');
+    Object.assign(j.data.get_slide_thread_nullable.as_ig_direct_thread, { reachability_status: 'UNREACHABLE_EXEMPLO', system_folder: 'PENDING' });
+    expect(parseDirectThread(j).value).toMatchObject({ reachable: false, pending: true });
+  });
+
+  it('o botão do perfil diz se a conta já gastou o convite', () => {
+    const j = fx('created-thread');
+    expect(parseNetEntry(entry(T, j))).toMatchObject({ kind: 'createdThread', result: { warnings: [], value: { requestLimit: false, pending: false, users: [{ id: '2000000001' }], messages: null } } });
+    expect(parseCreatedThread({ ...j, has_reached_message_request_limit: true, pending: true }).value).toMatchObject({ requestLimit: true, pending: true });
+    expect(parseCreatedThread({ status: 'fail' }).value).toBeNull();
+  });
+
+  it('o envio: só o id diz que foi, só um erro diz que não foi, e o resto é "não sei"', () => {
+    const field = 'xig_direct_text_send_with_slide_messaging_response';
+    expect(send(fx('direct-send'))).toEqual({ ok: true, id: 'mid.$inventado3', at: 1_000_000_000_300 });
+    expect(send({ data: { [field]: null }, errors: [{ message: 'x' }] })).toEqual({ ok: false, id: null, at: null });
+    // Com o id, um erro ao lado não muda que foi.
+    expect(send({ ...fx('direct-send'), errors: [{ message: 'x' }] })).toMatchObject({ ok: true });
+    for (const unsure of [{ data: { [field]: null } }, { data: { [field]: {} } }, { data: { [field]: {} }, errors: [{ message: 'x' }] }, { data: { [field]: { message_id: null } }, errors: [{ message: 'x' }] }, { errors: [{ message: 'x' }] }, { data: {} }, {}, { errors: [] }, null, 'x']) expect(send(unsure), JSON.stringify(unsure)).toBeNull();
+    expect(parseCommentCreate(fx('comment-create')).value).toEqual({ ok: true, id: '7000000001', at: 1_000_000_000_000 });
+    expect(parseCommentCreate({ data: { xig_comment_create: { __typename: 'OutraResposta' } } }).value).toBeNull();
   });
 });
 

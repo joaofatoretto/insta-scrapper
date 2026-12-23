@@ -123,7 +123,7 @@ export function likersBody(mediaId: string, users: readonly FakeComment['user'][
 const shownOf = (p: FakePost): number | null =>
   p.shown !== undefined ? p.shown : p.pages.flat().reduce((s, c) => s + 1 + c.replies, 0);
 
-function postBody(p: FakePost): string {
+export function postBody(p: FakePost): string {
   const data = JSON.parse(fixtureText('embedded-post'));
   const item = data.xdt_api__v1__media__shortcode__web_info.items[0];
   const owner = p.owner ?? OWNER;

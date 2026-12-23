@@ -15,6 +15,7 @@
     "./ig/viewer": "./src/ig/viewer.ts",
     "./actions": "./src/actions.ts",
     "./pause": "./src/pause.ts",
+    "./text": "./src/text.ts",
     "./limits": "./src/limits.ts",
     "./block": "./src/block.ts"
   },

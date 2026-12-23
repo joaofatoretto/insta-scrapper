@@ -490,8 +490,56 @@ const leads: Migration = {
   },
 };
 
+/**
+ * Mensagens a enviar (sessão 6.1). messages: cada DM (user_id e handle de quem recebe) ou comentário (shortcode; user_id = quem publicou, quando se
+ * sabe). Nada aponta para users nem leads: a retenção apaga os textos sem esbarrar nas chaves. text_hash: o texto sem diferença de caixa nem de
+ * espaços, em sha256; fica depois da retenção, para ninguém receber o mesmo texto duas vezes. message_approvals: cada aprovação, com quem
+ * aprovou, quando, e o texto e a pessoa como eram; só vale enquanto forem iguais aos da mensagem e revoked_at for null.
+ */
+const mensagens: Migration = {
+  version: 14,
+  name: 'mensagens',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('dm', 'comment')),
+        user_id TEXT,
+        handle TEXT,
+        shortcode TEXT,
+        text TEXT,
+        text_hash TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'sending', 'sent', 'failed', 'uncertain', 'cancelled')),
+        code TEXT,
+        confirmed_by TEXT CHECK (confirmed_by IN ('both', 'network', 'user')),
+        class TEXT,
+        account_id TEXT,
+        thread_id TEXT,
+        remote_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        sending_at INTEGER,
+        sent_at INTEGER,
+        CHECK ((kind = 'dm' AND user_id IS NOT NULL AND shortcode IS NULL) OR (kind = 'comment' AND shortcode IS NOT NULL))
+      ) STRICT;
+      CREATE INDEX messages_user ON messages (user_id, status);
+      CREATE INDEX messages_status ON messages (status, updated_at);
+      CREATE TABLE message_approvals (
+        id INTEGER PRIMARY KEY,
+        message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+        user_id TEXT,
+        text TEXT,
+        approved_by TEXT NOT NULL,
+        approved_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      ) STRICT;
+      CREATE INDEX message_approvals_message ON message_approvals (message_id, id);
+    `);
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens,
 ];
 
 /** Última versão que este código conhece. */

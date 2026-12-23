@@ -7,6 +7,7 @@ import {
   COMMENTS_MAX_LIMIT, CONNECTIONS_DEFAULT_LIMIT, CONNECTIONS_MAX_LIMIT, CONNECTIONS_PER_DAY, MCP_CONNECTIONS_TOOL_INPUT, LIKERS_DEFAULT_LIMIT, LIKERS_MAX_LIMIT, MCP_AUDIENCE_TOOL_INPUT, MCP_COMMENTS_TOOL_INPUT, MCP_LIKERS_TOOL_INPUT,
   LEADS_MAX_IDS, LEAD_STATUSES, MCP_EXPORT_LEADS_TOOL_INPUT, MCP_LEAD_TOOL_INPUT, MCP_LIST_LEADS_TOOL_INPUT, MCP_NOTE_LEAD_TOOL_INPUT, MCP_SAVE_LEADS_TOOL_INPUT,
   MCP_SET_STATUS_TOOL_INPUT, MCP_TAG_LEAD_TOOL_INPUT,
+  MCP_DRAFT_DM_TOOL_INPUT, MCP_ENGAGE_TOOL_INPUT, MCP_SEND_APPROVED_TOOL_INPUT, OUTBOUND_WAIT_DEFAULT_S,
   ENRICH_DEFAULT_PEOPLE, ENRICH_MAX_PEOPLE, ENRICH_PER_DAY, MCP_ENRICH_TOOL_INPUT, MCP_FILTER_TOOL_INPUT, PEOPLE_MAX_HANDLES,
   DISCOVER_WAIT_DEFAULT_S, MCP_SIMILAR_TOOL_INPUT, MCP_TAGGED_TOOL_INPUT, SIMILAR_DEFAULT_LIMIT, SIMILAR_DEFAULT_PROFILES, SIMILAR_MAX_ACCOUNTS,
   SIMILAR_MAX_PROFILES, TAGGED_DEFAULT_LIMIT, TAGGED_MAX_LIMIT,
@@ -21,6 +22,7 @@ import { cancelJobHandler, getJobHandler, listJobsHandler, resumeJobHandler } fr
 import { enrichUsersHandler, filterUsersHandler } from './people-tools';
 import { exportLeadsHandler, leadHandler, listLeadsHandler, noteLeadHandler, saveLeadsHandler, setStatusHandler, tagLeadHandler } from './leads-tools';
 import { getLikersHandler } from './likers-tool';
+import { draftDmHandler, engageHandler, sendApprovedHandler } from './outreach-tools';
 import { getPostHandler } from './post-tool';
 import { listPostsHandler } from './posts-tool';
 import { getProfileHandler } from './profile-tool';
@@ -414,6 +416,41 @@ export function createMcpServer(client: DaemonClient): McpServer {
       inputSchema: MCP_EXPORT_LEADS_TOOL_INPUT,
     },
     (args) => exportLeadsHandler(client, args),
+  );
+  // Mensagens e engajamento (sessão 6.1). Aprovar não tem tool.
+  server.registerTool(
+    'draft_dm',
+    {
+      description:
+        'Escreve uma DM e a deixa na caixa da conversa, sem enviar: abre o perfil na aba do Instagram, confere que é a pessoa certa, abre a conversa e digita como pessoa. Devolve o id da ' +
+        'mensagem. Quem decide é o usuário: ele envia ali mesmo, ou aprova num terminal (pnpm -s insta approve <id>) para send_approved enviar. A pessoa precisa ter o perfil lido (get_profile). ' +
+        'Quem está na supressão é recusado. Erros: CANNOT_MESSAGE (não recebe mensagens), REQUEST_PENDING (solicitação à espera), BOX_NOT_EMPTY (o usuário tem um rascunho ali). ' +
+        'Um job: espera até wait_s (padrão ' + OUTBOUND_WAIT_DEFAULT_S + ' s) e, se não terminou, devolve o id dele. Repetir com o mesmo texto não cria outra mensagem.',
+      inputSchema: MCP_DRAFT_DM_TOOL_INPUT,
+    },
+    (args) => draftDmHandler(client, args),
+  );
+  server.registerTool(
+    'send_approved',
+    {
+      description:
+        'Envia uma mensagem (DM, ou comentário de engage) que o usuário já aprovou, pelo id: só o texto aprovado, só para aquela pessoa, uma vez só. Sem aprovação = NOT_APPROVED. Antes do clique ' +
+        'confere de novo a aprovação, a supressão e o disjuntor, no ritmo do governador (a pausa antes de uma DM leva minutos: acompanhe com get_job). sent = confirmada pelo Instagram. ' +
+        'uncertain (SEND_UNCERTAIN) = pode ter ido: nunca envie de novo nem escreva outra igual; o usuário confere a conversa. Só use quando o usuário pedir o envio.',
+      inputSchema: MCP_SEND_APPROVED_TOOL_INPUT,
+    },
+    (args) => sendApprovedHandler(client, args),
+  );
+  server.registerTool(
+    'engage',
+    {
+      description:
+        'Um gesto de engajamento pela tela, com a conta do usuário: follow e unfollow (handle), like e unlike (url do post), ou comment (url e text), que só deixa o texto na caixa do post: publicar ' +
+        'é com a aprovação do usuário e send_approved. Já como pedido = nada é clicado (changed: false). São ações públicas, que a outra pessoa vê: só quando o usuário pedir, uma por vez, nunca ' +
+        'em massa. Cada uma gasta o orçamento da sua classe (ig_limits). Um job, como draft_dm.',
+      inputSchema: MCP_ENGAGE_TOOL_INPUT,
+    },
+    (args) => engageHandler(client, args),
   );
   // Download de mídia (sessão 3.1).
   server.registerTool(

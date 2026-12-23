@@ -39,4 +39,18 @@ export const PAUSE_BEFORE_ENTER: DelaySpec = { medianMs: 600, sigma: 0.4, minMs:
 /** Chance de uma tecla vir depois de uma hesitação (PAUSE_KEY_HESITATION) em vez da pausa comum. */
 export const KEY_HESITATION_CHANCE = 0.05;
 
+/**
+ * Escrever uma mensagem (sessão 6.1). Entre duas teclas; depois de um espaço ou de uma pontuação a pessoa demora mais, e de vez em quando
+ * para para pensar. outreach.typing.speed divide todas.
+ */
+export const PAUSE_WRITING: DelaySpec = { medianMs: 130, sigma: 0.45, minMs: 50, maxMs: 500 };
+export const PAUSE_WRITING_WORD: DelaySpec = { medianMs: 190, sigma: 0.45, minMs: 80, maxMs: 800 };
+export const PAUSE_WRITING_SENTENCE: DelaySpec = { medianMs: 480, sigma: 0.45, minMs: 200, maxMs: 1_800 };
+export const PAUSE_WRITING_THINK: DelaySpec = { medianMs: 1_300, sigma: 0.5, minMs: 600, maxMs: 4_000 };
+export const WRITING_THINK_CHANCE = 0.02;
+/** Percebe o erro de digitação antes de apagar. */
+export const PAUSE_WRITING_TYPO: DelaySpec = { medianMs: 350, sigma: 0.4, minMs: 150, maxMs: 1_200 };
+/** Relê a mensagem antes de enviar. */
+export const PAUSE_BEFORE_SEND: DelaySpec = { medianMs: 1_500, sigma: 0.4, minMs: 700, maxMs: 5_000 };
+
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)));

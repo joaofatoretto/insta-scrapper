@@ -86,3 +86,12 @@ Interface do Claude com o CRM da sessão 5.1.
 - Varredura do que entra no commit contra o banco local: nada real.
 - **Pendente, à espera da aprovação do usuário:** repetir a passagem com dados reais no código final, e apagar a cópia do banco e os dois CSVs do teste, que estão numa pasta privada do scratchpad da execução. A checagem de permissões pediu essa aprovação, e não contornei. A passagem completa foi feita antes das correções da revisão; elas estão cobertas por testes com dados inventados.
 - Pôr alguém na supressão a pedido do usuário entra na sessão 6.3 (T2), que já prevê isso; até lá, só as contas do próprio usuário recebem DM de teste.
+
+### 2026-12-23 — Claude (coordenador)
+
+**A verificação pendente foi feita, com a aprovação do usuário.**
+
+- Passagem com dados reais no código final (o commit `ee002d5`, compilado numa pasta à parte), numa cópia do banco, pelo servidor MCP por stdio: de um `engaged_audience` terminado saíram 268 leads, 155 passaram num filtro por palavras do nome, foram etiquetados e exportados pela tool (155 linhas, 18 colunas em cada uma, nenhuma fórmula solta) e, só os 5 qualificados, pela CLI.
+- Repetir `save_leads` não criou ninguém; as 55 origens de comentário conferem com o banco, sem falta nem sobra; a paginação leu os 268 sem repetir; as quatro exportações para lugares proibidos foram recusadas sem gravar nada; nenhum handle no log do daemon.
+- Todos os tipos de job de pessoas foram salvos: 1116 leads.
+- As duas cópias do banco, os tokens de teste e os CSVs foram apagados. O banco real não foi tocado.

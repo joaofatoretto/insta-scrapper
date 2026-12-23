@@ -138,6 +138,29 @@ export const Method = {
   leads_update: 'leads_update',
   /** Grava uma lista de leads em CSV, fora de qualquer repositório (tool export_leads, pnpm -s insta export-leads). */
   leads_export: 'leads_export',
+  // Mensagens a enviar (sessão 6.1), resolvidos pelo daemon só sobre o banco. Aprovar é do usuário: nenhuma tool chama outbound_approve.
+  /** Guarda uma DM ou um comentário como rascunho (tools draft_dm e engage). */
+  outbound_create: 'outbound_create',
+  outbound_get: 'outbound_get',
+  /** Troca o texto; uma aprovação que havia deixa de valer. */
+  outbound_edit: 'outbound_edit',
+  /** Grava quem aprovou, quando e exatamente que texto para que pessoa (pnpm -s insta approve). */
+  outbound_approve: 'outbound_approve',
+  outbound_cancel: 'outbound_cancel',
+  /** O usuário diz se uma mensagem uncertain foi ou não (pnpm -s insta resolve). */
+  outbound_resolve: 'outbound_resolve',
+  // Escrever e agir na aba (sessão 6.1): só os jobs 'outbound' e 'engage' os chamam.
+  /** Escreve a mensagem na caixa já aberta e, se for um envio, confere tudo de novo, envia e confirma. Uma licença dm_new, dm_reply ou comment. */
+  outbound_write: 'outbound_write',
+  /** Abre a conversa com alguém, pelo perfil aberto ou pelo diálogo Nova mensagem. Um page_view. */
+  thread_open: 'thread_open',
+  /** Segue ou deixa de seguir o perfil aberto. Uma licença follow. */
+  follow_set: 'follow_set',
+  /** Curte ou descurte o post aberto. Uma licença like. */
+  like_set: 'like_set',
+  // Só do daemon para a extensão: não estão no registro do /rpc, então ninguém manda digitar ou enviar por fora de outbound_write.
+  box_type: 'box_type',
+  box_submit: 'box_submit',
   // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
   /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
   download_list: 'download_list',

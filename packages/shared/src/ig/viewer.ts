@@ -1,6 +1,8 @@
 // data.viewer de uma resposta capturada (ou de um data embutido): o id da conta logada que o Instagram diz estar vendo a
 // página (sessão 1.6, conferência da conta ativa). Sem zod: roda no content script (subpath @insta/shared/ig/viewer).
-// Observado em PolarisProfilePageContentQuery: data.viewer.user.{id, pk} (strings numéricas). O id é dado local: nunca em log.
+// Observado em PolarisProfilePageContentQuery: data.viewer.user.{id, pk} (strings numéricas). Só o pk é o id do Instagram: a consulta que a página
+// faz ao abrir uma conversa (PolarisViewerSettingsQuery, sessão 6.1) traz em viewer.user.id outro número da mesma conta (17 dígitos), sem pk, e
+// comparado com o cookie ele pareceria uma troca de conta. O id é dado local: nunca em log.
 import { IG_USER_ID_PATTERN, VIEWER_SCAN_MAX_CHARS } from '../constants';
 
 /** Filtro barato antes do parse: a chave "viewer" (não can_viewer_reshare e afins, que não começam com aspas+viewer). */
@@ -20,7 +22,7 @@ function idText(v: unknown): string | null {
   return null;
 }
 
-/** data.viewer.user.id (ou .pk) de um objeto data; null se não houver ou se id e pk divergirem. Nunca lança. */
+/** data.viewer.user.pk de um objeto data; null se não houver ou se id e pk divergirem. Nunca lança. */
 export function viewerIdOfData(data: unknown): string | null {
   try {
     if (!isPlainObject(data)) return null;
@@ -29,8 +31,7 @@ export function viewerIdOfData(data: unknown): string | null {
     if (!isPlainObject(user)) return null;
     const id = idText(user['id']);
     const pk = idText(user['pk']);
-    if (id !== null && pk !== null && id !== pk) return null;
-    return id ?? pk;
+    return id !== null && id !== pk ? null : pk;
   } catch {
     return null;
   }

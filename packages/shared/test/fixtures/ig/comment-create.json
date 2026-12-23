@@ -1,0 +1,23 @@
+{
+  "data": {
+    "xig_comment_create": {
+      "__typename": "XIGCommentCreateMutationSuccessResponse",
+      "comment": {
+        "created_at": 1000000000,
+        "pk": "7000000001",
+        "text": "Comentário inventado",
+        "user": {
+          "pk": "9000000001",
+          "full_name": "Conta Exemplo Eu",
+          "username": "conta_exemplo_eu",
+          "is_verified": false,
+          "id": "9000000001"
+        },
+        "id": "7000000001"
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true
+  }
+}

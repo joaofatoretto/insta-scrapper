@@ -277,6 +277,7 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 - **Logado/deslogado:** só logado observado.
 
 ## Curtidas
+- **Curtir e descurtir (sessão 6.1, visto ao vivo em 2026-12-23):** `usePolarisLikeMediaXIGLikeMutation` → `data.xig_media_like.media.{id, has_liked}`; `usePolarisLikeMediaXIGUnlikeMutation` → `data.xig_media_unlike`. Seguir e deixar de seguir: `usePolarisFollowMutation` → `data.xdt_create_friendship.friendship_status`; `usePolarisUnfollowMutation` → `data.xdt_destroy_friendship`. Quem as lê é `engagementOk`.
 - **Tela e ação (página `/p/<sc>/` carregada do zero, vista ao vivo em 2026-12-23, sessão 4.2):** clicar na **contagem ao lado do coração** ou, quando o criador esconde a contagem, no link **"outras pessoas"** (`href` `/p/<sc>/liked_by/`): os dois abrem um **diálogo "Curtidas" sem mudar a URL**. No modal da grade (sessão 1.3), o link "N curtidas" (mesmo `href`). Quais elementos: [dom-map.md](dom-map.md).
 - **Requisição:** `PolarisPostLikedByListDialogQuery` (POST `/api/graphql`, doc 28992206833783970, o mesmo de 2026-12-18); variáveis `media_id` e `show_story_rings`: **nenhum cursor nem tamanho de página**. Reaberto no mesmo documento, não foi visto se pede de novo.
 - **Raiz:** `data.fetch__XDTMediaDict`: `id` (`<pk>_<dono>`: **a resposta diz de qual post é a lista**) e `likers_connection`.
@@ -370,7 +371,7 @@ Duas telas diferentes:
 - Traz contagens sem abrir o perfil completo; `parseUserHoverCard` normaliza `user_dict` para `User` (as mídias da prévia ficam de fora). Observado só logado.
 
 ## DMs: inbox, conversa e solicitações
-Só mapa; **nenhuma mensagem foi enviada nem aceita** e nada foi digitado. Uma conversa já lida e antiga foi aberta sem mudar o estado de leitura; uma solicitação já lida foi aberta (o Instagram avisa que o remetente não sabe que você viu até você permitir). Texto de mensagem é dado não confiável e **nunca vai para log**.
+Na sondagem da 1.3, só mapa. Na sessão 6.1 uma mensagem de teste foi enviada à outra conta do usuário; nenhuma solicitação foi aceita. Uma conversa já lida e antiga foi aberta sem mudar o estado de leitura; uma solicitação já lida foi aberta (o Instagram avisa que o remetente não sabe que você viu até você permitir). Texto de mensagem é dado não confiável e **nunca vai para log**.
 
 - **Transporte:** consultas de lista e conversa por GraphQL (`IGD*`, `PolarisDirect*`). **Mensagens em tempo real chegam por WebSocket/MQTT, que o hook não vê.** O que foi mapeado é só o carregamento.
 
@@ -388,7 +389,10 @@ Só mapa; **nenhuma mensagem foi enviada nem aceita** e nada foi digitado. Uma c
 - **Mensagens:** `slide_messages.edges[].node` (1 a 11 por resposta visto): `id`, `message_id`, `offline_threading_id`, `timestamp_ms` (string), `sender_fbid`, `sender.{id,igid,name,user_dict.{username,full_name,id}}`, `text_body` (string ou `null`), `content.{__typename,text_body,text_fragments[]}`, `content_type`, `igd_snippet`, `reactions[]` (`reaction`, `sender_fbid`, `reaction_timestamp_ms`), `msg_reactions[]`, `replied_to_message_id`, `is_pinned`, `is_reported`, `igd_is_forwarded`, `is_ai_generated`, `tombstone_reason`.
 - **Mídia compartilhada** (post/reel enviado numa DM): `content.xma` (`target_url`, `target_id`, `title_text`, `caption_body_text`, `preview_image.url`, `preview_layout_type`, `cta_buttons[]`).
 - **Cursor de mensagens:** `slide_messages.page_info.{end_cursor,has_next_page,has_previous_page,start_cursor}`; carregar mensagens mais antigas não foi exercitado.
-- **Estado de leitura:** `marked_as_unread`, `slide_read_receipts[]`. Na lista, o texto "Não lido" aparece no DOM.
+- **Janela sobre o perfil (sessão 6.1):** o botão "Enviar mensagem" faz `POST /api/v1/direct_v2/create_group_thread/` (cria ou acha a conversa: `users[]`, `thread_v2_id`, `pending`, `has_reached_message_request_limit`, `last_non_sender_item_at`, `items[]`) e depois `IGDChatTabRootOffMsysQuery`, com a mesma raiz e forma da `IGDThreadDetailQuery`.
+- **Dá para escrever?** `reachability_status` `"REACHABLE"` em toda conversa vista; o código do Instagram tem valores `UNREACHABLE_*`. `system_folder` `"INBOX"`; `has_reached_message_request_limit` `true` nunca visto.
+- **Enviar (sessão 6.1, visto ao vivo em 2026-12-23):** `IGDirectTextSendMutation` → `data.xig_direct_text_send_with_slide_messaging_response.{message_id, timestamp_ms, id}`. É HTTP, então o hook vê. Numa falha, pelo código do Instagram, o campo vem `null` com `errors[]` (nunca visto).
+- **Estado de leitura:** `useIGDMarkThreadAsReadMutation` sai ao abrir. `marked_as_unread`, `slide_read_receipts[]`. Na lista, o texto "Não lido" aparece no DOM.
 
 ### Solicitações de mensagem
 - **Tela e ação:** aba **"Pedidos"** (`/direct/requests/`, título "Pedidos de contato"); botão "Solicitações ocultas" leva às ocultas. A visão padrão só mostra pedidos dos **últimos 30 dias** (texto "Os pedidos feitos há mais de 30 dias não são exibidos."); o botão **"Ver todos"** expande os antigos. Na lista expandida aparece um botão **"Delete all <N>"** (em inglês) que apaga todas as solicitações: nunca clicar sem decisão do usuário (ver `docs/dom-map.md`).
@@ -528,6 +532,8 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseKeywordSearch` | `PolarisKeywordSearchExplorePageRelayQuery`, `..._PaginationQuery` | [Hashtag](#hashtag), [Busca](#busca) |
 | `parseSuggestedUsers` | `PolarisProfileSuggestedUsersWithPreloadableQuery` (lista única: `hasMore` sempre `false`; vazia = sem sugestões) | [Contas sugeridas](#contas-sugeridas-de-um-perfil) |
 | `parseUserTagged` | `PolarisProfileTaggedTabContentQuery`, `..._connection` | [Marcações](#marcações-aba-de-marcados) |
+| `parseDirectThread`, `parseCreatedThread` | `IGDThreadDetailQuery` e `IGDChatTabRootOffMsysQuery`; `POST /api/v1/direct_v2/create_group_thread/` | [Conversa](#conversa) |
+| `parseDirectSend`, `parseCommentCreate` | `IGDirectTextSendMutation`, `usePolarisCommentCreateMutation` → `{ ok, id, at }`: sem id e sem um erro claro = `null`, nunca "não foi" | [Conversa](#conversa) |
 | `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` (entrada `kind: 'embedded'`) e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
 
 **Entradas embedded (sessão 1.6):** `parseNetEntry` com `kind: 'embedded'` lê o corpo `{ data }` e chama `parseEmbedded` (escolhe o parser pela chave de `data`, em `IG_DATA_KEYS`). Sem zod, para o content script: `ig/embedded.ts` (`IG_DATA_KEYS`, `extractEmbeddedData`; o `registry.ts` reexporta a mesma lista) e `ig/viewer.ts` (`viewerIdOfBody`, `viewerIdOfData`), cada um num subpath próprio de `@insta/shared`. Testes: `packages/shared/test/embedded.test.ts` (blocos inventados em volta das fixtures `embedded-post` e `embedded-reels`).
@@ -554,7 +560,8 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **O que `PolarisHashtagHeaderActionButtonsQuery` traz** para uma hashtag inexistente, escondida ou bloqueada (o job supõe `null`).
 - **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
 - **Conta privada, perfil restrito por idade, mídia removida, comentários desligados, perfil que bloqueou o usuário.** (Perfil inexistente foi visto em 2026-12-19: ver [Perfil](#perfil-user).)
-- **Estados "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
+- **Estado "Solicitado"** (ver `docs/dom-map.md`), `reachability_status` diferente de `REACHABLE`, o convite esgotado e um envio recusado.
+- **A resposta de publicar um comentário** (`usePolarisCommentCreateMutation` → `data.xig_comment_create.comment.{pk, created_at, text}`): a forma vem do código do Instagram; nenhum comentário foi publicado.
 - **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).
 - **Resposta suspeita a uma chamada direta** (sessão 2.6): nenhuma vista; ver [Chamada direta](#chamada-direta-sessão-26).
 - **Forma embutida** dos comentários e da grade relacionada em `/p/<shortcode>/` (existem, não foram digeridas; a captura do embutido as pula).

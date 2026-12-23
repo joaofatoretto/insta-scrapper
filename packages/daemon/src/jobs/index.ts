@@ -43,6 +43,7 @@ export {
   CONNECTIONS_MAX_REOPENS, CONNECTIONS_WAIT_MS, connectionsParamsSchema, connectionsReadOf, defaultConnectionScrolls, followersJob, followingJob, isConnectionKind,
 } from './connections';
 export type { ConnectionsParams } from './connections';
+export { THREAD_WAIT_MS, engageJob, outboundJob } from './outbound';
 export { AUDIENCE, audienceJob, audienceParamsSchema, audienceReadOf } from './audience';
 export type { AudienceParams } from './audience';
 export { DOWNLOAD, createDownloadJob, downloadEntries, downloadParamsSchema } from './download';
@@ -55,6 +56,7 @@ import { audienceJob } from './audience';
 import { commentsJob } from './comments';
 import { followersJob, followingJob } from './connections';
 import { likersJob } from './likers';
+import { engageJob, outboundJob } from './outbound';
 import { mediaProbeJob } from './media-probe';
 import { postJob } from './post';
 import { postsJob } from './posts';
@@ -68,12 +70,13 @@ import type { DownloadJobOptions } from './download';
 
 /**
  * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post), search (ig_search), similar
- * (similar_accounts), tagged (get_tagged), comments (get_comments), audience (engaged_audience), likers (get_likers), followers e following (get_followers e get_following), os de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
+ * (similar_accounts), tagged (get_tagged), comments (get_comments), audience (engaged_audience), likers (get_likers), followers e following (get_followers e get_following), outbound e engage (draft_dm, send_approved e engage, sessão 6.1), os de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
  * (download_media, sessão 3.1).
  */
 export function builtinJobRegistry(opts: { download?: DownloadJobOptions } = {}): JobRegistry {
   const r = new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(searchJob).register(similarJob).register(taggedJob)
     .register(commentsJob).register(audienceJob).register(likersJob).register(followersJob).register(followingJob)
+    .register(outboundJob).register(engageJob)
     .register(profileProbeJob).register(mediaProbeJob);
   if (opts.download) r.register(createDownloadJob(opts.download));
   return r;

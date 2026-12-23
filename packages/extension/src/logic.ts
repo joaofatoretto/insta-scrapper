@@ -3,6 +3,7 @@ import {
   ErrorCode, INSTAGRAM_ORIGIN, INSTAGRAM_URL_PATTERN, Method, RECONNECT_MAX_MS, RECONNECT_MIN_MS, detectBlockInUrl, igTabStatusSchema,
 } from '@insta/shared';
 import type { BlockCode, BlockSource, IgTabStatus, LocalGuardResetResult, RequestMessage, ResponseMessage } from '@insta/shared';
+import { boxSubmitTab, boxTypeTab, followSetTab, likeSetTab, threadOpenTab } from './act';
 import { directCall, directStatus } from './direct';
 import type { LocalGuard } from './local-guard';
 import { HELLO } from './messages';
@@ -94,6 +95,15 @@ export interface SwContext {
   onSignal?: (code: BlockCode, source: BlockSource) => void;
 }
 
+/** Escrever e agir na tela (sessão 6.1). */
+const ACT_METHODS: Readonly<Partial<Record<string, (api: BrowserApi, params: unknown, opts: SwContext) => Promise<IgStatusOutcome | { ok: true; result: unknown }>>>> = {
+  [Method.thread_open]: threadOpenTab,
+  [Method.box_type]: boxTypeTab,
+  [Method.box_submit]: boxSubmitTab,
+  [Method.follow_set]: followSetTab,
+  [Method.like_set]: likeSetTab,
+};
+
 /** Responde um request do daemon. Método fora daqui: UNKNOWN_METHOD. */
 export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: SwContext = {}): Promise<ResponseMessage> {
   const sig = ctx.onSignal ? { onSignal: ctx.onSignal } : {};
@@ -120,6 +130,8 @@ export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: S
   if (req.method === Method.connections_open) {
     return respond(req.id, await connectionsTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   }
+  const gesture = Object.hasOwn(ACT_METHODS, req.method) ? ACT_METHODS[req.method] : undefined;
+  if (gesture !== undefined) return respond(req.id, await gesture(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   if (req.method === Method.search_type) {
     return respond(req.id, await searchTypeTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   }

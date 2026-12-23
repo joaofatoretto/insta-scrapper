@@ -138,6 +138,8 @@ export const JOB_RPC_METHODS: readonly string[] = [
   'direct_call',
   // Da caixa à página de resultados (sessão 2.7): o job 'search' de hashtag e palavra.
   'search_open',
+  // Escrever e agir na aba (sessão 6.1): os jobs 'outbound' e 'engage'.
+  'outbound_get', 'outbound_fail', 'outbound_write', 'thread_open', 'follow_set', 'like_set',
 ];
 
 export interface StepContext {

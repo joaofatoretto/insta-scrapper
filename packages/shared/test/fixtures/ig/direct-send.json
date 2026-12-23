@@ -1,0 +1,12 @@
+{
+  "data": {
+    "xig_direct_text_send_with_slide_messaging_response": {
+      "message_id": "mid.$inventado3",
+      "timestamp_ms": "1000000000300",
+      "id": "n3"
+    }
+  },
+  "extensions": {
+    "is_final": true
+  }
+}

@@ -8,6 +8,8 @@ import {
   parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from './parsers';
 import { IG_DATA_KEYS } from './embedded';
+import { parseCommentCreate, parseCreatedThread, parseDirectSend, parseDirectThread } from './direct';
+import type { DirectThread, SendResult } from './direct';
 import { type ParseResult, isObj } from './read';
 
 export { IG_DATA_KEYS };
@@ -32,6 +34,10 @@ export interface IgResults {
   hashtagHeader: HashtagHeader;
   tagged: Page<Post>;
   suggested: Page<User>;
+  directThread: DirectThread;
+  createdThread: DirectThread;
+  directSend: SendResult;
+  commentCreate: SendResult;
 }
 export type IgKind = keyof IgResults;
 
@@ -57,6 +63,10 @@ const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } =
   hashtagHeader: parseHashtagHeader,
   tagged: parseUserTagged,
   suggested: parseSuggestedUsers,
+  directThread: parseDirectThread,
+  createdThread: parseCreatedThread,
+  directSend: parseDirectSend,
+  commentCreate: parseCommentCreate,
 };
 
 /** Friendly names (x-fb-friendly-name) das consultas GraphQL mapeadas; o doc_id muda sem aviso, o nome é a chave estável. */
@@ -85,6 +95,12 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   PolarisProfileTaggedTabContentQuery: 'tagged',
   PolarisProfileTaggedTabContentQuery_connection: 'tagged',
   PolarisProfileSuggestedUsersWithPreloadableQuery: 'suggested',
+  // Conversa aberta: na página /direct/t/<id>/ e na janela de conversa sobre o perfil (sessão 6.1).
+  IGDThreadDetailQuery: 'directThread',
+  IGDChatTabRootOffMsysQuery: 'directThread',
+  // O que a página manda ao enviar uma mensagem ou publicar um comentário (sessão 6.1).
+  IGDirectTextSendMutation: 'directSend',
+  usePolarisCommentCreateMutation: 'commentCreate',
 };
 
 /** Caminhos REST (já redigidos por endpointOf, sem a query) e o tipo de cada um. */
@@ -93,6 +109,7 @@ const REST: readonly (readonly [RegExp, IgKind])[] = [
   [/^\/api\/v1\/media\/:(id|seg)\/comments\/:(id|seg)\/child_comments\/$/, 'childComments'],
   [/^\/api\/v1\/friendships\/:(id|seg)\/followers\/$/, 'followers'],
   [/^\/api\/v1\/friendships\/:(id|seg)\/following\/$/, 'following'],
+  [/^\/api\/v1\/direct_v2\/create_group_thread\/$/, 'createdThread'],
 ];
 
 const GRAPHQL_PATHS = new Set(['/api/graphql', '/api/graphql/', '/graphql/query', '/graphql/query/']);

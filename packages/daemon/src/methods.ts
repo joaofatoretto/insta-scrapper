@@ -11,7 +11,7 @@ import {
 } from '@insta/shared';
 import type {
   ActionClass, AudienceWeights, ErrorCodeValue, BlockCode, DirectCallParams, DirectCallResult,
-  BreakerResetResult, BreakerStatusResult, CustomerProfile, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
+  BreakerResetResult, BreakerStatusResult, CustomerProfile, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse, Typing,
 } from '@insta/shared';
 import type { z } from 'zod';
 import type { AuditInput } from './audit';
@@ -59,6 +59,8 @@ export interface MethodContext {
   audienceWeights: AudienceWeights;
   /** Perfil de cliente da nota de aderência (sessão 4.5), lido do config.json a cada chamada; null = não configurado. Lança CustomerProfileError. */
   customerProfile?: () => CustomerProfile | null;
+  /** Ritmo da digitação (sessão 6.1), lido do config.json a cada chamada. Lança OutreachConfigError. */
+  typing: () => Typing;
   /** Prazo dos leads frios em dias (sessão 5.1), lido do config.json a cada chamada; ausente = o padrão. Lança LeadsConfigError. */
   leadRetentionDays?: () => number;
 }
@@ -175,7 +177,7 @@ const countPeople = (ctx: MethodContext) => (e: NetEntry): void => {
 };
 
 /** net_responses: encaminha e procura sinais de bloqueio nas entradas (o resultado sai como veio). */
-const netResponses: MethodHandler = async (params, ctx) => {
+export const netResponses: MethodHandler = async (params, ctx) => {
   const res = await forwardToExtension(Method.net_responses, {
     paramsSchema: netResponsesParamsSchema,
     resultSchema: netResponsesResultSchema,
@@ -205,7 +207,7 @@ async function countUnread(ctx: MethodContext): Promise<void> {
  * net_wait: encaminha com prazo maior que o da espera (timeoutMs + NET_WAIT_DAEMON_MARGIN_MS), para a extensão responder
  * TIMEOUT antes de o daemon desistir. O resultado traz o corpo da resposta (conteúdo do Instagram): nunca vai para log.
  */
-const netWait: MethodHandler = async (params, ctx) => {
+export const netWait: MethodHandler = async (params, ctx) => {
   const p = parseParams(netWaitParamsSchema, params);
   if (!p.ok) return p.error;
   const timeoutMs = (p.data.timeoutMs ?? NET_WAIT_DEFAULT_TIMEOUT_MS) + NET_WAIT_DAEMON_MARGIN_MS;

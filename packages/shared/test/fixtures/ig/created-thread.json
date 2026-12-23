@@ -1,0 +1,27 @@
+{
+  "thread_id": "300000000000000000000000000000000000001",
+  "reachability_status": 0,
+  "thread_title": "Pessoa Exemplo",
+  "is_group": false,
+  "is_spam": false,
+  "users": [
+    {
+      "pk": "2000000001",
+      "id": "2000000001",
+      "username": "conta_exemplo_dois",
+      "full_name": "Pessoa Exemplo",
+      "friendship_status": {
+        "following": true,
+        "reachability_status": 0
+      }
+    }
+  ],
+  "viewer_id": 9000000001,
+  "pending": false,
+  "system_folder": 0,
+  "input_mode": 0,
+  "thread_v2_id": "8000000000000001",
+  "has_reached_message_request_limit": false,
+  "items": [],
+  "status": "ok"
+}

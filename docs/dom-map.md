@@ -13,7 +13,7 @@ Os controles da interface que a extensão precisa achar para ler e agir, com o s
 - **Status.** `observado` (visto como descrito), `parcial` (visto, mas faltou um detalhe, dito na linha) ou `hipotese` (nunca visto).
 - **Só achar.** `selectors.ts` não clica nem digita. A ação fica para as sessões de ação, e toda ação passa pelo governador de ritmo e pelo disjuntor.
 
-Funções de apoio (puras): `findAll`, `findOne`, `clickTarget`, `normalizeText`, `labelMatches`, `svgLabelSelector`, `labelSelector`, `hrefSelector`, `iconSize`, e as que resolvem ambiguidades de uma tela (`findPostLike`, `findProfileFollowButton`, `followState`, `findThreadItems`, `hasUnreadMarker`, `findRequestButton`, `findRequestItems`, `visibleText`, `looksLikeRequestThread`, `findCommentSubmit`, `findThreadSend`, `findConnectionsLink`, `profileFollowLabel`, `findConnectionsDialog`, `recipientCheckboxSelector`, `findBlockNotice`, `isChallengePath`, `findProfileHandle`, `handleFromProfileHref`, `handleFromPictureAlt`).
+Funções de apoio (puras): `findAll`, `findOne`, `clickTarget`, `normalizeText`, `labelMatches`, `svgLabelSelector`, `labelSelector`, `hrefSelector`, `iconSize`, e as que resolvem ambiguidades de uma tela (`findPostLike`, `findProfileFollowButton`, `followState`, `findThreadItems`, `hasUnreadMarker`, `findRequestButton`, `findRequestItems`, `visibleText`, `looksLikeRequestThread`, `findCommentSubmit`, `findThreadSend`, `findThread`, `threadState`, `shownInThread`, `shownInPost`, `findMessageButton`, `findNewMessage`, `findRecipientOption`, `findStartChat`, `findFollowControl`, `findUnfollowConfirm`, `findHeart`, `findConnectionsLink`, `profileFollowLabel`, `findConnectionsDialog`, `recipientCheckboxSelector`, `findBlockNotice`, `isChallengePath`, `findProfileHandle`, `handleFromProfileHref`, `handleFromPictureAlt`).
 
 ## Navegação lateral (todas as páginas)
 
@@ -40,18 +40,24 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 - **Cuidado: estado de leitura.** Abrir uma conversa não lida a marca como lida para o outro lado ver. A sondagem só abriu uma conversa já lida e antiga; o efeito de abrir uma não lida **não foi observado** e deve ser tratado como "marca como lida".
 - **Não confundir:** o tempo relativo ("há 4 semanas") é um elemento com `aria-label`; não é um botão.
 
-## Conversa (`/direct/t/<thread_id>/`)
+## Conversa (`/direct/t/<thread_id>/`, ou a janela sobre outra página)
+
+O botão "Enviar mensagem" do perfil abre a conversa numa **janela sobre o próprio perfil**, sem mudar a URL (visto ao vivo em 2026-12-23, sessão 6.1): um bloco dentro de `[data-pagelet="IGDChatTabsRootContentOffMsys"]`, um por conversa aberta. O diálogo Nova mensagem abre a página `/direct/t/<id>/`. As duas têm as mesmas peças. Uma carga nova da página fecha as janelas e apaga o que estava na caixa.
 
 | Seletor | O que acha | Status |
 |---|---|---|
 | `threadComposer` | `div[role="textbox"][contenteditable="true"][data-lexical-editor="true"]`, `aria-placeholder` "Mensagem..." | observado |
 | `threadInfo` | ícone "Informações da conversa" (existe também em solicitações) | observado |
-| `threadSend` / `findThreadSend` | botão "Enviar" (ou "Send"), **só aparece com texto no compositor** | hipótese |
+| `threadSend` / `findThreadSend` | `div[role="button"][aria-label="Enviar"]` com um `svg` "Send": **só existe com texto no compositor** (no lugar do clipe de voz) | observado |
+| `threadProfileLink` / `findThread(raiz, handle)` | o link do topo, `a[aria-label="Abrir a página de perfil de <handle>"][href="/<handle>/"]`: é o que diz **de quem é a conversa**. `findThread` sobe dele até o bloco com as mensagens ou o compositor; duas conversas no mesmo bloco, dois compositores, ou duas janelas da mesma pessoa = `null` | observado |
+| `threadMessages` | `[data-pagelet="IGDMessagesList"]`; cada mensagem é um `[role="article"][aria-roledescription="message"]`, com a quebra de linha no texto e cada **emoji como `img`** (o emoji no `alt`) | observado |
+| `threadState` | por que não há onde escrever: "Accept" e "Bloquear" (solicitação da pessoa), convite à espera, ou "Você não pode enviar mensagens no momento" (abre o disjuntor). Só vale um texto solto, fora das mensagens e do link do topo: os dois são escritos por terceiros | hipótese (os textos vêm do código do Instagram) |
 
 - Outros ícones rotulados da conversa (**não usar**): "Ligação de áudio", "Ligação de vídeo", "Mais opções", "Escolha um emoji", "Clipe de voz", "Escolher um GIF ou uma figurinha", "Clipe"; por mensagem, ao passar o mouse: reagir, responder e mais opções. Há um `input` sem placeholder (anexo).
 - **Rede:** o conteúdo da conversa já veio da `IGDThreadDetailQuery` do inbox; ao abrir só vêm `IGDInboxHeaderOffMsysQuery`, `IGDSafetyNoticeOpportunityQuery` e `PolarisViewerSettingsQuery`.
-- **Cuidado:** o compositor é um editor Lexical (`contenteditable`), não um `input`: digitar exige eventos de teclado de verdade, e um `value` não existe. Cliques e teclas sintéticos têm `isTrusted: false` (follow-up da 1.2): decidir na sessão de DM o que o Instagram aceita.
-- **Não observado:** o botão "Enviar" (nada foi digitado), o estado "enviando" e o de erro de envio. O rótulo esperado é hipótese a conferir antes da sessão de DMs.
+- **Digitar no editor (Lexical), sessão 6.1, visto ao vivo:** `document.execCommand('insertText')` de uma tecla por vez funciona, com a janela sem o foco do sistema também; o editor redesenha depois, então duas teclas na mesma tarefa se perdem: cada uma espera a caixa mostrar a anterior. `insertLineBreak` do `execCommand` **estraga o texto**: a quebra sai de um `beforeinput` `insertLineBreak` mandado direto ao editor. Apagar é a tecla Backspace (`keydown`). **Enter envia, e nunca é mandado.** O texto é lido de volta com `editorText`: `<br>` é uma quebra, menos o `<br data-lexical-managed-linebreak>`, que é do editor.
+- **Clique em "Enviar"** (sessão 6.1): o clique sintético é aceito. A caixa esvazia, a mensagem aparece na lista e sai a `IGDirectTextSendMutation` (ver [endpoints.md](endpoints.md)).
+- **Não observado:** o estado "enviando" e o de erro. O código do Instagram tem "Mensagem não enviada. Tente novamente."
 
 ## Nova mensagem (ícone "Nova mensagem")
 
@@ -61,11 +67,12 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 |---|---|---|
 | `newMessageQuery` | `input[name="queryBox"]`, placeholder "Pesquisar..." | observado |
 | `newMessageRecipient` / `recipientCheckboxSelector(nome)` | `input[type="checkbox"][name="IGDRecipientContactSearchResultCheckbox"]`; o `aria-label` é o nome do contato (dado do Instagram: só em memória, nunca em log) | observado |
-| `newMessageConfirm` | botão "Conversa" (`div[role="button"]`); vem com `aria-disabled="true"` até escolher alguém (`isDisabled`) | observado |
+| `newMessageOption` / `findRecipientOption` | cada pessoa da busca: `[role="listbox"] [role="option"]`, com o nome e, por último, o handle. **O nome é escrito pela pessoa e pode imitar um handle**: só o último texto decide. `aria-selected` diz se está escolhida | observado |
+| `newMessageConfirm` / `findStartChat` | botão "Conversa" (`div[role="button"]`); vem com `aria-disabled="true"` até escolher alguém (`isDisabled`) | observado |
 | `dialogClose` | ícone "Fechar" dentro do diálogo | observado |
 
-- **Rede:** `IGDOmniPickerNullStateListQuery` (sugestões de contatos). Ao digitar na busca, a consulta de busca do diálogo não foi observada (nada foi digitado).
-- Fechado pelo "Fechar" sem escolher ninguém; nada foi enviado.
+- **Rede:** `IGDOmniPickerNullStateListQuery` (sugestões de contatos). Cada letra digitada dispara `IGDOmniPickerSearchResultsListQuery`, e a lista se refaz: enquanto carrega, as opções ficam no DOM sem tamanho (visto em 2026-12-23), então só vale a que está desenhada.
+- Escolher uma pessoa limpa a busca e a põe ao lado de "Para:"; "Conversa" abre `/direct/t/<id>/` pela SPA.
 
 ## Solicitações de mensagem (aba "Pedidos", `/direct/requests/`)
 
@@ -99,8 +106,9 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 | `findConnectionsDialog` | o `[role="dialog"]` com o título (`h2`) "Seguidores" ou "Seguindo": só para rolar | observado |
 | `dialogFollow` | botão "Seguir" de cada linha nos diálogos de curtidas, seguidores e seguindo | observado |
 
-- **Estados do botão:** "Seguindo" foi visto em 2026-12-23 (sessão 4.3), também num `button[type="button"]`, com uma seta para baixo. "Solicitado" e "Seguir de volta" **não foram observados**: `followState` aceita esses rótulos (e em inglês) como **hipótese**. Antes de qualquer seguir, a sessão de ação deve conferir o estado pelo rótulo e, melhor, pela rede (`friendship_status` do perfil).
-- **Rede depois de abrir o perfil:** `PolarisProfilePageContentQuery`, `PolarisProfilePostsQuery` e as de ruído. Seguidores: GET `/api/v1/friendships/<id>/followers/` e POST `/api/v1/friendships/show_many/`; seguindo: GET `.../following/` (e `max_id` ao rolar). **O que a rede mostra depois de clicar em "Seguir" não foi observado** (nada foi seguido).
+- **Estados do botão:** "Seguindo" foi visto em 2026-12-23 (sessão 4.3), também num `button[type="button"]`, com uma seta para baixo. "Seguir de volta" foi visto na sessão 6.1. "Solicitado" é o rótulo no código do Instagram, nunca visto na tela.
+- **Seguir e deixar de seguir (sessão 6.1, visto ao vivo em 2026-12-23), `findFollowControl`:** só o `button[type="button"]` do cabeçalho. Depois de seguir, o cabeçalho abre uma fila de contas sugeridas, cada uma com um `div[role="button"]` "Seguir": esses nunca valem. "Seguindo" abre um diálogo (`[role="dialog"][aria-modal]`) com o handle, "Adicionar à lista Amigos Próximos", "Adicionar aos Favoritos", "Silenciar", "Restringir" e "Deixar de seguir" (`findUnfollowConfirm`: só esse, e só se o diálogo diz o handle). O botão muda antes da resposta do Instagram.
+- **Rede depois de abrir o perfil:** `PolarisProfilePageContentQuery`, `PolarisProfilePostsQuery` e as de ruído. Seguidores: GET `/api/v1/friendships/<id>/followers/` e POST `/api/v1/friendships/show_many/`; seguindo: GET `.../following/` (e `max_id` ao rolar). Depois de seguir e de deixar de seguir: `usePolarisFollowMutation` e `usePolarisUnfollowMutation`.
 - **Abrir a lista de seguidores ou de seguindo (`connections_open`, sessão 4.3).** Os contadores têm `href="#"` (visto de novo em 2026-12-23, em 3 perfis), então o link não diz para onde vai: quem o identifica é a fileira inteira. O clique só sai se **tudo** isto vale, conferido ao achar o contador e de novo logo antes do clique (senão `NO_LIST`, sem clicar):
   1. a aba está exatamente em `/<handle>/`, nenhum diálogo está aberto, e a página tem um só `header` (fora de diálogos), com um só `h2`, que é o handle (uma conta comercial tem também um `h1`, o endereço);
   2. a fileira tem exatamente três células, na ordem publicações, seguidores e seguindo, cada uma com o texto inteiro dela (número e palavra: "11 posts", "31,3 mil seguidores", "770 seguindo"), e nada mais;
@@ -119,12 +127,12 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 |---|---|---|
 | `postActions` | `section` com os botões de ação | observado |
 | `postLike` / `findPostLike` | ícone "Curtir" na `section` de ações, **altura 24** | observado |
-| `postUnlike` | ícone "Descurtir" (estado curtido) | hipótese |
+| `postUnlike` / `findHeart` | ícone "Descurtir" (estado curtido), no lugar do "Curtir"; `findHeart` dá o botão do único coração do post e o estado | observado |
 | `postComment` | ícone "Comentar" | observado |
 | `postShare` | "Compartilhar" (página do post) ou "Compartilhar post" (modal) | observado |
 | `postSave` | ícone "Salvar" | observado |
 | `postCommentBox` | `textarea[aria-label="Adicione um comentário..."]` | observado |
-| `postCommentSubmit` / `findCommentSubmit` | botão "Postar" (desabilitado com a caixa vazia) | parcial (tag não guardada) |
+| `postCommentSubmit` / `findCommentSubmit` | botão "Postar" (`div[role="button"]` dentro do `form`; não existe com a caixa vazia). A `textarea` é **trocada por outra** quando deixa de estar vazia, e perde o foco: é achada de novo a cada tecla | observado (nunca clicado) |
 | `postLikedByLink` | `a[href$="/liked_by/"]`, texto "N curtidas" (no modal) ou "outras pessoas" (na página `/p/<sc>/`, contagem oculta); abre um diálogo sem mudar a URL. Para clicar, só `findLikesControl` | observado |
 | `findLikesControl` | o controle que abre a lista de quem curtiu, em `/p/<sc>/` (sessão 4.2): a contagem ao lado do coração ou o link "outras pessoas" | observado |
 | `postHeartLabel`, `postHeartChanged` | o rótulo do coração do post antes do clique que abre a lista, e se ele deixou de ser o mesmo depois | "Curtir" observado; "Descurtir" é hipótese (qualquer rótulo novo conta como mudança) |
@@ -134,7 +142,7 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 | `COMMENT_LINK` / `parseCommentHref` | link permanente de um comentário (a data dele): `a[href="/p/<sc>/c/<id>/"]`, um por comentário de primeiro nível | observado |
 
 - **Curtir do post x do comentário:** os comentários também têm um ícone "Curtir", com **altura 16** (o do post tem 24). `findPostLike` escolhe pelo tamanho (atributo `height`, senão a altura medida) e só dentro da `section`. Se um dia o Instagram deixar de pôr `height` no `svg`, a medição de layout continua separando os dois; o teste cobre o caso do comentário dentro da mesma `section`.
-- **Estados observados e não observados:** curtir, comentar, descurtir e salvar **não foram clicados**. Outros ícones da `section`: "Repostar" e "Mais opções".
+- **Estados observados e não observados:** curtir e descurtir foram clicados na sessão 6.1; comentar foi só digitado; salvar **não foi clicado**. Outros ícones da `section`: "Repostar" e "Mais opções".
 - **Postar x Postar:** a navegação lateral também tem "Postar" (criar post). `findCommentSubmit` parte da caixa de comentário e sobe poucos níveis; nunca usar `postCommentSubmit` sozinho.
 - **Lista de comentários na página `/p/<sc>/` (sessão 4.1, vista ao vivo em 2026-12-23):** uma `div` com `overflow-y` própria (uns 400 px de altura), cujos itens são `div`s irmãs: o comentário e, ao lado, o bloco do botão de respostas. O `scroll` com `target` `post_comments` rola esse contêiner (`scrollerOf`: o ancestral mais próximo do primeiro `COMMENT_LINK` que rola; sem nenhum, o documento), e **rolar pagina**.
 - **Fila de ações na página `/p/<sc>/` (sessão 4.2, vista ao vivo em 2026-12-23):** uma `section` com uma linha de irmãos, nesta ordem: `span` com o botão do coração (`div[role=button]` com o `svg` "Curtir", altura 24), `span[role=button]` só com a **contagem de curtidas**, `span` com o botão "Comentar", `span[role=button]` com a contagem de comentários, "Repostar", "Compartilhar" e as contagens deles; "Salvar" fica noutro bloco. **Contagem oculta pelo criador:** o elemento da contagem não existe, e abaixo da fila há outra `section` com "Curtido por <pessoa> e **outras pessoas**", em que "outras pessoas" é `a[role=link][href="/p/<sc>/liked_by/"]`. Post com 0 curtidas: não visto.
@@ -223,7 +231,7 @@ O content script lê a conta logada **a cada** `ig_status` (nada em cache: troca
 | id | valor do cookie `ds_user_id` (não é HttpOnly; validado por `IG_USER_ID_PATTERN`) | observado |
 | handle | `findProfileHandle`: link com texto visível "Perfil" (`LABELS.navProfile`; "Profile" é hipótese), `href` de um segmento só (`/<handle>/`, com a forma de `IG_HANDLE_PATTERN` e fora de `RESERVED_ROUTES`: `explore`, `reels`, `direct`, `accounts`, `p`, `stories`...) | observado |
 | conferência da foto | se o link tem uma `img` cujo `alt` nomeia um handle (`LABELS.profilePictureAlt`: "Foto do perfil de {handle}" observado; "{handle}'s profile picture" e "Foto de perfil de {handle}" hipóteses), tem que ser o mesmo handle do `href` (sem diferença de caixa); senão o link é ignorado. `alt` que não segue nenhum modelo não recusa o link | observado (pt-BR) |
-| conferência do viewer | o último `data.viewer.user.id` (ou `pk`) visto numa resposta capturada ou num dado embutido **desta página**, guardado com o id do cookie daquele momento (ver endpoints.md, "Captura do embutido") | observado na rede (`PolarisProfilePageContentQuery`) |
+| conferência do viewer | o último `data.viewer.user.pk` visto (só o `pk`: ao abrir uma conversa, `PolarisViewerSettingsQuery` traz em `id` outro número da mesma conta, sessão 6.1) numa resposta capturada ou num dado embutido **desta página**, guardado com o id do cookie daquele momento (ver endpoints.md, "Captura do embutido") | observado na rede (`PolarisProfilePageContentQuery`) |
 
 - **Resultado** (`account` e `accountReason` no `ig_status`): `{ id, handle, viewerChecked }`; sem sessão = `null` + `not_logged_in`; logado sem o cookie (ou com valor fora do padrão) = `null` + `no_id`; viewer anotado com o **mesmo** cookie de agora e id diferente = `null` + `viewer_mismatch` (página em transição); com id mas sem o link = `{ id, handle: null }` + `no_profile_link`. Viewer anotado com **outro** cookie (a conta mudou depois) é ignorado. `viewerChecked` = o viewer desta página confirmou o id.
 - **Ignorados de propósito:** o avatar do cabeçalho do perfil visitado (não é link; observado), links de perfil sem o texto "Perfil" (autor de post, linhas de listas), links de rotas reservadas ou de mais de um segmento. Dois links "Perfil" coerentes que discordam entre si = sem handle.

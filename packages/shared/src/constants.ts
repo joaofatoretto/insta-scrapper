@@ -229,6 +229,33 @@ export function scrollClassOf(target: ScrollTarget): 'list_scroll' | 'connection
 export const CONNECTIONS_DEFAULT_TIMEOUT_MS = 15_000;
 export const CONNECTIONS_MAX_TIMEOUT_MS = 30_000;
 
+// Escrever e agir na tela (sessão 6.1) ---------------------------------------------------------------------------------
+/** Como abrir uma conversa: o botão "Enviar mensagem" do perfil aberto, ou o diálogo "Nova mensagem" do inbox. */
+export const THREAD_VIAS = ['profile', 'new_message'] as const;
+export type ThreadVia = (typeof THREAD_VIAS)[number];
+/**
+ * A conversa aberta, pela tela: ready (há onde escrever), request (é uma solicitação da pessoa que o usuário não aceitou), limited (o
+ * Instagram espera a pessoa aceitar o convite), restricted (o Instagram diz que a conta não pode enviar mensagens agora: é um sinal de
+ * bloqueio) ou closed (não há onde escrever, sem dizer por quê).
+ */
+export const THREAD_STATES = ['ready', 'request', 'limited', 'restricted', 'closed'] as const;
+export type ThreadState = (typeof THREAD_STATES)[number];
+/** O que muda no botão de seguir e no coração. unlike existe para desfazer. */
+export const FOLLOW_ACTIONS = ['follow', 'unfollow'] as const;
+export type FollowAction = (typeof FOLLOW_ACTIONS)[number];
+export const LIKE_ACTIONS = ['like', 'unlike'] as const;
+export type LikeAction = (typeof LIKE_ACTIONS)[number];
+/** O botão de seguir de um perfil, em cada estado. */
+export const FOLLOW_STATES = ['follow', 'following', 'requested', 'follow_back'] as const;
+export type FollowState = (typeof FOLLOW_STATES)[number];
+/** thread_open: prazo (o diálogo Nova mensagem digita o handle inteiro). */
+export const THREAD_OPEN_TIMEOUT_MS = 45_000;
+/** Um clique e a conferência dele (seguir, curtir, enviar). */
+export const ACT_TIMEOUT_MS = 30_000;
+/** Digitar um trecho: teto do pedido. Um texto longo vai em vários pedidos (BOX_CHUNK_GRAPHEMES), cada um continua o que já está na caixa. */
+export const BOX_TYPE_MAX_TIMEOUT_MS = 180_000;
+export const BOX_CHUNK_GRAPHEMES = 120;
+
 // Digitação na caixa de busca (sessão 2.4) ----------------------------------------------------------------------------
 /** Texto máximo de uma busca digitada (caracteres, já sem os espaços das pontas). */
 export const SEARCH_QUERY_MAX_CHARS = 60;

@@ -30,6 +30,9 @@ import { loadCustomerProfile } from './people/customer-profile';
 import { registerPeopleMethods } from './people/methods';
 import { loadLeadRetentionDays } from './leads/config';
 import { registerLeadMethods } from './leads/methods';
+import { loadTyping } from './outbound/config';
+import { registerOutboundMethods } from './outbound/methods';
+import { Outbox } from './outbound/outbox';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
 import { createImageConverter } from './media/ffmpeg';
@@ -204,7 +207,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   // Sessão 3.2: video_script_export.
   // Sessão 4.5: people_enrich, people_filter e people_list.
   // Sessão 5.1: leads_retention; sessão 5.2: leads_save, leads_list, leads_get, leads_update e leads_export.
-  const methods = registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))))));
+  // Sessão 6.1: outbound_* (mensagens a enviar), thread_open, follow_set e like_set.
+  const methods = registerOutboundMethods(registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())))))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
   const clock = options.clock ?? systemClock;
@@ -232,6 +236,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs,
     likesHalt: { on: false }, connectionsHalt: { code: null }, connectionsUnread: { on: false }, audienceWeights,
     audit: (input) => void audit.write(input),
+    typing: () => loadTyping(options.configDir),
     customerProfile: () => loadCustomerProfile(options.configDir),
     leadRetentionDays: () => loadLeadRetentionDays(options.configDir),
     videoScript: {
@@ -387,6 +392,9 @@ export function createDaemon(options: DaemonOptions): Daemon {
           server.off('error', reject);
           const addr = server.address();
           if (addr && typeof addr === 'object') boundPort = addr.port;
+          // Um envio que a execução anterior não viu terminar pode ter ido: fica uncertain, e ninguém o repete. Como os jobs, só depois do listen.
+          const unsure = new Outbox(store).recover();
+          if (unsure > 0) log(unsure + ' mensagens com o envio sem resposta certa: o usuário confere cada uma (pnpm -s insta resolve)');
           jobs.startRunner();
           resolve(boundPort);
         });

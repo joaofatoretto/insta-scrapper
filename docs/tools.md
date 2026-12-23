@@ -473,6 +473,36 @@ Grava uma lista em CSV: `list`, `path` e, para só parte dela, `status` e `tag`.
 - **Fórmulas:** uma célula que uma planilha leria como fórmula (`=`, `+`, `-`, `@`, também depois de espaços ou caracteres invisíveis) ganha um apóstrofo na frente: uma nota "+55…" sai "'+55…". O mesmo depois de um `;` no meio do texto, porque o Excel em português separa colunas por ele.
 - O arquivo tem dados de pessoas e fica fora da retenção: apagá-lo é com o usuário. Quem está na supressão sai marcado em `suprimido`.
 
+### `draft_dm`
+Escreve uma DM e a deixa na caixa da conversa, **sem enviar** (sessão 6.1): `handle` (alguém com o perfil já lido) e `text` (até 1000 caracteres, quebras de linha valem). Guarda a mensagem como rascunho e começa um job `outbound`, que abre o perfil, confere pelo id que é a pessoa certa, abre a conversa e digita como pessoa. Repetir com o mesmo texto não cria outra mensagem.
+
+- Resposta: `id` (da mensagem), `to`, `status`, `inBox` (o texto está na caixa) e o job. O texto não volta na resposta.
+- O texto fica na caixa até a aba mudar de página: o Instagram não o guarda. O usuário pode enviar ali mesmo (essa mensagem o daemon não fica sabendo que foi), ou aprovar.
+- **Aprovar é só do usuário, num terminal:** `pnpm -s insta approve <id>` mostra para quem é e o texto exato, e pede a palavra `APROVAR`. Nenhuma tool aprova. O status `aprovado` de um lead não é uma aprovação.
+
+### `send_approved`
+Envia uma mensagem aprovada, pelo `id` e só por ele: exatamente o texto aprovado, só para aquela pessoa, **uma vez**. Serve para a DM de `draft_dm` e para o comentário de `engage`.
+
+- Antes do clique, confere de novo: a pessoa (pelo id, no perfil e na conversa), a aprovação, a supressão (pelo id e pelo handle aberto), o disjuntor, a conta ativa e se a caixa tem exatamente o texto. A licença é `dm_new`, ou `dm_reply` se a pessoa já escreveu na conversa, ou `comment`; a pausa antes de uma DM costuma passar de um minuto, então acompanhe o job.
+- `status` no fim: `sent` (`confirmedBy`: `both` = a resposta do Instagram e a mensagem na tela; `network` = só a resposta; `user` = o usuário conferiu); `failed`, com o motivo em `code`; ou `uncertain`.
+- **`uncertain` = pode ter ido** (o clique saiu e a resposta não chegou, ou o daemon caiu no meio). A mensagem nunca é repetida, e nenhuma outra sai para a mesma pessoa, até o usuário olhar a conversa e rodar `pnpm -s insta resolve <id>`.
+- **Ninguém recebe a mesma mensagem duas vezes:** o mesmo texto (sem diferença de maiúsculas e espaços) para a mesma pessoa, por DM ou comentário, ou no mesmo post, é recusado na aprovação e no envio (`DUPLICATE_MESSAGE`), também depois de a retenção apagar o texto, e também se ele já aparece na conversa, mandado por esta conta.
+- Uma recusa de antes do clique (a aba saiu da página, a caixa mudou) deixa a aprovação valendo: dá para pedir o envio de novo.
+
+### `engage`
+Um gesto pela tela, com a conta do usuário: `action` `follow` ou `unfollow` (`handle`), `like` ou `unlike` (`url` do post), ou `comment` (`url` e `text`), que só **deixa o texto na caixa** do post: publicar pede a aprovação do usuário e `send_approved`, como uma DM. São ações públicas: só quando o usuário pedir. Já como pedido = nada é clicado (`changed: false`). Cada uma gasta a licença da sua classe (`follow` vale para as duas de seguir, `like` para as duas de curtir).
+
+| Código (as três tools) | Quando |
+|---|---|
+| `CANNOT_MESSAGE` | o Instagram diz que a pessoa não é alcançável |
+| `REQUEST_PENDING` | uma solicitação à espera: a da conta, que a pessoa não aceitou, ou a da pessoa, que só o usuário aceita |
+| `SUPPRESSED`, `NOT_APPROVED`, `DUPLICATE_MESSAGE`, `WRONG_STATUS` | a mensagem não pode sair: ver acima |
+| `WRONG_PERSON` | o handle hoje é de outra pessoa: nada digitado |
+| `BOX_NOT_EMPTY`, `BOX_MISMATCH` | a caixa tem outro texto (não é tocado), ou deixou de ter o que foi digitado: nada enviado |
+| `SEND_REFUSED`, `SEND_UNCERTAIN` | o Instagram disse que não enviou; ou não se sabe |
+| `NO_CONTROL` | a página não mostra o controle na forma conhecida: numa DM, a pessoa pode não receber mensagens (sem o botão, sem onde escrever), a página demorou, ou a interface mudou. A aprovação continua valendo |
+| `NOT_CHANGED` | o clique não mudou o botão, ou o Instagram respondeu que não |
+
 ### `download_media`
 Baixa para a biblioteca local (sessão 3.1) a mídia de posts que já estão no banco, por um job `download`. O download vai **direto ao CDN, sem a conta**: não passa pelo governador nem pela aba e não precisa da extensão. Só a releitura de URLs vencidas (uma por criador por pedido) abre o perfil na aba, pelo governador e pelo disjuntor, como `list_posts`.
 
@@ -636,6 +666,18 @@ Encaminhados à extensão pelo daemon (`packages/daemon/src/methods.ts`), com sc
 | `search_type` (sessão 2.4) | `{ query, timeoutMs? }`: `query` sem os espaços das pontas, 1 a 60 caracteres, sem caractere de controle nem quebra de linha; prazo até 60 s (padrão 30 s) | `{ pageId, typed, lastKeyAt, focused, visible, cleared, ms, diag? }`: um `page_view` por pedido (alvo da auditoria `search_box`; o texto nunca vai para log nem auditoria). O content script acha a caixa de busca visível (`searchInput`), clica no ponto dela como pessoa (o elemento em `elementFromPoint` no centro do input, que é o `div[role=button]` que o cobre; outra coisa da página nesse ponto = clica no próprio input), espera o foco (até 1,5 s; senão `focus()`), apaga o texto anterior se houver (Ctrl+A e Backspace) e digita uma tecla por vez (pausas de ~140 ms, de 60 a 450 ms, e uma hesitação de 400 a 1200 ms em 5% das teclas). Nunca aperta Enter, nunca clica num resultado, nunca abre um perfil: a página busca sozinha (`PolarisSearchBoxRefetchableQuery`, capturada pelo `net_wait` com o `pageId`). `typed` = teclas; `lastKeyAt` = hora da última tecla (epoch ms); `focused` = o input tinha o foco no fim; `cleared` = havia texto e foi apagado; `diag` = contagens e sim/não para conferir ao vivo (candidatas, visíveis, alvo do clique, de onde veio o foco). Prazo curto para o texto todo = `TIMEOUT` antes de clicar; nenhuma caixa visível = `NO_SEARCH_BOX` sem clicar (abra `/explore/` e tente de novo). Uma digitação por aba (`BUSY`); aba deslogada = `NOT_LOGGED_IN`. Extensão anterior à 2.4 = `UNKNOWN_METHOD` |
 | `search_open` (sessão 2.7) | `{ query, how, timeoutMs? }`: `query` = o texto exato que `search_type` digitou (mesmas regras); `how` `inspect` (só contar: nada clicado, nenhuma tecla, foco intocado), `link` (clicar na sugestão que leva à página de resultados do texto exato), `enter` (Enter na caixa) ou `auto` (`link` se houver alvo, senão `enter`); prazo até 40 s (padrão 20 s) | `{ pageId, method, arrived, at, ms, totalMs, diag }`: `inspect` é de graça (sem governador, sem auditoria, sem guarda local); os outros, um `page_view` com o alvo `search_results` (o texto nunca vai para log nem auditoria). Precondição dos gestos: uma caixa visível com o texto exato (NFC); senão `NO_SEARCH_BOX` sem agir. `link`: o alvo é o 1º link visível para `/explore/search/keyword/?q=<texto>` (q igual ao texto: NFC, sem diferença de caixa, espaços colapsados) ou, sem ele, o item da hashtag exata `/explore/tags/<tag>/` (só com texto começando por `#`); pausa, lê de novo e clica só nele (nunca perfil, post, local ou outra sugestão); sem alvo = `NO_RESULTS_LINK`. `enter`: `focus()` no input se preciso, pausa e keydown, keypress e keyup de Enter, com `form.requestSubmit()` se o input estiver num form (o envio implícito do navegador); não abriu a página na interface de 2026-12-19. O gesto roda depois da resposta do content script; o service worker espera a URL virar a página de resultados do texto (a da hashtag é caminho: a SPA redireciona) por 8 s: chegou = `arrived` true, `at` `results`, `ms` do gesto à chegada; ficou em `/explore/` ou parou na hashtag = `SEARCH_NOT_OPENED`; outra página = `WRONG_PAGE`. Nunca tenta de novo nem vai por `location`. `method` `link`, `enter` ou `none` (inspect); `at` = classe da URL da aba (`results`, `tags`, `explore`, `other`), nunca a URL. `diag` (só contagens, sim/não e classes curtas; nunca texto, href ou o texto buscado): caixas (`inputs`, `visibleInputs`, `valueMatches`, `inputFocused`, `inputInForm`, `formHasSubmit`, `willSubmit`, `focusCalled`), links visíveis por classe (`resultsExact`, `resultsOther`, `tagExact`, `tagOther`, `profile`, `post`, `location`, `other`), itens "ver todos os resultados" (`seeAll`, `seeAllLinks`, `seeAllLinkClass`), a forma do alvo (`target`: tipo, tag, role, role do contêiner, num diálogo, distância do input), elementos com o texto buscado (`queryTextExact`, `queryTextContains`, `queryRow`) e clicáveis perto da caixa (`nearClickables`, `nearNoHref`). Um pedido por aba (`BUSY`); aba deslogada = `NOT_LOGGED_IN`. Extensão anterior à 2.7 = `UNKNOWN_METHOD` |
 
+Escrever e agir (sessão 6.1; schemas em `packages/shared/src/outbound.ts`): **só um job os chama** (pelo `/rpc` direto = `FORBIDDEN`), porque a aba é uma só e nada pode navegar no meio de um texto.
+
+| Método | Params | Resultado |
+|---|---|---|
+| `thread_open` | `{ handle, via }`: `profile` (o botão do perfil aberto) ou `new_message` (o diálogo Nova mensagem, no inbox) | `{ pageId, visible, ms, state }`: a conversa com a pessoa na tela; `state` `ready`, `request`, `limited`, `closed`. Um `page_view`. O aviso de que a conta não pode enviar mensagens abre o disjuntor |
+| `outbound_write` | `{ id, action, person, reply }`: a mensagem, `draft` ou `send`, de quem é a página aberta e se ela já escreveu na conversa | `{ status, typed }`. Digita em trechos (`box_type`) e, com `send`, clica uma vez (`box_submit`) e confirma. Uma licença `dm_new`, `dm_reply` ou `comment` |
+| `follow_set`, `like_set` | `{ handle, action }`, `{ shortcode, action }` | `{ pageId, visible, ms, before, after }`. Uma licença `follow` ou `like` |
+
+`box_type` e `box_submit` vão só do daemon para a extensão: não existem no `/rpc`. `box_submit` responde `refused` só quando é certo que nada foi clicado; um erro dele quer dizer "não se sabe", e a mensagem fica `uncertain`.
+
+Só do banco: `outbound_create` (`{ kind: 'dm', userId | handle, text }` ou `{ kind: 'comment', shortcode, text }`), `outbound_get`, `outbound_edit` (derruba a aprovação), `outbound_approve` (`{ id, text, by }`: `text` é o que quem aprova viu, e tem de ser o guardado), `outbound_cancel` e `outbound_resolve` (`{ id, sent }`).
+
 ## Métodos de job no `/rpc`
 
 Resolvidos pelo daemon (`packages/daemon/src/jobs/methods.ts`), com schemas em `packages/shared/src/jobs.ts`. As tools acima usam `job_get`, `job_list`, `job_cancel` e `job_resume`.
@@ -781,6 +823,11 @@ Começados pelas tools `get_followers` e `get_following` (ou pelo `/rpc`): `{ "t
 - **Pausa:** `CONNECTIONS_DAY_LIMIT` (pessoas ou gestos do dia), com `retryAt`. O teto por hora da classe só faz esperar (`waiting`).
 - **Gravação:** a conta, as pessoas e uma aresta `follows` por pessoa, sempre de quem segue para quem é seguido. Migração 12: `audit.people`, o número de pessoas de cada resposta.
 - **Resumo:** `limit`, `shown`, `collected`, `truncated`, `limited`, `pages`, `rows` (linhas entregues, com as repetidas), `scrolls`, `reopens`, `warnings`, `stop`, `code`.
+
+### Tipos `outbound` e `engage` (sessão 6.1)
+`outbound`: `{ id, action }` (`draft` ou `send`), usado por `draft_dm`, `send_approved` e o `comment` de `engage`. Os params só têm o id: o texto fica na tabela `messages`. Um passo só, sempre do começo: retomar recarrega a página e confere a pessoa de novo; o que não se repete é o banco que garante. Sem orçamento da classe = `waiting`, com a aprovação valendo. Resumo: `kind`, `action`, `status`, `typed`.
+
+`engage`: `{ action, handle }` (`follow`, `unfollow`) ou `{ action, shortcode }` (`like`, `unlike`). Espera a resposta do Instagram ao clique, porque o botão muda antes dela. Resumo: `action`, `before`, `after`, `changed`.
 
 ### Tipo `download` (sessão 3.1)
 Começado pela tool `download_media` (ou pelo `/rpc`): `{ "type": "download", "params": { "handle": "conta_exemplo", "limit": 30 } }`. Params (um alvo só): `posts` (1 a 200 ids de post, pks sem o dono ou shortcodes), `handle` (handle válido: os posts do dono no banco, mais novos primeiro) ou `jobId` (os posts do resultado de um job); `limit?` (1 a 200, só com `handle` ou `jobId`; padrão 200); `types?` (`video`, `images`, `thumb`, `audio`; padrão `video`, `images`, `thumb`). Código em `packages/daemon/src/jobs/download.ts` e `packages/daemon/src/media/`.
