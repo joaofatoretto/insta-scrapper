@@ -82,7 +82,10 @@ export const postDetailSchema = z.object({
   shortcode: z.string().nullable(),
   type: z.enum(POST_TYPES),
   productType: z.string().nullable(),
+  /** Como em posts_list: num reel sem taken_at no banco, a data estimada pelo id (takenAtEstimated true). */
   takenAt: z.number().int().nullable(),
+  /** true = takenAt veio do id do post, não de uma resposta; o banco continua sem data. */
+  takenAtEstimated: z.boolean(),
   caption: z.string().nullable(),
   hashtags: z.array(z.string()).nullable(),
   mentions: z.array(z.string()).nullable(),

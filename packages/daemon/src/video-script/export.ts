@@ -221,7 +221,7 @@ export async function exportToVideoScript(read: ExportRead, env: VideoScriptExpo
     // O meta que já estava é de uma leitura mais nova que a nossa: fica (só runs e downloaded mudam).
     const prev = isObj(old) ? old : null;
     const metaKept = prev !== null && fetchedAtMs(prev['fetched_at']) > fetchedAtMs(ours['fetched_at']);
-    const meta: JsonObject = prev !== null && metaKept ? keepNewerMeta(prev, p.run) : mergeMeta(ours, old);
+    const meta: JsonObject = prev !== null && metaKept ? keepNewerMeta(prev, p.run, row.taken_at) : mergeMeta(ours, old);
     const prevSource = prev?.['source'];
     const keptSource = metaKept && isObj(prevSource) && typeof prevSource['mode'] === 'string' ? prevSource['mode'] : null;
     const m = await placeMedia(row, media, dir, { library: env.library, convert: env.convert, ...(env.fs ? { fs: env.fs } : {}) });

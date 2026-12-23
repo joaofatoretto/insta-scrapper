@@ -64,8 +64,13 @@ export const postListItemSchema = z.object({
   ownerUsername: z.string().nullable(),
   type: z.enum(POST_TYPES),
   productType: z.string().nullable(),
-  /** taken_at (segundos Unix); null = nenhuma resposta trouxe (a aba Reels não traz). */
+  /**
+   * taken_at (segundos Unix); null = nenhuma resposta trouxe (a aba Reels não traz) e não há estimativa. Num reel sem taken_at no
+   * banco, a data estimada pelo id do post (takenAtEstimated true).
+   */
   takenAt: z.number().int().nullable(),
+  /** true = takenAt veio do id do post (reel visto só na aba Reels, sem taken_at no banco), não de uma resposta; o banco continua sem data. */
+  takenAtEstimated: z.boolean(),
   caption: z.string().nullable(),
   hashtags: z.array(z.string()).nullable(),
   mentions: z.array(z.string()).nullable(),

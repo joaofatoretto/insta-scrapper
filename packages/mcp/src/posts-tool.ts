@@ -209,8 +209,11 @@ export function postOut(p: PostListItem, fields: readonly ListPostsField[]): { o
   };
   const o: Record<string, unknown> = { shortcode: p.shortcode, type: p.type };
   for (const f of fields) {
-    if (f === 'takenAt') o.takenAt = p.takenAt === null ? null : iso(p.takenAt * 1_000);
-    else if (f === 'views') o.views = p.views;
+    if (f === 'takenAt') {
+      o.takenAt = p.takenAt === null ? null : iso(p.takenAt * 1_000);
+      // Data estimada pelo id (reel visto só na aba Reels): marcada; a chave só aparece quando vale.
+      if (p.takenAtEstimated) o.takenAtEstimated = true;
+    } else if (f === 'views') o.views = p.views;
     else if (f === 'likes') o.likes = p.likes;
     else if (f === 'comments') o.comments = p.comments;
     else if (f === 'duration') o.duration = p.videoDuration;
@@ -282,7 +285,8 @@ function hintsOf(job: JobView, summary: Record<string, unknown> | null | undefin
   if (kind === 'reels' && undated > 0) {
     h.push(
       undated + ' reels sem data nem legenda: a aba Reels não traz, e a grade não os mostrou (reels fora da grade, ou a leitura da grade ' +
-        'parou antes de chegar a eles). Continuam no resultado.',
+        'parou antes de chegar a eles). Continuam no resultado, com a data estimada pelo id do post (takenAtEstimated: true); get_post pelo ' +
+        'shortcode traz a data real, a legenda e o vídeo (um page view cada).',
     );
   }
   const older = num(summary, 'olderThanSince') ?? 0;

@@ -5,6 +5,7 @@ import type { CommentRow, MediaRow, PostRow, UserRow } from '../db/store';
 import { rowChildrenMissing, rowType, rowViews } from '../post-rows';
 import type { VideoScriptSourceMode } from '@insta/shared';
 import { VIDEO_SCRIPT_VIA } from '@insta/shared';
+import { takenAtFromPostId } from '@insta/shared/ig';
 
 /** Um objeto JSON com a ordem das chaves de inserção (a do Python). */
 export type JsonObject = Record<string, unknown>;
@@ -98,6 +99,9 @@ export function buildMeta(input: MetaInput): JsonObject {
   } else if (kind === 'image' && first?.image_url) {
     images = [{ url: first.image_url, type: 'Image' }];
   }
+  // Reel sem taken_at (visto só na aba Reels): posted_at estimado pelo id, com posted_at_estimated logo depois. Outros tipos sem
+  // taken_at ficam com null. A estimativa só vai ao arquivo, nunca ao banco.
+  const estimated = row.taken_at === null && kind === 'reel' ? postedAt(takenAtFromPostId(row.id)) : null;
   const meta: JsonObject = {
     id: 'ig_' + sc,
     platform: 'instagram',
@@ -105,7 +109,8 @@ export function buildMeta(input: MetaInput): JsonObject {
     url: postUrl(sc),
     account: owner.username,
     account_name: owner.full_name,
-    posted_at: postedAt(row.taken_at),
+    posted_at: estimated ?? postedAt(row.taken_at),
+    ...(estimated !== null ? { posted_at_estimated: true } : {}),
     caption: row.caption ?? '',
     hashtags: jsonList(row.hashtags),
     mentions: jsonList(row.mentions),
@@ -156,6 +161,11 @@ const isObj = (v: unknown): v is JsonObject => typeof v === 'object' && v !== nu
  */
 export function mergeMeta(meta: JsonObject, old: unknown): JsonObject {
   if (!isObj(old)) return meta;
+  // Data real nunca cai para estimada: se a nossa é estimada e o meta antigo tem posted_at real, fica o antigo e a marca some.
+  if (meta['posted_at_estimated'] === true && typeof old['posted_at'] === 'string' && old['posted_at_estimated'] !== true) {
+    meta['posted_at'] = old['posted_at'];
+    delete meta['posted_at_estimated'];
+  }
   if (meta['first_comment'] === null && old['first_comment'] !== undefined && old['first_comment'] !== null) meta['first_comment'] = old['first_comment'];
   const latest = meta['latest_comments'];
   if (Array.isArray(latest) && latest.length === 0 && Array.isArray(old['latest_comments']) && old['latest_comments'].length > 0) {
@@ -183,8 +193,14 @@ export const fetchedAtMs = (v: unknown): number => (typeof v === 'string' ? Date
  * O meta.json que já estava é mais novo que o nosso (outra leitura, ex. um fetch do Apify depois da nossa): fica o conteúdo dele
  * (métricas, histórico, fetched_at, source, URLs...); só runs ganha a união ordenada com run. downloaded quem decide é a mídia.
  */
-export function keepNewerMeta(old: JsonObject, run: string | undefined): JsonObject {
+export function keepNewerMeta(old: JsonObject, run: string | undefined, takenAt: number | null = null): JsonObject {
   const meta: JsonObject = { ...old };
+  // O meta que ficou tem a data estimada e o banco já tem a real: a real troca a estimada e a marca some.
+  const real = postedAt(takenAt);
+  if (meta['posted_at_estimated'] === true && real !== null) {
+    meta['posted_at'] = real;
+    delete meta['posted_at_estimated'];
+  }
   if (run !== undefined || 'runs' in old) {
     const runs = new Set<string>();
     if (Array.isArray(old['runs'])) for (const r of old['runs']) if (typeof r === 'string') runs.add(r);

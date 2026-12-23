@@ -158,7 +158,10 @@ describe('post_get: viewsReadAt e o post fresco pelo banco', () => {
       ['fresh', null, false], ['missing', null, false], ['missing', null, false], ['missing', null, false], ['fresh', null, false],
     ]);
     expect(posts[0]).toMatchObject({ readAt: updated1, post: { views: 1_234, viewsReadAt: updated1, commentsRead: false } });
-    expect(posts[1].post).toMatchObject({ type: 'reel', takenAt: null, viewsReadAt: expect.any(Number) });
+    // Reel só da aba Reels: a data vem estimada pelo id, marcada; o banco continua sem taken_at.
+    expect(posts[1].post).toMatchObject({ type: 'reel', takenAt: expect.any(Number), takenAtEstimated: true, viewsReadAt: expect.any(Number) });
+    expect(posts[0].post).toMatchObject({ takenAt: 1_765_000_001, takenAtEstimated: false });
+    expect(st.getPost(clipsPost({ n: 2 }).id!)!.taken_at).toBeNull();
     expect(posts[2].post).toMatchObject({ type: 'carousel', childrenMissing: true });
     // A consulta velha deste mesmo post leu os comentários: continua valendo.
     expect(posts[4].post.commentsRead).toBe(true);

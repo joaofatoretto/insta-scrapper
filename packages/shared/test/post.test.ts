@@ -182,7 +182,7 @@ describe('post_get e get_post: schemas', () => {
       expect(postGetParamsSchema.safeParse(bad).success).toBe(false);
     }
     const post = {
-      id: '3000000000000000005_1000000001', shortcode: 'EXEMPLO05', type: 'carousel', productType: 'carousel_container', takenAt: 1765000005,
+      id: '3000000000000000005_1000000001', shortcode: 'EXEMPLO05', type: 'carousel', productType: 'carousel_container', takenAt: 1765000005, takenAtEstimated: false,
       caption: 'Carrossel inventado', hashtags: [], mentions: [], videoDuration: null, views: null, viewsReadAt: null, playCount: null, viewCount: null, likes: 2,
       comments: 1, shares: null, music: null, isPinned: null, isPaidPartnership: false, mediaCount: 1, childrenMissing: false,
       owner: { id: '1000000001', username: 'conta_exemplo', fullName: 'Conta Exemplo', isVerified: true }, coauthors: [], location: null,

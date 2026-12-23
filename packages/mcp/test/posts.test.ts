@@ -3,11 +3,12 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { COMPACT, ErrorCode, POSTS_UNTRUSTED_NOTICE } from '@insta/shared';
+import type { PostListItem } from '@insta/shared';
 import { connectFakeExtension, fakeTabStatus, startTestDaemon } from '@insta/daemon/testing';
 import type { TestDaemon } from '@insta/daemon/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonClient } from '../src/client';
-import { cacheableSummary, listPostsHandler, sinceToEpoch } from '../src/posts-tool';
+import { cacheableSummary, listPostsHandler, postOut, sinceToEpoch } from '../src/posts-tool';
 import { createMcpServer } from '../src/server';
 import { FakeIgTab, OWNER_HANDLE, clipsBody, shortcodeOf, timelineBody } from '../../daemon/test/fake-ig-tab';
 import type { GridItem } from '../../daemon/test/fake-ig-tab';
@@ -384,5 +385,27 @@ describe('list_posts com o daemon roteirizado', () => {
     expect(cacheableSummary({ stop: 'private', code: 'PRIVATE' })).toBe(true);
     expect(cacheableSummary({ stop: 'end' })).toBe(true);
     expect(cacheableSummary({ stop: 'since', complementStop: 'covered' })).toBe(true);
+  });
+});
+
+describe('list_posts: data estimada pelo id', () => {
+  const item = (extra: Partial<PostListItem> = {}): PostListItem => ({
+    id: '3100000000000000001_1000000001', shortcode: 'EXEMPLO01', ownerUsername: 'conta_exemplo', type: 'reel', productType: 'clips', takenAt: 1_763_476_183,
+    takenAtEstimated: false, caption: null, hashtags: null, mentions: null, videoDuration: null, views: 10, playCount: 10, viewCount: null, likes: 1, comments: 0,
+    shares: null, music: null, isPinned: false, isPaidPartnership: null, mediaCount: 1, childrenMissing: false, ...extra,
+  });
+
+  it('takenAt estimado: takenAtEstimated: true logo depois de takenAt; data real: a chave não aparece', () => {
+    const est = postOut(item({ takenAtEstimated: true }), ['takenAt', 'views']).o;
+    expect(Object.keys(est)).toEqual(['shortcode', 'type', 'takenAt', 'takenAtEstimated', 'views']);
+    expect(est).toMatchObject({ takenAt: '2025-11-18T14:29:43.000Z', takenAtEstimated: true });
+    const real = postOut(item(), ['takenAt', 'views']).o;
+    expect(Object.keys(real)).toEqual(['shortcode', 'type', 'takenAt', 'views']);
+    // Sem data nenhuma: takenAt null, sem a chave.
+    expect(postOut(item({ takenAt: null }), ['takenAt']).o).toEqual({ shortcode: 'EXEMPLO01', type: 'reel', takenAt: null });
+  });
+
+  it('sem pedir takenAt, a marca não sai', () => {
+    expect(postOut(item({ takenAtEstimated: true }), ['views']).o).not.toHaveProperty('takenAtEstimated');
   });
 });

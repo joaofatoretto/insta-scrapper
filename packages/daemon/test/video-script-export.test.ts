@@ -622,3 +622,96 @@ it('buildMeta sem run nem seguidores: sem as chaves runs e account_followers', (
   expect(m).not.toHaveProperty('account_followers');
   expect(m['posted_at']).toBe('2025-11-18T14:29:43.000Z');
 });
+
+// Data estimada pelo id (sessão 3.5): o reel visto só na aba Reels não tem taken_at; o id do post carrega a data.
+const IG_EPOCH_MS = 1_314_220_021_721;
+/** Id inventado de mídia criada em ms (Unix): (ms - época) << 23, mais bits de fragmento. */
+const idAt = (ms: number): string => ((BigInt(ms - IG_EPOCH_MS) << 23n) | 4_321n).toString();
+const T_MS = Date.UTC(2026, 10, 18, 14, 29, 43, 567);
+const T_ISO = '2026-11-18T14:29:43.000Z';
+/** Reel da aba Reels: sem taken_at, com o id carregando T_MS. */
+const hiddenReel = (extra: Partial<ReturnType<typeof reelPost>> = {}) =>
+  post(1, media('video', { imageUrl: cdn('h1.jpg'), videoUrl: cdn('h1.mp4') }), {
+    id: idAt(T_MS) + '_' + OWNER, pk: idAt(T_MS), productType: 'clips', playCount: 700, takenAt: null, ...extra,
+  });
+const hiddenId = () => idAt(T_MS) + '_' + OWNER;
+const REAL_TAKEN_AT = 1_763_476_183;
+const REAL_ISO = '2025-11-18T14:29:43.000Z';
+
+describe('data estimada pelo id (sessão 3.5)', () => {
+  it('reel sem taken_at: posted_at estimado e posted_at_estimated logo depois; o banco continua sem data', async () => {
+    const r = rig();
+    r.store.upsertPost(hiddenReel());
+    await r.run({ posts: [sc(1)] });
+    const m = readMetaJson(r, sc(1));
+    expect(m.posted_at).toBe(T_ISO);
+    expect(m.posted_at_estimated).toBe(true);
+    expect(Object.keys(m).slice(6, 9)).toEqual(['posted_at', 'posted_at_estimated', 'caption']);
+    expect(r.store.getPost(hiddenId())!.taken_at).toBeNull();
+  });
+
+  it('carrossel e imagem sem taken_at: posted_at null, sem a marca', async () => {
+    const r = rig();
+    r.store.upsertPost({ ...carouselPost(), takenAt: null });
+    r.store.upsertPost({ ...imagePost(), takenAt: null });
+    await r.run({ posts: [sc(2), sc(3)] });
+    for (const code of [sc(2), sc(3)]) {
+      const m = readMetaJson(r, code);
+      expect(m.posted_at).toBeNull();
+      expect(m).not.toHaveProperty('posted_at_estimated');
+    }
+  });
+
+  it('exportar de novo com o taken_at real troca a data e a marca some', async () => {
+    const r = rig();
+    r.store.upsertPost(hiddenReel());
+    await r.run({ posts: [sc(1)] });
+    expect(readMetaJson(r, sc(1)).posted_at_estimated).toBe(true);
+    r.store.upsertPost(hiddenReel({ takenAt: REAL_TAKEN_AT }));
+    await r.run({ posts: [sc(1)] });
+    const m = readMetaJson(r, sc(1));
+    expect(m.posted_at).toBe(REAL_ISO);
+    expect(m).not.toHaveProperty('posted_at_estimated');
+    expect(r.store.getPost(hiddenId())!.taken_at).toBe(REAL_TAKEN_AT);
+  });
+
+  it('meta antigo com data real não é trocado pela estimada; a estimada antiga é trocada pela nova', async () => {
+    const r = rig();
+    r.store.upsertPost(hiddenReel());
+    const d = join(r.root, 'library', 'reels', 'ig_' + sc(1));
+    mkdirSync(d, { recursive: true });
+    const real = { id: 'ig_' + sc(1), platform: 'instagram', kind: 'reel', posted_at: '2025-10-01T10:00:00.000Z', fetched_at: '2025-12-01T10:00:00Z' };
+    writeFileSync(join(d, 'meta.json'), JSON.stringify(real, null, 1));
+    await r.run({ posts: [sc(1)] });
+    const kept = readMetaJson(r, sc(1));
+    expect(kept.posted_at).toBe('2025-10-01T10:00:00.000Z');
+    expect(kept).not.toHaveProperty('posted_at_estimated');
+    // Meta antigo com a data estimada: a nossa estimativa vale (a marca fica).
+    writeFileSync(join(d, 'meta.json'), JSON.stringify({ ...real, posted_at: '2024-01-01T00:00:00.000Z', posted_at_estimated: true }, null, 1));
+    await r.run({ posts: [sc(1)] });
+    const est = readMetaJson(r, sc(1));
+    expect(est.posted_at).toBe(T_ISO);
+    expect(est.posted_at_estimated).toBe(true);
+  });
+
+  it('meta mais novo que o nosso: a data estimada dele vira a real quando o banco já tem taken_at; sem taken_at fica estimada', async () => {
+    const r = rig();
+    r.store.upsertPost(hiddenReel());
+    const d = join(r.root, 'library', 'reels', 'ig_' + sc(1));
+    mkdirSync(d, { recursive: true });
+    const newer = {
+      id: 'ig_' + sc(1), platform: 'instagram', kind: 'reel', posted_at: T_ISO, posted_at_estimated: true, fetched_at: '2026-02-01T00:00:00Z', runs: [],
+    };
+    writeFileSync(join(d, 'meta.json'), JSON.stringify(newer, null, 1));
+    const still = await r.run({ posts: [sc(1)] });
+    expect(still.posts[0]!.metaKept).toBe(true);
+    expect(readMetaJson(r, sc(1))).toMatchObject({ posted_at: T_ISO, posted_at_estimated: true });
+    r.store.upsertPost(hiddenReel({ takenAt: REAL_TAKEN_AT }));
+    const real = await r.run({ posts: [sc(1)] });
+    expect(real.posts[0]!.metaKept).toBe(true);
+    const m = readMetaJson(r, sc(1));
+    expect(m.posted_at).toBe(REAL_ISO);
+    expect(m).not.toHaveProperty('posted_at_estimated');
+    expect(Object.keys(m).slice(0, 4)).toEqual(['id', 'platform', 'kind', 'posted_at']);
+  });
+});

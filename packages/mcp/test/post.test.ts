@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ErrorCode, POST_UNTRUSTED_NOTICE } from '@insta/shared';
-import type { IgTabStatus } from '@insta/shared';
+import type { IgTabStatus, PostDetail, PostEntry } from '@insta/shared';
 import { parseCommentsMedia, parseMediaInfo, parseUserTimeline } from '@insta/shared/ig';
 import { FakeExtensionError, connectFakeExtension, fakeTabStatus, startTestDaemon } from '@insta/daemon/testing';
 import type { TestDaemon } from '@insta/daemon/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonClient } from '../src/client';
-import { POST_CAPTION_CHARS, POST_COMMENT_CHARS } from '../src/post-tool';
+import { POST_CAPTION_CHARS, POST_COMMENT_CHARS, postOut } from '../src/post-tool';
 import { createMcpServer } from '../src/server';
 
 const FIXTURES = new URL('../../shared/test/fixtures/ig/', import.meta.url);
@@ -338,5 +338,29 @@ describe('get_post: views de reels (sessão 2.5)', () => {
     // O SDK do MCP valida o tipo antes da tool (o check da tool cobre chamadas diretas ao handler).
     expect(r.isError).toBe(true);
     expect(r.text).toContain('views');
+  });
+});
+
+describe('get_post: data estimada pelo id', () => {
+  const detail = (extra: Partial<PostDetail> = {}): PostDetail => ({
+    id: '3100000000000000001_1000000001', shortcode: 'EXEMPLO01', type: 'reel', productType: 'clips', takenAt: 1_763_476_183, takenAtEstimated: false,
+    caption: null, hashtags: null, mentions: null, videoDuration: null, views: 10, viewsReadAt: null, playCount: 10, viewCount: null, likes: 1, comments: 0,
+    shares: null, music: null, isPinned: false, isPaidPartnership: null, mediaCount: 1, childrenMissing: false,
+    owner: { id: '1000000001', username: 'conta_exemplo', fullName: null, isVerified: null }, coauthors: [], location: null, children: [], commentSample: [],
+    commentsRead: false, ...extra,
+  });
+  const entry = (p: PostDetail): PostEntry => ({ shortcode: 'EXEMPLO01', status: 'fresh', code: null, readAt: 1_763_476_200_000, post: p });
+
+  it('takenAt estimado: takenAtEstimated: true logo depois de takenAt; data real: a chave não aparece', () => {
+    const p = detail({ takenAtEstimated: true });
+    const est = postOut(entry(p), p, 'cache').o;
+    expect(est).toMatchObject({ takenAt: '2025-11-18T14:29:43.000Z', takenAtEstimated: true });
+    const keys = Object.keys(est);
+    expect(keys[keys.indexOf('takenAt') + 1]).toBe('takenAtEstimated');
+    const q = detail();
+    expect(postOut(entry(q), q, 'cache').o).not.toHaveProperty('takenAtEstimated');
+    const none = detail({ takenAt: null });
+    expect(postOut(entry(none), none, 'cache').o).toMatchObject({ takenAt: null });
+    expect(postOut(entry(none), none, 'cache').o).not.toHaveProperty('takenAtEstimated');
   });
 });

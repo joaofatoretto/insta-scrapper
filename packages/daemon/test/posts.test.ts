@@ -12,6 +12,7 @@ import {
 } from '../src/index';
 import { JobInterrupt } from '../src/jobs';
 import type { StepContext } from '../src/jobs/types';
+import { postListItem } from '../src/post-rows';
 import type { JobRecord, JobStatus } from '../src/index';
 import { FakeClock, connectFakeExtension, rpcCall, startTestDaemon, testGovernorConfig } from '../src/testing';
 import type { TestDaemon } from '../src/testing';
@@ -163,6 +164,11 @@ describe('job posts', () => {
     expect(s.store.getPost(postId(160))).toMatchObject({ play_count: 160_000, taken_at: 1_765_000_160 });
     expect(s.store.getPost(postId(160))!.caption).not.toBeNull();
     expect(s.store.getPost(postId(120))).toMatchObject({ play_count: 120_000, taken_at: null, caption: null });
+    // O reel fora da grade (sem taken_at) sai de posts_list com a data estimada pelo id, marcada; o banco segue sem data.
+    const list = s.store.jobPosts(job.id, { limit: 1_000 }).map((row) => postListItem(row, OWNER_HANDLE, []));
+    expect(list.find((p) => p.id === postId(120))).toMatchObject({ takenAt: expect.any(Number), takenAtEstimated: true });
+    expect(list.find((p) => p.id === postId(160))).toMatchObject({ takenAt: 1_765_000_160, takenAtEstimated: false });
+    expect(s.store.getPost(postId(120))!.taken_at).toBeNull();
   });
 
   it('kind reels sem reels no perfil (total_clips_count 0): termina no primeiro passo, sem abrir a aba', async () => {
@@ -577,6 +583,7 @@ describe('posts_list', () => {
     expect(res.posts[0]).toMatchObject({ id: postId(1), ownerUsername: OWNER_HANDLE, isPinned: true, mediaCount: 1, childrenMissing: false });
     expect(res.posts[1]).toMatchObject({ views: 201_000, playCount: 201_000, productType: 'clips', takenAt: 1_765_000_201 });
     expect(res.posts[1].caption).toEqual(expect.any(String));
+    expect(res.posts.map((p: any) => p.takenAtEstimated)).toEqual([false, false, false, false]);
     expect(res.posts[2]).toMatchObject({ type: 'carousel', mediaCount: 2, childrenMissing: false });
     const page = await rpcCall(td.port, td.token, Method.posts_list, { jobId: r.job.id, offset: 1, limit: 2 });
     expect(page.json.result.total).toBe(4);

@@ -178,6 +178,8 @@ export function postOut(e: PostEntry, p: PostDetail, source: 'cache' | 'read'): 
     type: p.type,
     productType: p.productType,
     takenAt: p.takenAt === null ? null : iso(p.takenAt * 1_000),
+    // Data estimada pelo id (reel sem taken_at no banco): marcada; a chave só aparece quando vale.
+    ...(p.takenAtEstimated ? { takenAtEstimated: true } : {}),
     owner: { username: text(p.owner.username, LIST_ITEM_CHARS), fullName: text(p.owner.fullName, LIST_ITEM_CHARS), isVerified: p.owner.isVerified },
     caption: text(p.caption, POST_CAPTION_CHARS),
     hashtags: list(p.hashtags),

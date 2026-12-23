@@ -1,6 +1,7 @@
 // Leituras de um post do banco (posts e media) no formato do resultado de list_posts (sessão 2.2): tipo, views, música,
 // carrossel incompleto. As mesmas regras de @insta/shared/ig (postTypeOf, viewsOf, childrenMissing), sobre as linhas.
 import type { PostChild, PostComment, PostDetail, PostListItem, PostTypeValue } from '@insta/shared';
+import { takenAtFromPostId } from '@insta/shared/ig';
 import type { CommentRow, MediaRow, PostRow, UserRow } from './db/store';
 
 /** media_type do banco → tipo do map_ig: vídeo = reel, carrossel, o resto (imagem ou desconhecido) = imagem. */
@@ -54,13 +55,16 @@ function music(s: string | null): PostListItem['music'] {
 /** Um post do banco no formato de posts_list (textos inteiros). */
 export function postListItem(row: PostRow, ownerUsername: string | null, media: readonly MediaRow[]): PostListItem {
   const type = rowType(row);
+  // Reel sem taken_at (visto só na aba Reels): a data estimada pelo id, marcada. O banco nunca recebe a estimativa.
+  const estimated = row.taken_at === null && type === 'reel' ? takenAtFromPostId(row.id) : null;
   return {
     id: row.id,
     shortcode: row.shortcode,
     ownerUsername,
     type,
     productType: row.product_type,
-    takenAt: row.taken_at,
+    takenAt: row.taken_at ?? estimated,
+    takenAtEstimated: row.taken_at === null && estimated !== null,
     caption: row.caption,
     hashtags: jsonList(row.hashtags),
     mentions: jsonList(row.mentions),
