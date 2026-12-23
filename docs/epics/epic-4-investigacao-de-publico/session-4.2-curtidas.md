@@ -3,6 +3,7 @@ status: todo
 priority: P1
 estimate: S
 depends_on: [session-4.1]
+order: 4
 ---
 # Sessão 4.2 — Curtidas
 
@@ -11,6 +12,8 @@ get_likers lista quem curtiu um post, até o que o Instagram mostra, e grava as 
 
 ## Contexto
 A lista de curtidas pode vir cortada ou oculta pelo criador; registrar o que o Instagram mostra, sem inventar.
+
+Situação em 23/12/2026: `parseLikers` existe desde a sessão 1.3 (`docs/endpoints.md`, Curtidas); falta abrir a lista na tela, rolar, o job e a tool. Vem depois da 4.1 e da 4.5 na nova ordem do épico.
 
 ## Tarefas
 - [ ] **T1 — Modal de curtidas.** Abre a lista e rola capturando; registra quando a lista vem cortada ou oculta.

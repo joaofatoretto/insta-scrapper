@@ -2,7 +2,8 @@
 status: todo
 priority: P1
 estimate: M
-depends_on: [session-4.3]
+depends_on: [session-4.1]
+order: 3
 ---
 # Sessão 4.5 — Enriquecimento e filtros
 
@@ -12,6 +13,8 @@ enrich_users completa perfis de uma lista em lote dentro do orçamento, e filter
 ## Contexto
 As listas das sessões 4.1–4.4 trazem só handle e nome; para escolher leads é preciso o perfil. O perfil de cliente ideal pode vir de `../video-script/profiles/main.md`.
 
+Situação em 23/12/2026: o `get_profile` já lê até 50 perfis por chamada, com cache de 24 h, e grava no banco; o enriquecimento reaproveita esse job em lotes em vez de criar outro. O trabalho novo é sobretudo os filtros e a nota. Vem logo depois da 4.1 na nova ordem (os comentaristas são a primeira lista a enriquecer).
+
 ## Tarefas
 - [ ] **T1 — Enriquecimento em lote.** Job que lê os perfis que faltam ou estão velhos, com teto diário próprio.
 - [ ] **T2 — Filtros.** Palavras na bio e no nome, faixa de seguidores, business ou criador, categoria, privado, tem link, idioma provável.
@@ -20,7 +23,7 @@ As listas das sessões 4.1–4.4 trazem só handle e nome; para escolher leads �
 
 ## Detalhes
 ### T1 — Enriquecimento em lote
-- Classe `page_view` ou `direct_call`; perfil com menos de 7 dias não é relido.
+- Reaproveita o job `profile` (lotes de até 50); classe `page_view` (a chamada direta segue desligada); perfil com menos de 7 dias não é relido.
 ### T2 — Filtros
 - Combináveis; idioma pela bio, com confiança.
 ### T3 — Nota de aderência
