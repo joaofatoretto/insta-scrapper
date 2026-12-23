@@ -124,6 +124,9 @@ export const Method = {
   people_filter: 'people_filter',
   /** Uma página de uma lista salva por people_filter, só do banco (tool filter_users com list_id). */
   people_list: 'people_list',
+  // Leads (sessão 5.1), resolvido pelo daemon só sobre o banco e os arquivos de resultado dos jobs.
+  /** Apaga os leads frios (com apply) ou só conta quantos apagaria (pnpm -s insta retention; sem tool). */
+  leads_retention: 'leads_retention',
   // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
   /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
   download_list: 'download_list',

@@ -22,5 +22,6 @@ export * from './connections';
 export * from './comments';
 export * from './people-filter';
 export * from './people';
+export * from './leads';
 export * from './media';
 export * from './video-script';

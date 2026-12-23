@@ -28,6 +28,8 @@ import { registerReadMethods } from './read-methods';
 import { loadAudienceWeights } from './people/audience-weights';
 import { loadCustomerProfile } from './people/customer-profile';
 import { registerPeopleMethods } from './people/methods';
+import { loadLeadRetentionDays } from './leads/config';
+import { registerLeadMethods } from './leads/methods';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
 import { createImageConverter } from './media/ffmpeg';
@@ -201,7 +203,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   // sessão 3.1: download_list.
   // Sessão 3.2: video_script_export.
   // Sessão 4.5: people_enrich, people_filter e people_list.
-  const methods = registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())))));
+  // Sessão 5.1: leads_retention.
+  const methods = registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
   const clock = options.clock ?? systemClock;
@@ -230,6 +233,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     likesHalt: { on: false }, connectionsHalt: { code: null }, connectionsUnread: { on: false }, audienceWeights,
     audit: (input) => void audit.write(input),
     customerProfile: () => loadCustomerProfile(options.configDir),
+    leadRetentionDays: () => loadLeadRetentionDays(options.configDir),
     videoScript: {
       dir: videoScriptDir, library: libraryDir,
       convert: options.videoScript?.convert !== undefined ? options.videoScript.convert : createImageConverter(),

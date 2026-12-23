@@ -483,7 +483,17 @@ export class Store {
       bool(u.isPrivate), bool(u.isVerified), bool(u.isBusiness), str(u.category), str(u.externalUrl), str(u.profilePicUrl), now, now,
       readBy, int(u.accountType),
     );
+    if (typeof u.username === 'string') this.#bindSuppressedHandle(id, '@' + u.username.toLowerCase());
     return id;
+  }
+
+  /** Supressão dada só pelo handle (sessão 5.1): a leitura disse de quem ele é, e ela passa a valer pelo id, que não muda. */
+  #bindSuppressedHandle(id: string, person: string): void {
+    if (this.#get('SELECT 1 FROM suppressions WHERE person = ? LIMIT 1', person) === undefined) return;
+    this.#db.transaction(() => {
+      this.#run('INSERT OR IGNORE INTO suppressions (person, reason, created_at) SELECT ?, reason, created_at FROM suppressions WHERE person = ?', id, person);
+      this.#run('DELETE FROM suppressions WHERE person = ?', person);
+    });
   }
 
   /**

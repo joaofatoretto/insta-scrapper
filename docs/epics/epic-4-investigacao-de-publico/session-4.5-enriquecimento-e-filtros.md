@@ -102,3 +102,11 @@ Situação em 23/12/2026: o `get_profile` já lê até 50 perfis por chamada, co
 - Refiz a conta a partir das linhas do banco: 47 pessoas nas três condições sem o idioma (37 que passaram, 9 com idioma incerto e 1 recusada pelo idioma) e 59 recusadas pelas outras. As 37 salvas estão entre as 47.
 - `min_score` sem `customerProfile` responde `BAD_REQUEST` dizendo o que falta.
 - Varredura do que entra no commit contra o banco local (handles, nomes, ids, shortcodes, bios, comentários, contas do usuário, caminhos): nada real. Disjuntor fechado.
+
+### 2026-12-23 — Claude (coordenador da execução dos épicos 5 e 6)
+
+**Revisão: sessão aceita para esta execução (a 5.1 depende dela).**
+
+- Li `people/methods.ts`, `budget.ts`, `sources.ts`, os filtros e a migração 11. O teto próprio é conferido no `navigate`, antes da licença `page_view`; falta de dado nunca vira recusa.
+- `pnpm -r build`, `pnpm -r typecheck` e `pnpm -r test`: código 0 (shared 269, extension 720, daemon 640, mcp 142, já com as sessões 4.2 e 4.3).
+- No banco local, só leitura: as contagens salvas pelos filtros batem com as deste registro (144 = 37 + 60 + 47 e 144 = 14 + 86 + 44). Não repeti a leitura ao vivo.

@@ -400,8 +400,98 @@ const pessoasNaAuditoria: Migration = {
   up: (sql) => sql.exec("ALTER TABLE audit ADD COLUMN people INTEGER; CREATE INDEX audit_people ON audit (ts) WHERE event = 'people_read';"),
 };
 
+/**
+ * Leads (sessão 5.1). leads: uma linha por pessoa (user_id = users.id); updated_at = a última atividade nela (origem, lista, etiqueta, nota
+ * ou status). lead_sources: de onde veio; target_id = o post (commented, liked), o criador (follower, following, suggested) ou '' (manual).
+ * lists e lead_lists: as listas nomeadas (key = o nome em minúsculas). lead_status_history: cada mudança com data e motivo.
+ * suppressions: quem nunca recebe DM, lead ou não; person = o id do Instagram, ou '@handle' enquanto o id não é conhecido. Não aponta para
+ * users de propósito: sobrevive à retenção, só com quem, por que e quando. lead_past_contacts: quem já foi contatado e a retenção apagou
+ * (só o id, até onde o contato foi e se estava descartado), para um novo cadastro não passar por alguém nunca contatado. Os índices do fim são
+ * das colunas que apontam para users, posts e comments: sem eles, cada linha apagada percorreria as tabelas inteiras.
+ */
+const leads: Migration = {
+  version: 13,
+  name: 'leads',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE leads (
+        user_id TEXT PRIMARY KEY REFERENCES users (id),
+        status TEXT NOT NULL CHECK (status IN ('novo', 'qualificado', 'aprovado', 'contatado', 'respondeu', 'convertido', 'descartado')),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX leads_status ON leads (status, updated_at);
+      CREATE TABLE lead_sources (
+        lead_id TEXT NOT NULL REFERENCES leads (user_id) ON DELETE CASCADE,
+        interaction TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        job_id TEXT,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (lead_id, interaction, target_id)
+      ) STRICT;
+      CREATE TABLE lists (
+        id INTEGER PRIMARY KEY,
+        key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE lead_lists (
+        list_id INTEGER NOT NULL REFERENCES lists (id) ON DELETE CASCADE,
+        lead_id TEXT NOT NULL REFERENCES leads (user_id) ON DELETE CASCADE,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (list_id, lead_id)
+      ) STRICT;
+      CREATE INDEX lead_lists_lead ON lead_lists (lead_id);
+      CREATE TABLE lead_tags (
+        lead_id TEXT NOT NULL REFERENCES leads (user_id) ON DELETE CASCADE,
+        tag TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (lead_id, tag)
+      ) STRICT;
+      CREATE INDEX lead_tags_tag ON lead_tags (tag);
+      CREATE TABLE lead_notes (
+        id INTEGER PRIMARY KEY,
+        lead_id TEXT NOT NULL REFERENCES leads (user_id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX lead_notes_lead ON lead_notes (lead_id);
+      CREATE TABLE lead_status_history (
+        id INTEGER PRIMARY KEY,
+        lead_id TEXT NOT NULL REFERENCES leads (user_id) ON DELETE CASCADE,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        correction INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX lead_status_history_lead ON lead_status_history (lead_id, id);
+      CREATE TABLE suppressions (
+        person TEXT NOT NULL,
+        reason TEXT NOT NULL CHECK (reason IN ('opt_out', 'declined', 'blocked', 'customer')),
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (person, reason)
+      ) STRICT;
+      CREATE TABLE lead_past_contacts (
+        user_id TEXT PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status IN ('contatado', 'respondeu', 'convertido')),
+        discarded INTEGER NOT NULL,
+        at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX comments_user ON comments (user_id);
+      CREATE INDEX job_comments_comment ON job_comments (comment_id);
+      CREATE INDEX profile_lookups_user ON profile_lookups (user_id);
+      CREATE INDEX post_lookups_post ON post_lookups (post_id);
+      CREATE INDEX search_results_user ON search_results (user_id);
+      CREATE INDEX search_results_post ON search_results (post_id);
+      CREATE INDEX people_list_items_user ON people_list_items (user_id);
+    `);
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads,
 ];
 
 /** Última versão que este código conhece. */

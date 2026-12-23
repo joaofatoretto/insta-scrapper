@@ -1,17 +1,22 @@
 // CLI para scripts (pnpm -s insta, sessão 3.2): "export" grava posts e contas do banco (e a mídia que download_media já baixou)
 // na biblioteca do video-script, pelo método video_script_export do daemon no ar (o token de ~/.config/insta/token). Saída
 // padrão: um resumo curto (só números, ids e códigos); --json: o resultado JSON do daemon no stdout (para o fetch.py do
-// video-script, sessão 3.3). Daemon fora do ar ou erro do daemon = mensagem no stderr e código 1; argumentos inválidos = uso e 2.
+// video-script, sessão 3.3). "retention" (sessão 5.1) mostra quantos leads frios sairiam, e com --apply os apaga (leads_retention).
+// Daemon fora do ar ou erro do daemon = mensagem no stderr e código 1; argumentos inválidos = uso e 2.
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { Method, VIDEO_SCRIPT_EXPORT_TIMEOUT_MS, VIDEO_SCRIPT_MAX_POSTS, VIDEO_SCRIPT_MODES, videoScriptExportParamsSchema, videoScriptExportResultSchema } from '@insta/shared';
-import type { VideoScriptExportParams, VideoScriptExportResult } from '@insta/shared';
+import {
+  LEAD_RETENTION_DEFAULT_DAYS, Method, VIDEO_SCRIPT_EXPORT_TIMEOUT_MS, VIDEO_SCRIPT_MAX_POSTS, VIDEO_SCRIPT_MODES, leadsRetentionResultSchema, videoScriptExportParamsSchema, videoScriptExportResultSchema,
+} from '@insta/shared';
+import type { LeadsRetentionResult, VideoScriptExportParams, VideoScriptExportResult } from '@insta/shared';
 import { readToken, resolveConfigDir, resolvePort } from '@insta/shared/node';
 import { httpRpc } from './rpc-client';
 import type { Rpc } from './rpc-client';
 
 /** Prazo da chamada (a exportação é síncrona: 200 posts com conversões de imagem cabem com folga). */
 export const EXPORT_TIMEOUT_MS = VIDEO_SCRIPT_EXPORT_TIMEOUT_MS;
+/** Apagar reescreve arquivos de resultado: folga para um banco grande. */
+const RETENTION_TIMEOUT_MS = 120_000;
 
 export const USAGE = [
   'Uso: pnpm -s insta export (--ids <a,b,...> | --handle <h> [--limit <n>] | --job <id> [--limit <n>]) [--run <R>] [--mode <M>] [--json]',
@@ -28,7 +33,25 @@ export const USAGE = [
   '  --run <R>        run do video-script: os ids exportados entram em runs/<R>/reels.txt',
   '  --mode <M>       source.mode de todos os posts: ' + VIDEO_SCRIPT_MODES.join(', ') + ' (padrão: inferido por post)',
   '  --json           o resultado do daemon em JSON no stdout',
+  '',
+  'Uso: pnpm -s insta retention [--apply] [--json]',
+  '',
+  'Leads frios: sem atividade nem leitura há mais de leads.retentionDays dias (config.json, padrão ' + LEAD_RETENTION_DEFAULT_DAYS + '), fora os que estão em',
+  'respondeu ou convertido. Sem --apply só conta; com --apply apaga os leads e os dados dessas pessoas, sem volta. A supressão fica.',
 ].join('\n');
+
+/** O relatório da retenção: só contagens. */
+export function describeRetention(r: LeadsRetentionResult): string[] {
+  const statuses = Object.entries(r.byStatus).map(([s, n]) => s + ' ' + n).join(', ');
+  return [
+    (r.applied ? 'apagados: ' : 'prévia, nada foi apagado: ') + r.leads + ' leads frios (sem atividade há mais de ' + r.days + ' dias)' + (statuses === '' ? '' : ': ' + statuses),
+    'perfis: ' + r.profiles.deleted + ' apagados, ' + r.profiles.kept + ' mantidos (criadores que outras leituras usam); com eles, ' + r.posts + ' posts, ' + r.comments + ' comentários e ' +
+      r.relations + ' relações',
+    'listas salvas de filtros: ' + r.peopleLists,
+    'leads que ficam: ' + r.remaining,
+    ...(r.applied || (r.leads === 0 && r.peopleLists === 0) ? [] : ['Para apagar: pnpm -s insta retention --apply']),
+  ];
+}
 
 export interface InstaCliIo {
   out(line: string): void;
@@ -121,7 +144,7 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     io.out(USAGE);
     return 0;
   }
-  if (cmd !== 'export') {
+  if (cmd !== 'export' && cmd !== 'retention') {
     if (cmd !== undefined) io.err('insta: comando desconhecido: ' + cmd);
     io.err(USAGE);
     return 2;
@@ -130,6 +153,15 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     io.out(USAGE);
     return 0;
   }
+  /** O rpc do daemon no ar (ou o dos testes). */
+  const connect = (timeoutMs: number): Rpc => {
+    if (deps.rpc) return deps.rpc;
+    const env = deps.env ?? process.env;
+    const token = readToken(resolveConfigDir(env));
+    if (!token) throw new Error('Token não encontrado (rode pnpm daemon uma vez para criá-lo).');
+    return httpRpc(resolvePort(env), token, timeoutMs);
+  };
+  if (cmd === 'retention') return retention(argv.slice(1), io, connect);
   const parsed = parseExportArgs(argv.slice(1));
   if (!parsed.ok) {
     io.err('insta: ' + parsed.reason);
@@ -137,19 +169,33 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     return 2;
   }
   try {
-    let rpc = deps.rpc;
-    if (!rpc) {
-      const env = deps.env ?? process.env;
-      const token = readToken(resolveConfigDir(env));
-      if (!token) throw new Error('Token não encontrado (rode pnpm daemon uma vez para criá-lo).');
-      rpc = httpRpc(resolvePort(env), token, EXPORT_TIMEOUT_MS);
-    }
-    const r = await rpc(Method.video_script_export, parsed.params);
+    const r = await connect(EXPORT_TIMEOUT_MS)(Method.video_script_export, parsed.params);
     if (!r.ok) throw new Error(r.error.code + ': ' + r.error.message);
     const result = videoScriptExportResultSchema.safeParse(r.result);
     if (!result.success) throw new Error('o daemon respondeu fora do formato (versões diferentes? rode pnpm build e reinicie o daemon).');
     if (parsed.json) io.out(JSON.stringify(result.data));
     else for (const l of describeExport(result.data)) io.out(l);
+    return 0;
+  } catch (err) {
+    io.err('insta: ' + (err instanceof Error ? err.message : 'erro inesperado'));
+    return 1;
+  }
+}
+
+async function retention(args: readonly string[], io: InstaCliIo, connect: (timeoutMs: number) => Rpc): Promise<number> {
+  const unknown = args.find((a) => a !== '--apply' && a !== '--json');
+  if (unknown !== undefined) {
+    io.err('insta: argumento desconhecido: ' + unknown);
+    io.err(USAGE);
+    return 2;
+  }
+  try {
+    const r = await connect(RETENTION_TIMEOUT_MS)(Method.leads_retention, args.includes('--apply') ? { apply: true } : {});
+    if (!r.ok) throw new Error(r.error.code + ': ' + r.error.message);
+    const result = leadsRetentionResultSchema.safeParse(r.result);
+    if (!result.success) throw new Error('o daemon respondeu fora do formato (versões diferentes? rode pnpm build e reinicie o daemon).');
+    if (args.includes('--json')) io.out(JSON.stringify(result.data));
+    else for (const l of describeRetention(result.data)) io.out(l);
     return 0;
   } catch (err) {
     io.err('insta: ' + (err instanceof Error ? err.message : 'erro inesperado'));

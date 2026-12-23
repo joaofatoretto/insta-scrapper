@@ -10,6 +10,12 @@ export { enrichCap, nextSlotAt } from './people/budget';
 export { connectionsBudget } from './people/connections-budget';
 export { AudienceConfigError, loadAudienceWeights } from './people/audience-weights';
 export { CustomerProfileError, loadCustomerProfile } from './people/customer-profile';
+export { Leads } from './leads/leads';
+export type { Lead, LeadResult, LeadRow, LeadSource, LeadSourceRow, LeadStatusChange } from './leads/leads';
+export { suppress, suppressionOf, unsuppress } from './leads/suppression';
+export type { PersonKey } from './leads/suppression';
+export { LeadsConfigError, loadLeadRetentionDays } from './leads/config';
+export { runRetention } from './leads/retention';
 export type { ForwardOptions, MethodContext, MethodHandler } from './methods';
 export * from './governor/index';
 export {

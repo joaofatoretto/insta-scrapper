@@ -556,6 +556,14 @@ Código em `packages/daemon/src/video-script/` (`config.ts`, `meta.ts`, `media.t
 
 **Caminhos:** shortcode (`IG_SHORTCODE_PATTERN`), handle (`IG_HANDLE_PATTERN`, sem ser só pontos) e run (a regra do `run_dir`) são conferidos antes de virar caminho, e cada caminho é conferido dentro da raiz: nada sai da pasta do video-script.
 
+## Leads (sessão 5.1, sem tool)
+
+O modelo fica em `packages/daemon/src/leads/` (ver [arquitetura.md](arquitetura.md#dados-e-privacidade)); as tools são da sessão 5.2. Por ora só a retenção tem comando.
+
+**`pnpm -s insta retention [--apply] [--json]`** (método `leads_retention` do `/rpc`, params `{ apply? }`, pelo daemon no ar): sem `--apply`, a prévia, com as mesmas contagens e nada apagado; com `--apply`, apaga os leads frios e os dados dessas pessoas, **sem volta**. A resposta só tem contagens: `applied`, `days`, `cutoff`, `leads`, `byStatus`, `profiles { deleted, kept }` (`kept`: o lead sai, mas o perfil fica porque é de um criador que outra leitura usa), `posts`, `comments`, `relations`, `peopleLists` (listas velhas de `filter_users`) e `remaining`.
+
+**Prazo:** `config.json` `{ "leads": { "retentionDays": 90 } }` (7 a 3650, padrão 90), lido a cada uso. Fora do formato = `BAD_REQUEST` com o campo, e nada é apagado.
+
 ## Métodos da aba no `/rpc` (sem tool)
 
 Encaminhados à extensão pelo daemon (`packages/daemon/src/methods.ts`), com schemas em `packages/shared/src/methods.ts`. Nenhuma tool do MCP os expõe: quem os chama são os jobs (`JOB_RPC_METHODS`) e a sonda `net-probe`. Todos pedem licença ao governador antes (recusa = o erro dele, com `retryAt`, sem chegar à extensão; sem extensão = `EXTENSION_NOT_CONNECTED` sem gastar orçamento), a extensão confere a própria guarda local (`LOCAL_CAP`, `BLOCKED`) e recusa uma aba em `/challenge/` (`BLOCKED` e o sinal ao disjuntor). A exceção é `search_open` com `how` `inspect`: só conta o que a tela mostra, fora do governador e da guarda local. A auditoria registra o tipo de página ou de lista, nunca a URL.

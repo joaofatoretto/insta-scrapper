@@ -59,6 +59,8 @@ export interface MethodContext {
   audienceWeights: AudienceWeights;
   /** Perfil de cliente da nota de aderência (sessão 4.5), lido do config.json a cada chamada; null = não configurado. Lança CustomerProfileError. */
   customerProfile?: () => CustomerProfile | null;
+  /** Prazo dos leads frios em dias (sessão 5.1), lido do config.json a cada chamada; ausente = o padrão. Lança LeadsConfigError. */
+  leadRetentionDays?: () => number;
 }
 
 
