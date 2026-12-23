@@ -80,6 +80,9 @@ describe('loadGovernorConfig', () => {
 
   it('config.json sem a chave governor = padrões', () => {
     expect(loadGovernorConfig(withConfig({}), { timeZone: 'UTC' })).toEqual(defaultGovernorConfig('UTC'));
+    // Sessão 4.5: o teto do enriquecimento e a chave customerProfile (validada só ao filtrar).
+    expect(loadGovernorConfig(withConfig({ customerProfile: {}, governor: { enrichPerDay: 50 } })).enrichPerDay).toBe(50);
+    expect(() => loadGovernorConfig(withConfig({ governor: { enrichPerDay: 9_001 } }))).toThrow(/enrichPerDay/);
   });
 
   it('override parcial é mesclado sobre os padrões, campo a campo', () => {

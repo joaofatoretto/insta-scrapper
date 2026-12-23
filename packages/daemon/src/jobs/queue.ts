@@ -428,6 +428,7 @@ export class JobQueue {
       getPost: (id) => s.getPost(id),
       getMedia: (id) => s.getMedia(id),
       usersByUsername: (u) => s.usersByUsername(u),
+      profileLookups: (hs) => s.profileLookups(hs),
       edges: (k, d) => s.edges(k, d),
       postsByIds: (ids) => s.postsByIds(ids),
       postsByShortcodes: (scs) => s.postsByShortcodes(scs),

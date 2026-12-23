@@ -11,7 +11,7 @@ import {
 } from '@insta/shared';
 import type {
   BlockCode, DirectCallParams, DirectCallResult,
-  BreakerResetResult, BreakerStatusResult, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
+  BreakerResetResult, BreakerStatusResult, CustomerProfile, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
 } from '@insta/shared';
 import type { z } from 'zod';
 import type { ExtensionLink } from './extension-link';
@@ -20,6 +20,7 @@ import type { EntryScanner } from './scan';
 import type { Denial, Governor } from './governor/governor';
 import type { Store } from './db/store';
 import type { JobQueue } from './jobs/queue';
+import { enrichDenial } from './people/budget';
 import type { VideoScriptContext } from './video-script/method';
 
 /** O que um método do /rpc pode usar. Sessões futuras somam aqui (banco, jobs). */
@@ -44,6 +45,8 @@ export interface MethodContext {
   jobId?: string;
   /** Exportação para o video-script (sessão 3.2): a pasta dele (da config), a biblioteca e o conversor de imagens. */
   videoScript?: VideoScriptContext;
+  /** Perfil de cliente da nota de aderência (sessão 4.5), lido do config.json a cada chamada; null = não configurado. Lança CustomerProfileError. */
+  customerProfile?: () => CustomerProfile | null;
 }
 
 
@@ -191,6 +194,9 @@ const navigate: MethodHandler = async (params, ctx) => {
   if (!p.ok) return p.error;
   // Sem extensão não há navegação: não gasta orçamento nem pausa.
   if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  // Teto próprio do enriquecimento (sessão 4.5), antes do orçamento de page_view, que vale do mesmo jeito.
+  const full = enrichDenial(ctx.store, ctx.governor.config, ctx.jobId);
+  if (full) return full;
   const grant = await ctx.governor.acquire('page_view', {
     target: pageRouteOf(p.data.url),
     maxWaitMs: NAVIGATE_MAX_PACING_MS,

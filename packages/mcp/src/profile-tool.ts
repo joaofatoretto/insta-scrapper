@@ -90,14 +90,16 @@ const ACTIVE_STATUSES = ['queued', 'running', 'waiting', 'paused'] as const;
  * Job 'profile' ativo cujos handles cobrem todos os que faltam ler (o pedido repetido enquanto a leitura anda não começa
  * outro job nem repete visitas). Entre os que cobrem, um que não está pausado vem antes; senão o mais novo.
  */
-async function coveringJob(client: DaemonClient, toRead: readonly string[]): Promise<{ job: JobView | null } | { error: CallToolResult }> {
+async function coveringJob(client: DaemonClient, toRead: readonly string[], refresh: boolean): Promise<{ job: JobView | null } | { error: CallToolResult }> {
   const r = await client.rpc(Method.job_list, { status: [...ACTIVE_STATUSES], fields: ['status', 'progress', 'params'], limit: COMPACT.maxLimit });
   if (!r.ok) return { error: failure(r.error.code, r.error.message) };
   const parsed = jobListResultSchema.safeParse(r.result);
   if (!parsed.success) return { error: invalid() };
   const covering = parsed.data.jobs.filter((j) => {
     if (j.type !== 'profile') return false;
-    const hs = (j.params as { handles?: unknown } | null | undefined)?.handles;
+    const { handles: hs, enrich } = (j.params ?? {}) as { handles?: unknown; enrich?: unknown };
+    // Um enriquecimento parado (o teto dele, ou uma pausa) não segura um pedido direto de perfil; e ele não relê quem já leu (refresh).
+    if (enrich === true && (refresh || j.status === 'waiting' || j.status === 'paused')) return false;
     return Array.isArray(hs) && toRead.every((h) => hs.includes(h));
   });
   return { job: covering.find((j) => j.status !== 'paused') ?? covering[0] ?? null };
@@ -234,7 +236,7 @@ export async function getProfileHandler(client: DaemonClient, args: GetProfileAr
     const toRead = c.refresh ? c.handles : before.filter((e) => e.state !== 'fresh').map((e) => e.handle);
     if (toRead.length === 0) return answer(before, before, [], c.fields, null);
     // Um job ativo que já cobre estes handles é acompanhado no lugar de um novo (pausado: volta na hora, com a dica).
-    const cover = await coveringJob(client, toRead);
+    const cover = await coveringJob(client, toRead, c.refresh);
     if ('error' in cover) return cover.error;
     if (cover.job) {
       const waitedCover = await waitJob(client, cover.job, c.waitMs);

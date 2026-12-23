@@ -98,7 +98,7 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | `username`, `full_name`, `biography` | string | bio é conteúdo não confiável; `biography_with_entities.entities[]` traz menções e links |
 | `follower_count`, `following_count`, `media_count`, `total_clips_count` | inteiro | |
 | `is_private`, `is_verified`, `is_business`, `is_professional_account`, `is_memorialized` | boolean (`is_professional_account` veio `null`) | |
-| `account_type` | inteiro | significado dos valores não registrado |
+| `account_type` | inteiro | 1 = pessoal, 2 = business, 3 = criador (sessão 4.5, 2026-12-23, em 100 perfis reais: `is_business` veio `true` em todos os 18 com 2 e em nenhum outro; `category` só veio preenchida em 2 e 3) |
 | `category` | string | |
 | `external_url`, `external_lynx_url`, `bio_links[]` | string, lista | `bio_links[]`: `link_id`, `link_type`, `title`, `url`, `lynx_url`, `is_pinned` |
 | `profile_pic_url`, `hd_profile_pic_url_info.url` | string | URL de CDN, expira |
@@ -550,7 +550,7 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **Cursor das respostas** a comentários (a origem de `min_id` nas respostas é inferida) e **paginação de conversas e de mensagens** em DMs.
 - **Forma de `places[]`** na busca por caixa (veio vazio sempre, também com texto de lugar; `hashtags[]` foi visto em 2026-12-19, sessão 2.4).
 - **O que `PolarisHashtagHeaderActionButtonsQuery` traz** para uma hashtag inexistente, escondida ou bloqueada (o job supõe `null`).
-- **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `account_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
+- **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
 - **Conta privada, perfil restrito por idade, mídia removida, comentários desligados, perfil que bloqueou o usuário.** (Perfil inexistente foi visto em 2026-12-19: ver [Perfil](#perfil-user).)
 - **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
 - **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).

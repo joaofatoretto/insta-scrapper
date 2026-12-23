@@ -19,7 +19,7 @@ import { isJob, postOut, readyToRead, waitJob } from './posts-tool';
 import { HINTS, breakerOpenHint } from './tools';
 
 const out = (text: string, isError = false): CallToolResult => ({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) });
-function failure(code: string, message: string, hint: string | undefined = HINTS[code]): CallToolResult {
+export function failure(code: string, message: string, hint: string | undefined = HINTS[code]): CallToolResult {
   return out(code + ': ' + message + (hint ? ' ' + hint : ''), true);
 }
 export const badRequest = (message: string) => out(ErrorCode.BAD_REQUEST + ': ' + message, true);

@@ -25,6 +25,8 @@ import type { Db } from './db/index';
 import { JobQueue, builtinJobRegistry } from './jobs/index';
 import { registerJobMethods } from './jobs/methods';
 import { registerReadMethods } from './read-methods';
+import { loadCustomerProfile } from './people/customer-profile';
+import { registerPeopleMethods } from './people/methods';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
 import { createImageConverter } from './media/ffmpeg';
@@ -196,7 +198,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   // Jobs (sessão 1.5): job_start, job_get, job_list, job_cancel, job_resume. Leitura do banco (sessões 2.1 a 2.4): profile_get, posts_list, post_get, search_get e search_list;
   // sessão 3.1: download_list.
   // Sessão 3.2: video_script_export.
-  const methods = registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))));
+  // Sessão 4.5: people_enrich, people_filter e people_list.
+  const methods = registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
   const clock = options.clock ?? systemClock;
@@ -222,6 +225,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
   });
   const ctx: MethodContext = {
     extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs,
+    customerProfile: () => loadCustomerProfile(options.configDir),
     videoScript: {
       dir: videoScriptDir, library: libraryDir,
       convert: options.videoScript?.convert !== undefined ? options.videoScript.convert : createImageConverter(),

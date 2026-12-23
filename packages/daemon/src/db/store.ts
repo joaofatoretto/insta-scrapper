@@ -47,6 +47,17 @@ export interface UserRow {
   read_by: string | null;
   /** Última leitura completa do perfil (sessão 2.1, epoch ms): a data da coleta. null = só visto em listas. */
   profile_read_at: number | null;
+  /** account_type do Instagram (sessão 4.5): 1 pessoal, 2 business, 3 criador; null = desconhecido (só o perfil traz). */
+  account_type: number | null;
+}
+
+/** Uma lista de pessoas salva por um filtro (sessão 4.5). origin, criteria e counts: JSON. */
+export interface PeopleListRow {
+  id: string;
+  created_at: number;
+  origin: string;
+  criteria: string;
+  counts: string;
 }
 
 /** Resultado da última consulta de um handle (sessão 2.1). */
@@ -427,8 +438,8 @@ export class Store {
     const now = this.#clock.now();
     this.#run(
       `INSERT INTO users (id, username, full_name, biography, follower_count, following_count, media_count, is_private, is_verified,
-         is_business, category, external_url, profile_pic_url, first_seen_at, updated_at, read_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         is_business, category, external_url, profile_pic_url, first_seen_at, updated_at, read_by, account_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          username = COALESCE(excluded.username, users.username),
          full_name = COALESCE(excluded.full_name, users.full_name),
@@ -443,10 +454,11 @@ export class Store {
          external_url = COALESCE(excluded.external_url, users.external_url),
          profile_pic_url = COALESCE(excluded.profile_pic_url, users.profile_pic_url),
          updated_at = excluded.updated_at,
-         read_by = COALESCE(excluded.read_by, users.read_by)`,
+         read_by = COALESCE(excluded.read_by, users.read_by),
+         account_type = COALESCE(excluded.account_type, users.account_type)`,
       id, str(u.username), str(u.fullName), str(u.biography), int(u.followerCount), int(u.followingCount), int(u.mediaCount),
       bool(u.isPrivate), bool(u.isVerified), bool(u.isBusiness), str(u.category), str(u.externalUrl), str(u.profilePicUrl), now, now,
-      readBy,
+      readBy, int(u.accountType),
     );
     return id;
   }
@@ -683,6 +695,41 @@ export class Store {
   postByPk(pk: string): PostRow | null {
     if (!/^[0-9]{1,32}$/.test(pk)) return null;
     return this.#get<PostRow>('SELECT * FROM posts WHERE id = ? OR substr(id, 1, ?) = ? ORDER BY id LIMIT 1', pk, pk.length + 1, pk + '_') ?? null;
+  }
+
+  // Enriquecimento e filtros (sessão 4.5) --------------------------------------------------------------------------------
+
+  /**
+   * Quando cada page_view dos jobs 'profile' do enriquecimento (params.enrich) foi licenciado depois de since, em ordem: o uso do teto
+   * próprio. Sai da auditoria no banco, então sobrevive a um reinício e conta também a página aberta de novo depois de uma pausa.
+   */
+  enrichViewsSince(since: number): number[] {
+    return this.#all<{ ts: string }>(
+      `SELECT a.ts AS ts FROM audit a JOIN jobs j ON j.id = a.job_id
+       WHERE a.class = 'page_view' AND a.ts > ? AND a.event = 'action_granted' AND j.type = 'profile' AND json_extract(j.params, '$.enrich') = 1
+       ORDER BY a.ts`,
+      new Date(since).toISOString(),
+    ).map((r) => Date.parse(r.ts));
+  }
+
+  /** Salva uma lista de pessoas (já gravadas em users), na ordem. */
+  savePeopleList(list: PeopleListRow, items: readonly { userId: string; score: unknown }[]): void {
+    this.#db.transaction(() => {
+      this.#run('INSERT INTO people_lists (id, created_at, origin, criteria, counts) VALUES (?, ?, ?, ?, ?)', list.id, list.created_at, list.origin, list.criteria, list.counts);
+      const stmt = this.#db.sql.prepare('INSERT INTO people_list_items (list_id, position, user_id, score) VALUES (?, ?, ?, ?)');
+      items.forEach((it, i) => stmt.run(list.id, i, it.userId, it.score === null ? null : JSON.stringify(it.score)));
+    });
+  }
+
+  getPeopleList(id: string): PeopleListRow | null {
+    return this.#get<PeopleListRow>('SELECT * FROM people_lists WHERE id = ?', id) ?? null;
+  }
+
+  /** As pessoas de uma lista salva, na ordem; sem limit, todas. */
+  peopleListItems(id: string, opts: { offset?: number; limit?: number } = {}): { user_id: string; score: string | null }[] {
+    return this.#all<{ user_id: string; score: string | null }>(
+      'SELECT user_id, score FROM people_list_items WHERE list_id = ? ORDER BY position LIMIT ? OFFSET ?', id, opts.limit ?? -1, opts.offset ?? 0,
+    );
   }
 
   // Post avulso (sessão 2.3) -------------------------------------------------------------------------------------------

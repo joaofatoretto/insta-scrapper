@@ -98,6 +98,16 @@ export const Method = {
   // Comentários (sessão 4.1), resolvido pelo daemon só sobre o banco.
   /** Os comentários ou as pessoas do resultado de um job 'comments' ou 'audience' (tools get_comments e engaged_audience). */
   comments_list: 'comments_list',
+  // Pessoas de uma lista (sessão 4.5), resolvidos pelo daemon.
+  /**
+   * O que já foi lido e o que falta dos perfis de uma lista (job, handles ou lista salva) e o teto diário do enriquecimento; com start,
+   * começa os jobs 'profile' dos que faltam (tool enrich_users).
+   */
+  people_enrich: 'people_enrich',
+  /** Filtra e pontua as pessoas de uma lista, só com o banco, e salva as que passaram (tool filter_users). */
+  people_filter: 'people_filter',
+  /** Uma página de uma lista salva por people_filter, só do banco (tool filter_users com list_id). */
+  people_list: 'people_list',
   // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
   /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
   download_list: 'download_list',

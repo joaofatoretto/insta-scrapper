@@ -8,7 +8,7 @@
 // do perfil, o job pergunta à aba (ig_status): aviso "Esta página não está disponível" = NOT_FOUND; senão
 // PROFILE_UNAVAILABLE (idade, bloqueio do dono: não observados). Um código por handle não é falha do job: ele segue.
 // Resumo só com contagens e códigos (nenhum handle).
-import { ErrorCode, PROFILE_MAX_HANDLES, profileHandlesSchema } from '@insta/shared';
+import { ENRICH_MAX_AGE_MS, ErrorCode, PROFILE_MAX_HANDLES, profileHandlesSchema } from '@insta/shared';
 import type { Post } from '@insta/shared/ig';
 import { z } from 'zod';
 import { closedTo, latestInBuffer, missingCode, pageOf, postsOf, visitProfile, waitFor } from './capture';
@@ -23,7 +23,13 @@ export const PROFILE_QUERY_WAIT_MS = 20_000;
 /** Espera pela grade, depois do perfil (vêm juntas). */
 export const PROFILE_POSTS_WAIT_MS = 10_000;
 
-export const profileParamsSchema = z.object({ handles: profileHandlesSchema }).strict();
+export const profileParamsSchema = z
+  .object({
+    handles: profileHandlesSchema,
+    /** Começado por people_enrich (enrich_users, sessão 4.5): as páginas dele contam também no teto próprio do enriquecimento. */
+    enrich: z.literal(true).optional(),
+  })
+  .strict();
 export type ProfileParams = z.infer<typeof profileParamsSchema>;
 
 const count = z.number().int().nonnegative();
@@ -36,6 +42,10 @@ const cursorSchema = z.object({
   unavailable: count,
   posts: count,
   warnings: count,
+  /** Só enrich: já lidos por outro pedido enquanto o job esperava (nenhuma visita). */
+  skipped: count.optional(),
+  /** Só enrich: a última visita deu TIMEOUT. */
+  timedOut: z.boolean().optional(),
 });
 type Cursor = z.infer<typeof cursorSchema>;
 
@@ -77,10 +87,31 @@ export async function readProfile(ctx: StepContext, handle: string): Promise<Pro
   };
 }
 
+/**
+ * O enriquecimento lê gente de uma lista: uma página que não responde (TIMEOUT) não pode parar as outras nem ser a primeira de novo no
+ * próximo lote. A pessoa fica como PROFILE_UNAVAILABLE (um dia sem nova tentativa) e o job segue; duas seguidas = o problema é a aba, e o
+ * job falha com o código.
+ */
+async function readForEnrich(ctx: StepContext, handle: string, again: boolean): Promise<ProfileRead | null> {
+  try {
+    return await readProfile(ctx, handle);
+  } catch (err) {
+    if (again || !(err instanceof JobInterrupt) || err.code !== ErrorCode.TIMEOUT) throw err;
+    return null;
+  }
+}
+
+/** Já lido há menos de 7 dias (por get_profile, enquanto este job esperava ou estava pausado)? */
+function alreadyRead(ctx: StepContext, handle: string): boolean {
+  const l = ctx.read.profileLookups([handle])[0];
+  return l !== undefined && l.user_id !== null && ctx.now() - l.read_at <= ENRICH_MAX_AGE_MS;
+}
+
 /** Só contagens: nada de handle nem de conteúdo. Usuários e posts distintos o runner acrescenta do banco (items, media). */
 function summaryOf(c: Cursor, handles: number): Record<string, unknown> {
   return {
     handles, read: c.read, private: c.private, notFound: c.notFound, unavailable: c.unavailable, posts: c.posts, warnings: c.warnings,
+    ...(c.skipped ? { skipped: c.skipped } : {}),
   };
 }
 
@@ -98,7 +129,14 @@ export const profileJob: JobType<ProfileParams> = {
     }
     const handle = handles[c.i];
     if (handle === undefined) throw new JobInterrupt(ErrorCode.INTERNAL);
-    const r = await readProfile(ctx, handle);
+    const last = c.i + 1 >= handles.length;
+    const progress = { done: c.i + 1, total: handles.length, unit: 'perfis' };
+    if (job.params.enrich === true && alreadyRead(ctx, handle)) {
+      const next: Cursor = { ...c, i: c.i + 1, skipped: (c.skipped ?? 0) + 1 };
+      return { cursor: next, progress, ...(last ? { done: summaryOf(next, handles.length) } : {}) };
+    }
+    const got = job.params.enrich === true ? await readForEnrich(ctx, handle, c.timedOut === true) : await readProfile(ctx, handle);
+    const r = got ?? { items: [], lookup: { handle, userId: null, code: ErrorCode.PROFILE_UNAVAILABLE }, posts: 0, warnings: 0 };
     const code = r.lookup.code;
     const next: Cursor = {
       i: c.i + 1,
@@ -108,11 +146,12 @@ export const profileJob: JobType<ProfileParams> = {
       unavailable: c.unavailable + (code === ErrorCode.PROFILE_UNAVAILABLE ? 1 : 0),
       posts: c.posts + r.posts,
       warnings: c.warnings + r.warnings,
+      ...(c.skipped !== undefined ? { skipped: c.skipped } : {}),
+      ...(got === null ? { timedOut: true } : {}),
     };
-    const last = next.i >= handles.length;
     return {
       cursor: next,
-      progress: { done: next.i, total: handles.length, unit: 'perfis' },
+      progress,
       items: r.items,
       lookups: [r.lookup],
       ...(last ? { done: summaryOf(next, handles.length) } : {}),

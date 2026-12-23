@@ -592,6 +592,15 @@ describe('parsers do Instagram: campos que a forma sempre traz avisam quando som
     expect(parseProfilePage(p).warnings).toEqual([{ path: 'data.user.bio_links[0].title', expected: 'string', got: 'missing' }]);
   });
 
+  it('perfil com categoria ou link null = não tem (vira vazio, para trocar o valor antigo no banco); campo ausente segue desconhecido', () => {
+    const p = fx('profile-page');
+    p.data.user.category = null;
+    p.data.user.external_url = null;
+    expect(parseProfilePage(p)).toMatchObject({ value: { category: '', externalUrl: '' }, warnings: [] });
+    delete p.data.user.category;
+    expect(parseProfilePage(p).value).toMatchObject({ category: null });
+  });
+
   it('shortcode fora do formato (até surrogate solto) não derruba a página: aviso e url null', () => {
     const t = fx('user-timeline');
     const edges = t.data.xdt_api__v1__feed__user_timeline_graphql_connection.edges;

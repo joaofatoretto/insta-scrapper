@@ -30,7 +30,7 @@ export interface User {
   isVerified: boolean | null;
   /** is_business. */
   isBusiness: boolean | null;
-  /** account_type (inteiro do Instagram: 1 pessoal, 2 business, 3 criador — o significado não foi conferido). */
+  /** account_type (inteiro do Instagram: 1 pessoal, 2 business, 3 criador; conferido com is_business e category em 100 perfis, sessão 4.5). */
   accountType: number | null;
   category: string | null;
   biography: string | null;

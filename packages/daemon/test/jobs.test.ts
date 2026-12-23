@@ -553,7 +553,7 @@ describe('fila de jobs', () => {
     expect(seen).not.toBeNull();
     expect(seen!).not.toHaveProperty('store');
     const read = seen!.read as Record<string, unknown>;
-    expect(Object.keys(read).sort()).toEqual(['edges', 'getMedia', 'getPost', 'getUser', 'jobPosts', 'postByPk', 'postsByIds', 'postsByShortcodes', 'postsOfOwner', 'usersByUsername']);
+    expect(Object.keys(read).sort()).toEqual(['edges', 'getMedia', 'getPost', 'getUser', 'jobPosts', 'postByPk', 'postsByIds', 'postsByShortcodes', 'postsOfOwner', 'profileLookups', 'usersByUsername']);
     expect(read).not.toHaveProperty('upsertUser');
     expect(Object.isFrozen(read)).toBe(true);
     expect((read.getUser as (id: string) => unknown)('1000')).toMatchObject({ id: '1000' });

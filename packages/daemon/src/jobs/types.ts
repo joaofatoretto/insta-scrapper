@@ -154,7 +154,7 @@ export interface StepContext {
   call(method: string, params?: unknown): Promise<unknown>;
   /** Só leitura do banco. Os dados de um passo vão pelo StepResult (gravados na transação do commit, nunca depois do aborto). */
   read: Readonly<
-    Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'edges' | 'postsByIds' | 'postsByShortcodes' | 'jobPosts' | 'postsOfOwner' | 'postByPk'>
+    Pick<Store, 'getUser' | 'getPost' | 'getMedia' | 'usersByUsername' | 'profileLookups' | 'edges' | 'postsByIds' | 'postsByShortcodes' | 'jobPosts' | 'postsOfOwner' | 'postByPk'>
   >;
   now(): number;
 }

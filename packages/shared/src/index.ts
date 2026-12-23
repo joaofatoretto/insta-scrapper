@@ -18,5 +18,7 @@ export * from './post';
 export * from './search';
 export * from './discover';
 export * from './comments';
+export * from './people-filter';
+export * from './people';
 export * from './media';
 export * from './video-script';

@@ -170,13 +170,17 @@ describe('banco: migrações', () => {
     expect(s.getAccount('9000000001')).toMatchObject({ username: 'conta_teste_a', last_seen_at: clock.now() });
     expect(s.upsertAccount('não é id', null)).toBeNull();
     expect(s.upsertAccount('9000000002', 'handle com espaço')).toBeNull();
-    s.upsertUser(user('1000000050'), '9000000001');
-    expect(s.getUser('1000000050')).toMatchObject({ username: 'conta_inventada_v1', read_by: '9000000001' });
-    // read_by sem a conta gravada antes: a chave estrangeira recusa.
-    expect(() => s.upsertUser(user('1000000051'), '9000000099')).toThrow();
     // Reabrir não reaplica.
     v2.close();
-    expect(open(dir, MIGRATIONS.slice(0, 2)).version).toBe(2);
+    const again = open(dir, MIGRATIONS.slice(0, 2));
+    expect(again.version).toBe(2);
+    again.close();
+    // upsertUser grava colunas de migrações depois desta: a proveniência é conferida no banco na versão atual.
+    const now = new Store(open(dir), clock);
+    now.upsertUser(user('1000000050'), '9000000001');
+    expect(now.getUser('1000000050')).toMatchObject({ username: 'conta_inventada_v1', read_by: '9000000001' });
+    // read_by sem a conta gravada antes: a chave estrangeira recusa.
+    expect(() => now.upsertUser(user('1000000051'), '9000000099')).toThrow();
   });
 
   it('migração 3: um banco v2 com dados sobe para a v3 sem perder nada (users.profile_read_at, profile_lookups)', () => {

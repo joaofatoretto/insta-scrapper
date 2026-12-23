@@ -120,7 +120,11 @@ function postPage(r: Reader, json: unknown, key: string, sub: string | null, spe
 export function parseProfilePage(json: unknown): ParseResult<User> {
   return safe((r) => {
     const { node, path } = gqlRoot(r, json, 'user');
-    return readUser(r, node, path, PROFILE_USER);
+    const user = readUser(r, node, path, PROFILE_USER);
+    if (user === null || node === null) return user;
+    // O perfil inteiro com null nestes dois diz "não tem" (visto numa conta pessoal, sem categoria), como o '' que outras contas trazem: vira ''
+    // para o banco trocar o valor antigo, que um null (campo que a forma não traz) não troca.
+    return { ...user, category: node['category'] === null ? '' : user.category, externalUrl: node['external_url'] === null ? '' : user.externalUrl };
   });
 }
 

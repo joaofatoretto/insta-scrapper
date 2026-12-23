@@ -5,6 +5,9 @@ export type { ExtensionLink, ExtensionLinkOptions } from './extension-link';
 export { MethodRegistry, denialResponse, forwardToExtension, outcomeOf, parseParams, registerBuiltinMethods } from './methods';
 export { EntryScanner, MAX_PAGES, MAX_SEQS_PER_PAGE } from './scan';
 export { registerReadMethods } from './read-methods';
+export { JOB_SOURCES, resolvePeople } from './people/sources';
+export { enrichCap, nextSlotAt } from './people/budget';
+export { CustomerProfileError, loadCustomerProfile } from './people/customer-profile';
 export type { ForwardOptions, MethodContext, MethodHandler } from './methods';
 export * from './governor/index';
 export {

@@ -98,6 +98,9 @@ export const ErrorCode = {
    * demais): nenhuma nova tentativa automática; quem chama volta para a leitura pela tela.
    */
   DIRECT_CALL_FAILED: 'DIRECT_CALL_FAILED',
+  // Enriquecimento e filtros (sessão 4.5)
+  /** config.json: customerProfile fora do formato (a mensagem diz o campo, nunca o valor). */
+  CUSTOMER_PROFILE_INVALID: 'CUSTOMER_PROFILE_INVALID',
   // Exportação para o video-script (sessão 3.2)
   /** A pasta do video-script não está configurada (INSTA_VIDEO_SCRIPT_DIR ou config.json videoScript.dir). */
   VIDEO_SCRIPT_NOT_CONFIGURED: 'VIDEO_SCRIPT_NOT_CONFIGURED',

@@ -364,8 +364,37 @@ const comentariosDeJobs: Migration = {
   },
 };
 
+/**
+ * Enriquecimento e filtros (sessão 4.5): users.account_type (o inteiro do Instagram; linhas de antes ficam com null) e as listas que um
+ * filtro salva: people_lists (de onde vieram as pessoas, os filtros e as contagens, em JSON) e people_list_items (quem passou, na
+ * ordem, com a nota e de onde veio cada ponto). Só ids e termos da config do usuário: nome e bio ficam em users.
+ */
+const listasDePessoas: Migration = {
+  version: 11,
+  name: 'listas de pessoas',
+  up(sql) {
+    sql.exec(`
+      ALTER TABLE users ADD COLUMN account_type INTEGER;
+      CREATE TABLE people_lists (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        origin TEXT NOT NULL,
+        criteria TEXT NOT NULL,
+        counts TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE people_list_items (
+        list_id TEXT NOT NULL REFERENCES people_lists (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id),
+        score TEXT,
+        PRIMARY KEY (list_id, position)
+      ) STRICT;
+    `);
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas,
 ];
 
 /** Última versão que este código conhece. */

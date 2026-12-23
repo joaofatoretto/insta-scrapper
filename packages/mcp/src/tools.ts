@@ -21,6 +21,8 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.UNAUTHORIZED]: 'O token de ~/.config/insta/token não bate com o do daemon: reinicie o daemon (pnpm daemon).',
   [ErrorCode.INVALID_RESPONSE]: 'A extensão e o daemon estão em versões diferentes? Rode pnpm build, reinicie o daemon e rode o deploy:win.',
   [ErrorCode.NOT_FOUND]: 'Confira o id com list_jobs.',
+  [ErrorCode.CUSTOMER_PROFILE_INVALID]:
+    'Corrija customerProfile em ~/.config/insta/config.json (o formato está em docs/tools.md, filter_users); não precisa reiniciar o daemon.',
   [ErrorCode.VIDEO_SCRIPT_NOT_CONFIGURED]:
     'Diga ao daemon onde fica o video-script: INSTA_VIDEO_SCRIPT_DIR=/caminho/do/video-script, ou "videoScript": { "dir": "/caminho/do/video-script" } ' +
     'em ~/.config/insta/config.json; depois reinicie o daemon (pnpm daemon). Peça o caminho ao usuário: a tool nunca o recebe por parâmetro.',

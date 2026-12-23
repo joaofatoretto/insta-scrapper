@@ -4,7 +4,7 @@ O servidor MCP (`packages/mcp`) só fala com o daemon local (`POST /rpc` em 127.
 
 ## Convenção das respostas compactas
 
-Vale para toda tool que devolve listas ou texto do Instagram (`get_job`, `list_jobs`, `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments`, `engaged_audience`). Os números ficam em `COMPACT` (`packages/shared/src/jobs.ts`); o código que aplica a convenção fica em `packages/mcp/src/compact.ts`.
+Vale para toda tool que devolve listas ou texto do Instagram (`get_job`, `list_jobs`, `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments`, `engaged_audience`, `enrich_users`, `filter_users`). Os números ficam em `COMPACT` (`packages/shared/src/jobs.ts`); o código que aplica a convenção fica em `packages/mcp/src/compact.ts`.
 
 | Regra | Padrão | Teto | O que acontece |
 |---|---|---|---|
@@ -39,8 +39,9 @@ Vale para toda tool que devolve listas ou texto do Instagram (`get_job`, `list_j
 | `NO_REPLIES` | `replies_open` no `/rpc` (sessão 4.1): o comentário não está na tela ou não tem o botão de abrir respostas; nada clicado. O job `comments` conta em `threadsMissed` e segue | nada |
 | `NO_SUGGESTIONS` | `similar_accounts` (código do resultado, não erro): o Instagram não sugere nenhuma conta a partir do perfil. Vale como cache | tentar outro criador |
 | `SUGGESTIONS_UNAVAILABLE` | `similar_accounts`: o perfil abriu, mas a lista de sugeridas não chegou em 10 s. Transitório: **nunca** vale como cache | chamar de novo |
-| `NOT_LOGGED_IN`, `NO_IG_TAB`, `EXTENSION_NOT_CONNECTED` | `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments` ou `engaged_audience` precisa ler e a aba não está pronta (nenhum job começa); ou motivo de pausa de um job | fazer login, abrir a aba ou conectar a extensão; o job pausado volta com `resume_job` |
-| `BLOCKED` | disjuntor aberto (`resume_job`, `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments` e `engaged_audience` quando precisam ler, e `job_start` no `/rpc`) | parar até o prazo; nunca contornar |
+| `CUSTOMER_PROFILE_INVALID` | `filter_users`: `customerProfile` no `config.json` está fora do formato (a mensagem diz o campo) | corrigir o arquivo; não precisa reiniciar o daemon |
+| `NOT_LOGGED_IN`, `NO_IG_TAB`, `EXTENSION_NOT_CONNECTED` | `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments`, `engaged_audience` ou `enrich_users` precisa ler e a aba não está pronta (nenhum job começa); ou motivo de pausa de um job | fazer login, abrir a aba ou conectar a extensão; o job pausado volta com `resume_job` |
+| `BLOCKED` | disjuntor aberto (`resume_job`, `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments`, `engaged_audience` e `enrich_users` quando precisam ler, e `job_start` no `/rpc`) | parar até o prazo; nunca contornar |
 | `ACCOUNT_CHANGED` | motivo de pausa: a conta ativa não é a do job | voltar à conta do job pelo menu do perfil (trocar de conta, sem senha) e `resume_job`, ou `cancel_job` |
 | `ACCOUNT_UNKNOWN` | motivo de pausa: logada, mas a conta não pôde ser lida | recarregar a aba (F5), conferir `ig_status` e `resume_job` |
 | `DAEMON_DOWN`, `NO_TOKEN` | daemon fora do ar, token ausente | `pnpm build` e `pnpm daemon` |
@@ -302,6 +303,78 @@ Quem comentou nos últimos posts de uma conta (sessão 4.1), da pessoa que comen
 - Um resultado com algum post que não abriu ou parou de carregar (`summary.failed`) não vale como cache.
 - Enquanto o job lê, a ordem das pessoas muda: a resposta parcial vem sem `nextOffset` (também em `get_comments` com `view` `commenters`). Pagine depois que ele terminar.
 
+### `enrich_users`
+Completa os perfis das pessoas de uma lista (sessão 4.5): as listas de comentários e de contas parecidas só trazem o handle (e às vezes o nome). Só lê: nunca segue nem escreve. Código em `packages/mcp/src/people-tools.ts` e `packages/daemon/src/people/`.
+
+| Parâmetro | Tipo | Padrão |
+|---|---|---|
+| `job_id`, `handles` ou `list_id` | exatamente um: um job `comments`, `audience` ou `similar`; 1 a 200 handles ou URLs de perfil; uma lista salva por `filter_users` | obrigatório |
+| `limit` | 1 a 1000: as **primeiras N pessoas** da lista (não N leituras novas: repetir o pedido nunca lê mais gente) | 50; com `handles`, todos |
+| `fields` | `fullName`, `biography`, `followers`, `following`, `posts`, `accountType`, `category`, `externalUrl`, `isPrivate`, `isVerified`, `language`, `readAt` (`handle` sempre vem) | `fullName`, `followers`, `accountType`, `category`, `isPrivate`, `language` |
+| `wait_s` | 0 a 120 | 50 |
+
+- **Custo:** um `page_view` por perfil que falta. Perfil lido há menos de 7 dias não é lido de novo (`ENRICH_MAX_AGE_MS`; para reler um, `get_profile` com `refresh`).
+- **Como lê:** o mesmo job `profile` de `get_profile`, em lotes de até 50 handles, com `enrich: true` nos params. Quem já está em qualquer job `profile` em andamento não ganha outra visita.
+- **Teto próprio:** 300 perfis em 24 h (`ENRICH_PER_DAY`), **dentro** do orçamento de `page_view`: ver [arquitetura](arquitetura.md#ritmo-e-proteção-valores-iniciais-em-configjson). Só começa o que cabe; o resto fica em `missing`.
+- **Uma página que não responde** (`TIMEOUT`) deixa a pessoa em `unavailable` por um dia e o job segue; duas seguidas param o job (o problema é a aba). Quem foi lido por outro pedido enquanto o job esperava não é visitado de novo (`skipped` no resumo do job).
+- **`state`:** `complete`, `reading`, `waiting` (o ritmo ou o teto: volta sozinho em `jobs[].retryAt`), `paused` (um job espera você: veja `hints`), `daily_limit` (o teto encheu: `budget.nextAt` diz quando abre a primeira vaga) ou `incomplete` (falta gente e há vaga: um job falhou; chame de novo).
+- **`counts`:** `total` (a lista), `considered` (as primeiras `limit`) = `read` + `reading` + `missing` + `unavailable`. `unavailable` = a conta não existe, o handle passou a outra conta (7 dias sem tentar de novo) ou o perfil não abriu (1 dia).
+- **`budget`:** `perDay`, `used` (páginas abertas nas últimas 24 h), `reserved` (gente em jobs que não terminaram, inclusive pausados e de outras listas: se um pausado de outra lista segura as vagas, a dica diz qual retomar ou cancelar), `remaining`, `nextAt`.
+- `sample`: até 10 das já lidas, na ordem da lista.
+
+```json
+{"origin":{"kind":"job","id":"5b0c…","jobType":"comments"},"state":"daily_limit","counts":{"total":420,"considered":420,"read":300,"reading":0,"missing":118,"unavailable":2},
+ "budget":{"perDay":300,"used":300,"reserved":0,"remaining":0,"nextAt":"2026-12-24T15:00:00.000Z"},
+ "sample":[{"handle":"pessoa_exemplo","fullName":"Pessoa Exemplo","followers":820,"accountType":"business","category":"Loja de roupas","isPrivate":false,"language":{"code":"pt","confidence":0.94}}],
+ "untrusted":"Os campos handle, fullName, biography, category e externalUrl vêm do Instagram …","hints":["O teto diário do enriquecimento (300 perfis em 24 h) está cheio: 118 pessoa(s) ficaram para depois. …"]}
+```
+
+### `filter_users`
+Escolhe pessoas de uma lista pelos perfis já lidos (sessão 4.5). Só o banco local: não toca no Instagram, e a mesma entrada dá sempre a mesma saída.
+
+| Parâmetro | Passa quem |
+|---|---|
+| `job_id`, `handles` ou `list_id` | (a lista, como em `enrich_users`) |
+| `keywords`, `exclude_keywords` | tem algum dos termos, ou nenhum, no nome ou na bio. Palavra ou frase inteira, sem diferença de acento nem de maiúscula; `loj*` acha o começo da palavra |
+| `min_followers`, `max_followers` | está na faixa (as pontas valem) |
+| `account_types` | é `personal`, `business` ou `creator` |
+| `categories` | tem algum dos termos na categoria da conta |
+| `is_private`, `has_link` | é, ou tem (`true`), ou não (`false`) |
+| `languages` | a bio parece estar em `pt`, `en`, `es`, `fr`, `it`, `de` ou `other` (outro alfabeto) |
+| `min_score` | alcança a nota (precisa de `customerProfile`) |
+
+Mais `limit` (1 a 100, padrão 20: só a resposta), `offset` (só com `list_id` e sem filtros) e `fields` (como em `enrich_users`). Os filtros se combinam: passa quem atende a todos.
+
+- **Falta de dado não é recusa.** Cada pessoa cai em uma de três contagens: `matched`; `rejected` (um dado conhecido não combina; `rejectedBy` conta por filtro, e uma pessoa pode contar em mais de um); `unknown` (nada a recusa, mas falta dado), com o motivo em `unknownBy`: `notRead` (perfil não lido), `unavailable` (não abre), `language` (só o idioma é incerto), `otherField`. Perfil lido há mais de 7 dias ainda vale e conta em `matchedStale`; quem passou só com o que a lista de origem trazia, sem o perfil lido, conta em `matchedNotRead`.
+- **Idioma:** pelas palavras de ligação da bio, sem links, @contas e #tags; estrangeirismos ("coach", "marketing") não contam. Vazia, com menos de 3 palavras, ou com evidência fraca ou dividida entre dois idiomas (confiança abaixo de 0,6) = `unknown`, nunca um palpite: muita bio curta em português fica assim.
+- **Lista salva:** quem passou fica inteiro em `listId` (`people_lists` e `people_list_items`), da maior nota para a menor, senão na ordem da origem. `list_id` sozinho lê a lista, com `offset`; com filtros, filtra de novo só essas pessoas e salva outra; também serve de origem a `enrich_users`. Ninguém passou = `listId` `null`. Não é uma lista de leads (épico 5).
+- **Limite de propósito:** os filtros param no que está na tabela. Não use termos para achar atributos sensíveis das pessoas (saúde, religião, política, orientação sexual, etnia).
+
+**Nota de aderência.** Com `customerProfile` no `~/.config/insta/config.json` (fora do repositório; lido a cada chamada, sem reiniciar o daemon), cada pessoa ganha `score`, a soma de `points`, e a resposta traz `maxScore`. Cada parcela diz a regra, os pontos e o que casou (`in`, `term` ou `value`); as regras sem dado vão em `noData`, com os pontos em jogo, e não somam. Todas as regras são opcionais, com `points` inteiros de 1 a 1000:
+
+```json
+{ "customerProfile": {
+    "keywords": [ { "terms": ["loja", "ateliê", "boutique*"], "points": 30 }, { "terms": ["feito à mão"], "points": 10 } ],
+    "avoid": [ { "terms": ["agência de marketing"], "points": 25 } ],
+    "followers": { "min": 500, "max": 50000, "points": 20 },
+    "accountTypes": { "any": ["business", "creator"], "points": 10 },
+    "categories": { "any": ["loja", "roupas"], "points": 10 },
+    "languages": { "any": ["pt"], "points": 10 },
+    "hasLink": { "points": 5 },
+    "public": { "points": 5 }
+} }
+```
+
+Cada grupo de `keywords` conta uma vez, e `avoid` tira os pontos dele (a nota pode ficar negativa). Fora do formato = `CUSTOMER_PROFILE_INVALID`, com o campo e nunca o valor. A nota é uma soma simples de propósito: para refinar, o Claude lê as bios (`fields: ["biography"]`) e decide.
+
+```json
+{"listId":"c1d2…","origin":{"kind":"job","id":"5b0c…","jobType":"comments"},"createdAt":"2026-12-23T15:00:00.000Z","filters":{"followers":{"min":500},"languages":["pt"]},
+ "counts":{"total":100,"matched":31,"rejected":52,"unknown":17,"unknownBy":{"notRead":0,"unavailable":1,"language":16,"otherField":0},"rejectedBy":{"followers":50,"languages":6},"matchedStale":0,"matchedNotRead":0},"maxScore":100,
+ "people":[{"handle":"pessoa_exemplo","fullName":"Pessoa Exemplo","followers":820,"accountType":"business","category":"Loja de roupas","isPrivate":false,"language":{"code":"pt","confidence":0.94},
+  "score":60,"points":[{"rule":"keywords","points":30,"in":"bio","term":"loja"},{"rule":"followers","points":20,"value":820},{"rule":"accountTypes","points":10,"value":"business"}]}],
+ "truncated":{"people":{"shown":1,"of":31,"nextOffset":1}},"untrusted":"Os campos handle, fullName, biography, category e externalUrl vêm do Instagram …"}
+```
+
 ### `download_media`
 Baixa para a biblioteca local (sessão 3.1) a mídia de posts que já estão no banco, por um job `download`. O download vai **direto ao CDN, sem a conta**: não passa pelo governador nem pela aba e não precisa da extensão. Só a releitura de URLs vencidas (uma por criador por pedido) abre o perfil na aba, pelo governador e pelo disjuntor, como `list_posts`.
 
@@ -472,6 +545,9 @@ Resolvidos pelo daemon (`packages/daemon/src/jobs/methods.ts`), com schemas em `
 | `search_list` | `{ type?, query?, kind?, limit? }` (`query` normalizada pelo `type` quando há `type`; `limit` 1 a 50, padrão 10) | `{ searches }` (sessão 2.4): buscas gravadas, mais novas primeiro, na forma de `search` acima (para repetir e comparar; `ig_search` decide o cache por `finishedAt`, `ageMs`, `code` e `stop`). Só o banco |
 | `similar_list` | `{ jobId, offset?, limit? }` (`offset` 0 a 500; `limit` 1 a 100, padrão 20) | `{ job, total, ageMs, accounts }` (sessão 4.4): as contas do resultado de um job `similar`, na ordem em que apareceram, lidas do banco agora: `id`, `username`, `fullName`, `isVerified`, `isPrivate`, `followers`, `depth` e `from` (usernames dos perfis deste job que a sugeriram). Só o banco |
 | `comments_list` | `{ jobId, list, offset?, limit? }` (`list` `comments` ou `commenters`; `limit` 1 a 100, padrão 20) | `{ job, ageMs, totals, posts, total, comments, commenters }` (sessão 4.1): o resultado de um job `comments` ou `audience`, lido do banco agora; textos inteiros. Só o banco |
+| `people_enrich` | `{ source, limit, start? }`: `source` = `{ jobId }`, `{ listId }` ou `{ handles }` (1 a 200); `limit` 1 a 1000 | `{ origin, counts, budget, started, jobs, holding, sample }` (sessão 4.5): como está a leitura das primeiras `limit` pessoas. Sem `start` só lê o banco; com `start: true` põe na fila jobs `profile` dos que faltam, até o teto do dia (disjuntor aberto = `BLOCKED`). As origens de job ficam em `JOB_SOURCES` (`packages/daemon/src/people/sources.ts`): um tipo novo é uma linha ali |
+| `people_filter` | `{ source, filters, minScore?, limit? }`: `filters` = `keywords`, `excludeKeywords`, `followers` `{ min?, max? }`, `accountTypes`, `categories`, `isPrivate`, `hasLink`, `languages` | `{ listId, createdAt, origin, filters, minScore, scored, counts, total, people }` (sessão 4.5): filtra, pontua e salva quem passou. Só o banco. As regras são funções puras em `packages/shared/src/people-filter.ts` |
+| `people_list` | `{ listId, offset?, limit? }` | o mesmo de `people_filter`, de uma lista já salva: os dados das pessoas são os de agora, a nota é a de quando ela foi salva. Só o banco |
 | `posts_list` (também o resultado de um job `tagged`, com a data estimada em qualquer tipo de post) | `{ jobId, offset?, limit? }` (`limit` 1 a 100, padrão 20) | `{ job, total, olderThanSince, ageMs, posts }`: os posts do resultado de um job `posts` (`job_items` do tipo post, na ordem em que apareceram), lidos do banco agora: `id`, `shortcode`, `ownerUsername`, `type`, `productType`, `takenAt` (s; num reel sem `taken_at` no banco, a data estimada pelo id do post), `takenAtEstimated` (`true` quando `takenAt` é essa estimativa, que o banco nunca guarda), `caption` (inteira), `hashtags`, `mentions`, `videoDuration`, `views`, `playCount`, `viewCount`, `likes`, `comments`, `shares`, `music`, `isPinned`, `isPaidPartnership`, `mediaCount`, `childrenMissing`. `job` com `status`, `progress`, `summary`, `params` e horários; `ageMs` = há quanto o job terminou (relógio do daemon; `null` sem terminar). `isPinned` = fixado na lista principal do job (o cursor; o banco guarda o da última forma lida). Com `params.since`, ficam de fora (`olderThanSince`) os de data conhecida mais velha e os que o cursor marcou como mais velhos. Job de outro tipo = `BAD_REQUEST`; inexistente = `NOT_FOUND`. Só o banco |
 | `download_list` | `{ jobId, offset?, limit? }` (`limit` 1 a 100, padrão 20) | `{ job, library, ffmpeg, total, posts }` (sessão 3.1): o resultado por post de um job `download`, do cursor dele, na ordem dos alvos: `postId` (`null` para um alvo que não está no banco), `shortcode`, `status` (`pending`: ainda não processado ou vencido esperando a releitura, com `code` `EXPIRED`; `downloaded`; `skipped`: tudo já estava na pasta; `partial`; `failed`), `code` (o primeiro motivo), `dir` (caminho absoluto da pasta) e `files` (`name`, `kind` `video`/`image`/`thumb`/`audio`, `bytes`, `audio`). `library` e `ffmpeg` `null` antes do primeiro passo. Job de outro tipo = `BAD_REQUEST`; inexistente = `NOT_FOUND`. Só o banco: não toca no Instagram nem no CDN |
 
@@ -489,14 +565,14 @@ Resolvidos pelo daemon (`packages/daemon/src/jobs/methods.ts`), com schemas em `
 - Auditoria: os eventos `job_*` e as ações pedidas por um job (`action_granted`, `action_denied`, `action_completed`) levam o id do job, no JSONL e na tabela `audit`.
 
 ### Tipo `profile` (sessão 2.1)
-Começado pela tool `get_profile` (ou pelo `/rpc`): `{ "type": "profile", "params": { "handles": ["conta_exemplo"] } }`. `handles`: 1 a 50 handles válidos (sem @ nem URL; uma rota como `p`, `explore` ou `reels` não é handle), gravados em minúsculas e sem repetição. Um handle por passo (progresso em `perfis`): abre `https://www.instagram.com/<handle>/` (`navigate`, um `page_view` licenciado pelo governador), espera `PolarisProfilePageContentQuery` por até 20 s (ou acha no buffer da página, se a consulta veio do cache do Relay) e a primeira página da grade (`PolarisProfilePostsQuery`, até 10 s), e grava perfil, posts e o resultado da consulta.
+Começado pela tool `get_profile` (ou pelo `/rpc`): `{ "type": "profile", "params": { "handles": ["conta_exemplo"] } }`. `handles`: 1 a 50 handles válidos (sem @ nem URL; uma rota como `p`, `explore` ou `reels` não é handle), gravados em minúsculas e sem repetição. `enrich: true` (sessão 4.5, posto por `enrich_users`): as páginas deste job contam também no teto próprio do enriquecimento; com ele cheio, o job espera (`waiting`, `BUDGET_EXHAUSTED`) até a vaga abrir e volta sozinho. Um handle por passo (progresso em `perfis`): abre `https://www.instagram.com/<handle>/` (`navigate`, um `page_view` licenciado pelo governador), espera `PolarisProfilePageContentQuery` por até 20 s (ou acha no buffer da página, se a consulta veio do cache do Relay) e a primeira página da grade (`PolarisProfilePostsQuery`, até 10 s), e grava perfil, posts e o resultado da consulta.
 - **Achado:** usuário e posts; consulta com `code` `null` e `users.profile_read_at` (a data da coleta).
 - **Privado que a conta não segue** (`is_private` e `friendship_status.following` diferente de `true`): só o usuário, sem esperar a grade; `code` `PRIVATE`.
 - **Cache do Relay:** se a página não pede a consulta de novo (perfil já carregado nesta mesma página, ou a aba já estava no perfil), o job procura no buffer da página a última resposta daquele perfil, como o `profile_probe`. O mesmo vale para a grade, que só é aceita se tiver ao menos um post do perfil (uma grade velha de outro dono fica de fora).
 - **Sem a consulta do perfil:** pergunta `ig_status` à aba. Deslogada, sem aba ou sem extensão = o job pausa com o código. Com `pageNotice: "unavailable"` (aviso "Esta página não está disponível", só procurado em página de perfil) = `NOT_FOUND`; sem = `PROFILE_UNAVAILABLE`. Com uma extensão anterior à 2.1 (que não manda `pageNotice`), um perfil inexistente volta como `PROFILE_UNAVAILABLE`: atualize a extensão (`deploy:win`). O job segue para o próximo handle (um código por handle não é falha do job).
 - A consulta (`profile_lookups`: `handle`, `user_id`, `code`, `read_at`, `job_id`, `read_by`) e `profile_read_at` vão na mesma transação dos itens do passo, com `read_by` = a conta do job; um passo descartado (troca de conta no meio) não grava nada.
 - Sem chamada direta: o que foi lido há pouco vem do banco pela tool (24 h). Recusas do governador, disjuntor e pausas seguem o runner como em todo job.
-- Resumo só com contagens: `handles`, `read` (perfis lidos, privados inclusive), `private`, `notFound`, `unavailable`, `posts`, `warnings` e, do banco, `items` e `media`. Nenhum handle no resumo, no log ou na auditoria.
+- Resumo só com contagens: `handles`, `read` (perfis lidos, privados inclusive), `private`, `notFound`, `unavailable`, `posts`, `warnings`, `skipped` (só `enrich`) e, do banco, `items` e `media`. Nenhum handle no resumo, no log ou na auditoria.
 
 ### Tipo `posts` (sessão 2.2)
 Começado pela tool `list_posts` (ou pelo `/rpc`): `{ "type": "posts", "params": { "handle": "conta_exemplo", "kind": "all", "limit": 30 } }`. Params: `handle` (handle válido, como no tipo `profile`, gravado em minúsculas), `kind` (`reels`, `posts`, `all`), `limit` (1 a 200), `since?` (epoch em segundos), `skipPinned?`, `untilId?` (sessão 3.1, usado pela releitura do tipo `download`: id de post `<pk>` ou `<pk>_<dono>`; o estágio principal termina com `stop` `until` ao coletar esse post (não fixado) ou ao achar o primeiro não fixado com pk menor, sem coletá-lo; fixados nunca encerram: as listas vão do mais novo ao mais velho), `maxScrolls?` (1 a 400, `POSTS_MAX_SCROLLS`, 150 até a sessão 3.4: 200 reels numa conta cheia de carrosséis pedem uns 354; o explícito sempre vale. Padrão em `posts` e `all`: 2 rolagens por página esperada de cada estágio, 12 posts por página na grade e 5 por rolagem na aba Reels, mais 6: `limit` 30 dá 12 em `posts` e 24 em `all`. Padrão em `reels` (sessão 2.9), calculado no passo do perfil e guardado no cursor: `ceil(limit / 5) * 2` da aba Reels mais `ceil(limit * razão / 12) * 2` da grade mais 6, até 400, com razão = `media_count` / `total_clips_count` do perfil presa entre 1 e 8 (sem reels contados ou sem o total: 3); numa conta cheia de carrosséis os reels velhos ficam bem mais fundo na grade (o complemento). `limit` 30 dá 24 com razão 1 e 58 com razão 8; um job retomado de antes da 2.9, sem o valor no cursor, usa a fórmula de `posts` e `all`). Um passo = uma página: uma navegação (`navigate`, um `page_view`) ou uma rolagem (`scroll`, um `list_scroll`) e a resposta que ela traz. Progresso em `posts` (`done` = coletados, `total` = `limit`).

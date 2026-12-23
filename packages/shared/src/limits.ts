@@ -148,3 +148,12 @@ export const COMMENTS_MAX_SCROLLS = 250;
 export const COMMENTS_MAX_THREADS = 100;
 export const AUDIENCE_MAX_POSTS = 30;
 export const AUDIENCE_MAX_PER_POST = 500;
+
+/**
+ * Enriquecimento (enrich_users, sessão 4.5): perfis de pessoas de uma lista, um page_view cada. ENRICH_PER_DAY é um teto próprio nas
+ * últimas 24 h, DENTRO do orçamento page_view (que continua valendo): 5% dele, porque abrir centenas de perfis de desconhecidos em
+ * seguida não é o que uma pessoa faz ao ver conteúdo. Por usuário: config.json, governor.enrichPerDay (nunca acima do perDay de
+ * page_view). ENRICH_MAX_PEOPLE: quantas pessoas do começo de uma lista um pedido considera.
+ */
+export const ENRICH_PER_DAY = 300;
+export const ENRICH_MAX_PEOPLE = 1_000;

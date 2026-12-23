@@ -3,7 +3,7 @@
 // campo (o daemon não sobe); nunca volta para os padrões em silêncio.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACTION_CLASSES, BREAKER_DEFAULTS, GOVERNOR_CLASS_DEFAULTS, LOCAL_HARD_CAPS, LONG_PAUSE, USAGE_BLOCKS } from '@insta/shared';
+import { ACTION_CLASSES, BREAKER_DEFAULTS, ENRICH_PER_DAY, GOVERNOR_CLASS_DEFAULTS, LOCAL_HARD_CAPS, LONG_PAUSE, USAGE_BLOCKS } from '@insta/shared';
 import type { ActionClass, DelaySpec } from '@insta/shared';
 import { z } from 'zod';
 
@@ -68,6 +68,11 @@ const classesShape = Object.fromEntries(ACTION_CLASSES.map((c) => [c, classSchem
 export const governorConfigSchema = z
   .object({
     classes: z.object(classesShape).strict(),
+    /**
+     * Teto do enriquecimento de perfis nas últimas 24 h (sessão 4.5), dentro do orçamento page_view: vale o menor entre este e o
+     * perDay de page_view.
+     */
+    enrichPerDay: z.number().int().min(0).max(LOCAL_HARD_CAPS.page_view.perDay),
     /** Pausa longa ocasional somada ao intervalo humano, com esta probabilidade por ação (classes sem longPause própria). */
     longPause: longPauseSchema,
     /** Blocos de uso: duração de um bloco e do descanso entre blocos. */
@@ -145,6 +150,7 @@ export function defaultGovernorConfig(timeZone: string = systemTimeZone()): Gove
   ) as GovernorConfig['classes'];
   return {
     classes,
+    enrichPerDay: ENRICH_PER_DAY,
     longPause: { probability: LONG_PAUSE.probability, spec: copy(LONG_PAUSE.spec) },
     usageBlocks: { block: copy(USAGE_BLOCKS.block), break: copy(USAGE_BLOCKS.break) },
     // Sem janela (decisão do usuário em 18/12/2026): o governador não recusa por horário. Janela opcional na config.
@@ -207,9 +213,10 @@ export function resolveGovernorConfig(override: unknown, base: GovernorConfig = 
 
 /**
  * Chaves de primeiro nível aceitas em config.json (sessões futuras somam as suas). library: a pasta da biblioteca (sessão 3.1,
- * media/library.ts); videoScript: a pasta do video-script (sessão 3.2, video-script/config.ts).
+ * media/library.ts); videoScript: a pasta do video-script (sessão 3.2, video-script/config.ts); customerProfile: o perfil de cliente
+ * ideal da nota de aderência (sessão 4.5, people/customer-profile.ts, lido a cada filtro).
  */
-const TOP_LEVEL_KEYS: readonly string[] = ['governor', 'library', 'videoScript'];
+const TOP_LEVEL_KEYS: readonly string[] = ['governor', 'library', 'videoScript', 'customerProfile'];
 
 /**
  * Lê <configDir>/config.json e devolve a config do governador. Sem arquivo = padrões. JSON ilegível, chave desconhecida ou
