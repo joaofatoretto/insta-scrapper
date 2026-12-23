@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  DIRECT_CALL_KINDS, DIRECT_MEDIA_ID_PATTERN, IG_SHORTCODE_PATTERN, NET_FIELD_NAME_PATTERN, NET_HEADER_NAME_PATTERN, NET_REQUEST_NAMES_MAX,
+  DIRECT_CALL_KINDS, DIRECT_MEDIA_ID_PATTERN, IG_SHORTCODE_PATTERN, NET_FIELD_NAME_PATTERN, NET_HEADER_NAME_PATTERN, NET_REQUEST_NAMES_MAX, NET_TARGET_ID_PATTERN,
   NAVIGATE_MAX_TIMEOUT_MS, SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_TARGETS, SEARCH_QUERY_FORBIDDEN, SEARCH_QUERY_MAX_CHARS,
   SEARCH_TYPE_MAX_TIMEOUT_MS, SEARCH_LINK_CLASSES, SEARCH_OPEN_AT, SEARCH_OPEN_DIAG_MAX, SEARCH_OPEN_HOWS, SEARCH_OPEN_MAX_TIMEOUT_MS,
   SEARCH_TARGET_NEAR_MAX_LEVELS, SEARCH_TARGET_ROLES, SEARCH_ROW_TAGS,
@@ -78,7 +78,7 @@ export const Method = {
   // Leitura (sessão 2.1), resolvidos pelo daemon só sobre o banco (não tocam no Instagram).
   /** Perfis pedidos: a última consulta de cada handle e o usuário do banco (tool get_profile). */
   profile_get: 'profile_get',
-  /** Posts do resultado de um job 'posts', lidos do banco agora (tool list_posts; sessão 2.2). */
+  /** Posts do resultado de um job 'posts' ou 'tagged', lidos do banco agora (tools list_posts, sessão 2.2, e get_tagged, 4.4). */
   posts_list: 'posts_list',
   /** Posts pedidos por shortcode: a última consulta de cada um e o post do banco, com comentários (tool get_post; sessão 2.3). */
   post_get: 'post_get',
@@ -86,6 +86,9 @@ export const Method = {
   search_get: 'search_get',
   /** Buscas gravadas, mais novas primeiro, por tipo, texto e kind (tool ig_search: cache e histórico; sessão 2.4). */
   search_list: 'search_list',
+  // Contas parecidas (sessão 4.4), resolvido pelo daemon só sobre o banco.
+  /** As contas do resultado de um job 'similar', com a origem de cada uma (tool similar_accounts). */
+  similar_list: 'similar_list',
   // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
   /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
   download_list: 'download_list',
@@ -213,6 +216,8 @@ export const netEntrySchema = z.object({
   startedAt: z.number().int().nonnegative(),
   endedAt: z.number().int().nonnegative(),
   body: z.string().max(CAPTURE_MAX_BODY_CHARS),
+  /** De qual conta é a resposta (sessão 4.4): só nas consultas de NET_TARGET_VARIABLES. Ausente = outra consulta ou extensão anterior. */
+  targetId: z.string().regex(NET_TARGET_ID_PATTERN).optional(),
   /** Nomes do pedido (sessão 2.6; só rede: fetch e xhr). Ausente = entrada embutida ou extensão anterior à 2.6. */
   request: netRequestNamesSchema.optional(),
 }).refine((e) => e.endedAt >= e.startedAt, 'endedAt antes de startedAt');

@@ -178,6 +178,22 @@ describe('nomes do pedido no fetch (sessão 2.6: só nomes, nunca valores)', () 
     expect(ex('/api/graphql', { method: 'POST', body: 'variables=nao-json' })!.request).toEqual({ headers: [], fields: ['variables'] });
   });
 
+  it('targetId (sessão 4.4): só o id numérico, só da variável e das consultas da lista', () => {
+    const post = (name: string, variables: unknown) =>
+      ex('/api/graphql', { method: 'POST', headers: { 'X-FB-Friendly-Name': name }, body: new URLSearchParams({ fb_dtsg: SECRET, variables: JSON.stringify(variables) }) }) as { targetId?: string };
+    expect(post('PolarisProfileSuggestedUsersWithPreloadableQuery', { module: 'profile', target_id: '1000000001' }).targetId).toBe('1000000001');
+    expect(post('PolarisProfileTaggedTabContentQuery', { count: 12, user_id: '1000000001' }).targetId).toBe('1000000001');
+    expect(post('PolarisProfileTaggedTabContentQuery_connection', { after: 'cursor', user_id: '1000000002' }).targetId).toBe('1000000002');
+    // Outra consulta, a variável de outra consulta, ou um valor que não é só dígitos: nada.
+    expect(post('PolarisProfilePageContentQuery', { id: '1000000001', user_id: '1000000001', target_id: '1000000001' })).not.toHaveProperty('targetId');
+    expect(post('PolarisProfileSuggestedUsersWithPreloadableQuery', { user_id: '1000000001' })).not.toHaveProperty('targetId');
+    for (const bad of ['conta_exemplo', '12 3', '', 1000000001, null, { a: 1 }, '1'.repeat(33)]) {
+      expect(post('PolarisProfileTaggedTabContentQuery', { user_id: bad }), JSON.stringify(bad)).not.toHaveProperty('targetId');
+    }
+    expect(post('constructor', { user_id: '1' })).not.toHaveProperty('targetId');
+    expect(ex('/api/graphql', { method: 'POST', headers: { 'X-FB-Friendly-Name': 'PolarisProfileTaggedTabContentQuery' }, body: 'variables=nao-json' })).not.toHaveProperty('targetId');
+  });
+
   it('teto de nomes por lista', () => {
     const headers = Object.fromEntries(Array.from({ length: 80 }, (_, i) => ['x-h' + String(i).padStart(2, '0'), '1']));
     const body = Array.from({ length: 80 }, (_, i) => 'f' + i + '=1').join('&');

@@ -117,9 +117,10 @@ describe('log de auditoria (T5)', () => {
     audit.write({ event: 'action_granted', class: 'page_view', target: 'reel' });
     audit.write({ event: 'action_granted', class: 'list_scroll', target: 'profile_reels' });
     audit.write({ event: 'action_granted', class: 'list_scroll', target: 'search_results' });
+    audit.write({ event: 'action_granted', class: 'list_scroll', target: 'profile_tagged' });
     audit.write({ event: 'action_granted', class: 'page_view', target: 'search_box' });
     const got = lines(dir, localDate(clock.now(), 'UTC')).map((l) => l.target);
-    expect(got).toEqual([...bad.map(() => null), '17841400000000001', 'reel', 'profile_reels', 'search_results', 'search_box']);
+    expect(got).toEqual([...bad.map(() => null), '17841400000000001', 'reel', 'profile_reels', 'search_results', 'profile_tagged', 'search_box']);
     expect(readFileSync(auditPath(dir, localDate(clock.now(), 'UTC')), 'utf8')).not.toMatch(/perfil_inventado|olá|ABC/);
   });
 

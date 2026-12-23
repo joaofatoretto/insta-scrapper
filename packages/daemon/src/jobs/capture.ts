@@ -6,6 +6,7 @@ import { ErrorCode, igStatusResultSchema, navigateResultSchema, netResponsesResu
 import type { NetEntry } from '@insta/shared';
 import { parseNetEntry } from '@insta/shared/ig';
 import type { Post, User } from '@insta/shared/ig';
+import { USER_ID_PATTERN } from '../db/store';
 import { JobInterrupt } from './types';
 import type { StepContext } from './types';
 
@@ -62,7 +63,7 @@ export function profileOf(e: NetEntry | null): { user: User | null; warnings: nu
   return { user: p.result.value, warnings: p.result.warnings.length };
 }
 
-export function postsOf(e: NetEntry | null, kind: 'timeline' | 'clips'): { posts: Post[] | null; warnings: number; hasMore: boolean | null } {
+export function postsOf(e: NetEntry | null, kind: 'timeline' | 'clips' | 'tagged'): { posts: Post[] | null; warnings: number; hasMore: boolean | null } {
   const p = e ? parseNetEntry(e) : null;
   if (!p || p.kind !== kind) return { posts: null, warnings: 0, hasMore: null };
   return { posts: p.result.value?.items ?? null, warnings: p.result.warnings.length, hasMore: p.result.value?.hasMore ?? null };
@@ -96,6 +97,59 @@ export async function missingCode(ctx: StepContext, otherwise: string = ErrorCod
   // Deslogada, a página do perfil não traz a consulta: não é um perfil indisponível.
   if (!st.data.loggedIn) throw new JobInterrupt(ErrorCode.NOT_LOGGED_IN);
   return st.data.pageNotice === 'unavailable' ? ErrorCode.NOT_FOUND : otherwise;
+}
+
+// Perfil e o que vem com ele (profile, similar e tagged, sessão 4.4) ------------------------------------------------------
+
+const PROFILE_CONTENT_Q = 'PolarisProfilePageContentQuery';
+
+/** Uma visita a uma página do perfil: onde a captura começou, a consulta do perfil e o usuário dela (null = não veio). */
+export interface ProfileVisit {
+  at: CaptureAt;
+  entry: NetEntry | null;
+  user: User | null;
+  warnings: number;
+}
+
+/**
+ * Abre https://www.instagram.com/<handle>/<tab> (navigate, um page_view) e acha a consulta do perfil: a que chegar, ou a última
+ * deste perfil no buffer da página (cache do Relay: perfil já visto neste documento). Usuário de outro handle ou sem id = null.
+ */
+export async function visitProfile(ctx: StepContext, handle: string, waitMs: number, tab = ''): Promise<ProfileVisit> {
+  const at = await navigateFresh(ctx, 'https://www.instagram.com/' + handle + '/' + tab);
+  let entry = await waitFor(ctx, PROFILE_CONTENT_Q, at, waitMs);
+  let prof = profileOf(entry);
+  if (!sameHandle(prof.user, handle)) {
+    entry = await latestInBuffer(ctx, at.pageId, PROFILE_CONTENT_Q, (e) => sameHandle(profileOf(e).user, handle));
+    prof = profileOf(entry);
+  }
+  if (prof.user === null || prof.user.id === null || !USER_ID_PATTERN.test(prof.user.id)) return { at, entry: null, user: null, warnings: 0 };
+  return { at, entry, user: prof.user, warnings: prof.warnings };
+}
+
+/**
+ * A resposta de uma consulta de NET_TARGET_VARIABLES (contas sugeridas, posts marcados: o corpo não diz de qual conta é) desta conta,
+ * pelo targetId que a extensão copia do pedido. A mais nova da visita vale; sem nenhuma, a última que esta página já baixou da conta
+ * (cache do Relay não refaz o pedido). Resposta de outra conta, atrasada ou do buffer, nunca serve. read: o valor, ou null para
+ * recusar. Extensão sem targetId (anterior à sessão 4.4) = null.
+ */
+export async function findOfVisit<T>(
+  ctx: StepContext, v: ProfileVisit, friendlyName: string, read: (e: NetEntry) => T | null, waitMs: number,
+): Promise<{ value: T; entry: NetEntry } | null> {
+  const userId = v.user?.id ?? null;
+  if (v.entry === null || userId === null) return null;
+  const match = (e: NetEntry): { value: T; entry: NetEntry } | null => {
+    if (e.friendlyName !== friendlyName || e.targetId !== userId) return null;
+    const value = read(e);
+    return value === null ? null : { value, entry: e };
+  };
+  // O perfil veio agora: a consulta vem junto. Do cache: talvez ela já esteja no buffer; só espera se não estiver.
+  const fresh = v.entry.seq > v.at.afterSeq;
+  const hit = await findInPage(ctx, v.at, match, fresh ? waitMs : 0);
+  if (hit !== null) return hit;
+  const old = await latestInBuffer(ctx, v.at.pageId, friendlyName, (e) => match(e) !== null);
+  if (old !== null) return match(old);
+  return fresh ? null : findInPage(ctx, v.at, match, waitMs);
 }
 
 // Post por URL (media_probe, sessão 1.6; post, sessão 2.3) ----------------------------------------------------------------

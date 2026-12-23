@@ -29,7 +29,8 @@
 // a página pôs (setRequestHeader; no fetch, init.headers ou os do Request, lidos sem getters, com o keys() nativo de Headers),
 // em minúsculas, sem repetidos e ordenados; os campos de um corpo urlencoded, URLSearchParams ou FormData, na ordem; as chaves
 // de primeiro nível de variables (corpo > query string). Só nomes no padrão (NET_HEADER_NAME_PATTERN, NET_FIELD_NAME_PATTERN),
-// até NET_REQUEST_NAMES_MAX por lista. Valores nunca saem daqui.
+// até NET_REQUEST_NAMES_MAX por lista. Valores nunca saem daqui, com uma exceção (sessão 4.4): o id numérico da conta nas consultas
+// de NET_TARGET_VARIABLES (contas sugeridas e aba de marcados), cuja resposta não diz de quem é. Só dígitos (targetId).
 //
 // Chamada direta (sessão 2.6, T2): refazer, de dentro da página, um pedido que a própria página fez neste documento.
 // - Modelos (só no fechamento do hook, nunca emitidos nem postos em objeto que a página alcance): um XHR assíncrono da página,
@@ -65,7 +66,7 @@ import {
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, DIRECT_CALL_TIMEOUT_MS, DIRECT_COMMENTS_PARAMS, DIRECT_COMMENTS_PATH,
   DIRECT_GRAPHQL_PATHS, DIRECT_MEDIA_ID_PATTERN, DIRECT_POST_QUERY, DIRECT_TEMPLATE_MAX_AGE_MS, DIRECT_TEMPLATE_MAX_BODY_CHARS,
   IG_SHORTCODE_PATTERN, NET_DOC_ID_PATTERN, NET_FIELD_NAME_PATTERN, NET_FRIENDLY_NAME_PATTERN, NET_HEADER_NAME_PATTERN,
-  NET_METHOD_PATTERN, NET_REQUEST_NAMES_MAX,
+  NET_METHOD_PATTERN, NET_REQUEST_NAMES_MAX, NET_TARGET_ID_PATTERN, NET_TARGET_VARIABLES,
 } from '@insta/shared/constants';
 import type { DirectCallKind } from '@insta/shared/constants';
 import type { NetRequestNames } from '@insta/shared';
@@ -239,6 +240,8 @@ export function headerValue(src: unknown, name: string, n: Natives): string | un
 interface GraphqlIds {
   docId?: string;
   friendlyName?: string;
+  /** Conta do pedido, só nas consultas de NET_TARGET_VARIABLES (sessão 4.4). */
+  targetId?: string;
 }
 
 /** doc_id e friendly name de um corpo string (urlencoded ou JSON), URLSearchParams ou FormData. Nunca lê um stream. */
@@ -392,8 +395,8 @@ export function bodyFieldNames(body: unknown, n: Natives): NameList | undefined 
   return l;
 }
 
-/** Chaves de primeiro nível de variables (corpo > query string), quando variables é um objeto JSON; senão undefined. */
-export function variablesKeys(body: unknown, search: string, n: Natives): NameList | undefined {
+/** variables (corpo > query string) quando é um objeto JSON; senão undefined. */
+function variablesObject(body: unknown, search: string, n: Natives): object | undefined {
   let v: unknown;
   if (typeof body === 'string') {
     if (body.length > MAX_PARSED_REQUEST_BODY) return undefined;
@@ -418,6 +421,24 @@ export function variablesKeys(body: unknown, search: string, n: Natives): NameLi
     }
   }
   if (typeof v !== 'object' || v === null || isArray(v)) return undefined;
+  return v;
+}
+
+/** Id da conta de uma consulta de NET_TARGET_VARIABLES (só dígitos); qualquer outra consulta ou valor = undefined. Nunca lança. */
+export function targetIdOf(friendlyName: string | undefined, body: unknown, search: string, n: Natives): string | undefined {
+  if (friendlyName === undefined || !hasOwn(NET_TARGET_VARIABLES, friendlyName)) return undefined;
+  try {
+    const v = dataProp(variablesObject(body, search, n), NET_TARGET_VARIABLES[friendlyName]!);
+    return typeof v === 'string' && reTest(NET_TARGET_ID_PATTERN, v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Chaves de primeiro nível de variables (corpo > query string), quando variables é um objeto JSON; senão undefined. */
+export function variablesKeys(body: unknown, search: string, n: Natives): NameList | undefined {
+  const v = variablesObject(body, search, n);
+  if (v === undefined) return undefined;
   const l = newNames();
   const keys = objectKeys(v);
   for (let i = 0; i < keys.length; i++) addName(l, keys[i], NET_FIELD_NAME_PATTERN);
@@ -449,6 +470,7 @@ export interface RequestInfo {
   method: string;
   docId?: string;
   friendlyName?: string;
+  targetId?: string;
   /** Nomes do pedido (sessão 2.6): no XHR, refeitos no send com os cabeçalhos e o corpo. */
   request: NetRequestNames;
 }
@@ -499,6 +521,8 @@ export function examineRequest(
   info.method = method;
   if (docId !== undefined) info.docId = docId;
   if (friendlyName !== undefined) info.friendlyName = friendlyName;
+  const targetId = targetIdOf(friendlyName, input.body, search, n);
+  if (targetId !== undefined) info.targetId = targetId;
   let headerNames: NameList;
   try {
     headerNames = headerNamesOf(input.headers, n);
@@ -554,6 +578,7 @@ function makeEntry(
   e.startedAt = startedAt;
   e.endedAt = max(startedAt, endedAt);
   e.body = body;
+  if (ids.targetId !== undefined) e.targetId = ids.targetId;
   e.request = request;
   return e;
 }
@@ -1226,6 +1251,8 @@ function install(win: HookWindow, opts: NetHookOptions, stats: NetHookStats, res
         const ids = createNull<GraphqlIds>();
         if (docId !== undefined) ids.docId = docId;
         if (friendlyName !== undefined) ids.friendlyName = friendlyName;
+        const targetId = targetIdOf(friendlyName, sent, st.search, n);
+        if (targetId !== undefined) ids.targetId = targetId;
         const request = requestNames(st.headerNames, sent, st.search, n);
         // Trava do nonce: cada pedido de interesse que sai conta uma vez por cabeçalho com nonce no nome.
         if (st.nonces) guard(() => noteRequestNonces(st.nonces!));

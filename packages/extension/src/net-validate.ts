@@ -3,7 +3,7 @@
 // teste net-validate.test.ts confere os dois.
 import {
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, NET_DOC_ID_PATTERN, NET_ENTRY_KINDS, NET_FIELD_NAME_PATTERN, NET_FILTER_MAX_CHARS,
-  NET_FRIENDLY_NAME_PATTERN, NET_HEADER_NAME_PATTERN, NET_METHOD_PATTERN, NET_REQUEST_NAMES_MAX,
+  NET_FRIENDLY_NAME_PATTERN, NET_HEADER_NAME_PATTERN, NET_METHOD_PATTERN, NET_REQUEST_NAMES_MAX, NET_TARGET_ID_PATTERN,
 } from '@insta/shared/constants';
 import type { DirectCallKind, NetEntryKind } from '@insta/shared/constants';
 import type { NetEntry, NetFilter, NetRequestNames } from '@insta/shared';
@@ -11,7 +11,7 @@ import type { NetEntry, NetFilter, NetRequestNames } from '@insta/shared';
 /** Uma resposta como o hook manda (sem seq; o buffer numera). */
 export type CapturedResponse = Omit<NetEntry, 'seq'>;
 
-const ENTRY_KEYS = new Set(['kind', 'method', 'url', 'status', 'docId', 'friendlyName', 'startedAt', 'endedAt', 'body', 'request']);
+const ENTRY_KEYS = new Set(['kind', 'method', 'url', 'status', 'docId', 'friendlyName', 'startedAt', 'endedAt', 'body', 'targetId', 'request']);
 const REQUEST_KEYS = new Set(['headers', 'fields', 'variables']);
 const FILTER_KEYS = new Set(['path', 'pathRegex', 'docId', 'friendlyName', 'method', 'kind']);
 
@@ -61,7 +61,7 @@ export function validateRequestNames(raw: unknown): NetRequestNames | null {
 export function validateCapturedResponse(raw: unknown, origin: string): CapturedResponse | null {
   if (!isPlainObject(raw)) return null;
   for (const k of Object.keys(raw)) if (!ENTRY_KEYS.has(k)) return null;
-  const { kind, method, url, status, docId, friendlyName, startedAt, endedAt, body, request } = raw;
+  const { kind, method, url, status, docId, friendlyName, startedAt, endedAt, body, targetId, request } = raw;
   // Só a rede vem do main world: 'embedded' é lido pelo próprio content script e nunca é aceito daqui.
   if (kind !== 'fetch' && kind !== 'xhr') return null;
   if (typeof method !== 'string' || !NET_METHOD_PATTERN.test(method)) return null;
@@ -71,6 +71,7 @@ export function validateCapturedResponse(raw: unknown, origin: string): Captured
   if (friendlyName !== undefined && (typeof friendlyName !== 'string' || !NET_FRIENDLY_NAME_PATTERN.test(friendlyName))) return null;
   if (!isTime(startedAt) || !isTime(endedAt) || endedAt < startedAt) return null;
   if (typeof body !== 'string' || body.length > CAPTURE_MAX_BODY_CHARS) return null;
+  if (targetId !== undefined && (typeof targetId !== 'string' || !NET_TARGET_ID_PATTERN.test(targetId))) return null;
   const names = request !== undefined ? validateRequestNames(request) : undefined;
   if (names === null) return null;
   return {
@@ -83,6 +84,7 @@ export function validateCapturedResponse(raw: unknown, origin: string): Captured
     startedAt,
     endedAt,
     body,
+    ...(targetId !== undefined ? { targetId } : {}),
     ...(names !== undefined ? { request: names } : {}),
   };
 }

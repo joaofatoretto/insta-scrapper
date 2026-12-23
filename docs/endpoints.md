@@ -13,7 +13,7 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 2. [Resumo: dado → resposta](#resumo-dado--resposta)
 3. [Perfil (User)](#perfil-user)
 4. [Posts de uma conta](#posts-de-uma-conta)
-5. [Reels de uma conta](#reels-de-uma-conta)
+5. [Reels de uma conta](#reels-de-uma-conta) (e, nas seções seguintes a ela, [Contas sugeridas](#contas-sugeridas-de-um-perfil) e [Marcações](#marcações-aba-de-marcados))
 6. [Post e reel por shortcode](#post-e-reel-por-shortcode)
 7. [Feed de reels (`/reels/<shortcode>/`)](#feed-de-reels-reelsshortcode)
 8. [Campos de mídia e contagens de visualização](#campos-de-mídia-e-contagens-de-visualização)
@@ -42,10 +42,10 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 - **Envelope GraphQL:** `{ data: {...}, extensions: { is_final, server_metadata: { request_start_time_ms, time_at_flush_ms } } }`. Todas as respostas vistas são JSON simples (sem ndjson, sem prefixo `for (;;);`).
 - **REST:** `GET /api/v1/...` (comentários, respostas, seguidores, seguindo, explorar) e `POST /api/v1/friendships/show_many/`. Resposta com `status: "ok"`.
 - **Ids:** `pk` e `id` são strings numéricas (`<user_id>`, `<media_id>`). Exceções vistas: `user.pk` e `user_id` em comentários podem vir como inteiro **ou** string, e `caption.user.pk` como inteiro. Parsers devem aceitar os dois e normalizar para string.
-- **Data pelo id:** o `pk` da mídia (parte do `id` antes do `_<dono>`) carrega a hora de criação: `pk >> 23` são os milissegundos desde 1314220021721 (Unix ms). Medido em 2.580 reels com data real: metade acerta no minuto, 90% erram menos de 30 min, 95% menos de 1 dia; post agendado pode errar por dias. Serve só de estimativa para o reel sem `taken_at` (aba Reels), sempre marcada como estimada (`takenAtEstimated`, `posted_at_estimated`); nunca vai para o banco. Código: `packages/shared/src/ig/post-id.ts`.
+- **Data pelo id:** o `pk` da mídia (parte do `id` antes do `_<dono>`) carrega a hora de criação: `pk >> 23` são os milissegundos desde 1314220021721 (Unix ms). Medido em 2.580 reels com data real: metade acerta no minuto, 90% erram menos de 30 min, 95% menos de 1 dia; post agendado pode errar por dias. Em 2026-12-22 (posts do banco com data real): 296 carrosséis, 95% erram menos de 1 min; 107 imagens, 90% menos de 5 min e 95% menos de ~3 h. Serve só de estimativa para o reel sem `taken_at` (aba Reels) e para qualquer post da aba de marcados (sessão 4.4), sempre marcada como estimada (`takenAtEstimated`, `posted_at_estimated`); nunca vai para o banco. Código: `packages/shared/src/ig/post-id.ts`.
 - **Datas:** `taken_at`, `created_at` e similares são inteiros (epoch; unidade não registrada na sondagem, conferir na fixture). Em DMs, `timestamp_ms` é **string** em milissegundos.
 - **Abreviações nas tabelas:** `conn` = `data.xdt_api__v1__feed__user_timeline_graphql_connection`; `clips` = `data.fetch__XDTUserDict.clips_connection`; `web_info` = `xdt_api__v1__media__shortcode__web_info`; `[]` = lista; `{...}` = objeto. Campo `null` num lugar e objeto noutro é comum: todo campo é opcional para o parser.
-- **Variáveis:** só os **nomes** foram registrados; os valores não (exceto onde escrito). Variável marcada "(inferido)" não foi vista na requisição.
+- **Variáveis:** só os **nomes** foram registrados; os valores não (exceto onde escrito). A captura também só leva os nomes, com uma exceção: o id da conta das consultas de [contas sugeridas](#contas-sugeridas-de-um-perfil) e de [marcações](#marcações-aba-de-marcados) (`targetId`, sessão 4.4). Variável marcada "(inferido)" não foi vista na requisição.
 - Nenhum handle aparece em caminho de API capturado: o handle só está na URL da página.
 
 ## Resumo: dado → resposta
@@ -57,6 +57,9 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | Posts, páginas seguintes | rolar a grade | `PolarisProfilePostsTabContentQuery_connection` | 29362587573390434 | `parseUserTimeline` |
 | Reels de uma conta, 1ª página | clicar na aba Reels (`/<handle>/reels/`) | `PolarisProfileReelsTabContentQuery` | 29591637413831202 | `parseUserClips` |
 | Reels, páginas seguintes | rolar a aba | `PolarisProfileReelsTabContentQuery_connection` | 30449546781305106 | `parseUserClips` |
+| Contas sugeridas a partir de um perfil | abrir `/<handle>/` (vem sozinha, sem rolar nem clicar) | `PolarisProfileSuggestedUsersWithPreloadableQuery` | 27929823133325729 (2026-12-22) | `parseSuggestedUsers` |
+| Posts em que a conta foi marcada, 1ª página | abrir `/<handle>/tagged/` | `PolarisProfileTaggedTabContentQuery` | 29227352333627053 (2026-12-22) | `parseUserTagged` |
+| Marcações, páginas seguintes | rolar a aba | `PolarisProfileTaggedTabContentQuery_connection` | 29637387365873304 (2026-12-22) | `parseUserTagged` |
 | Post por shortcode (modal) | clicar num item da grade (URL vira `/p/<shortcode>/`) | `PolarisPostActionLoadPostQueryShortcodeQuery` | 29435611339423810 | `parseMediaInfo` |
 | Post por shortcode (carga do zero) | `goto`/F5 em `/p/<shortcode>/` | **embutido no HTML**: `xdt_api__v1__media__shortcode__web_info` | n/a | `parseMediaInfo` |
 | Reel por shortcode (carga do zero) | `goto`/F5 em `/reel/<shortcode>/` (vira `/reels/<shortcode>/`) | **embutido no HTML**: `xdt_api__v1__clips__home__connection_v2` | n/a | `parseClipsFeed` |
@@ -102,7 +105,7 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | `latest_reel_media`, `latest_besties_reel_media` | inteiro | |
 
 - **Paginação:** não há.
-- **Junto na mesma navegação (úteis ou ruído):** `PolarisProfilePostsQuery` (primeira página da grade, ver [Posts](#posts-de-uma-conta)); `PolarisProfileStoryHighlightsTrayContentQuery` (doc 29801247896135976; vars `first`, `user_id`; `data.highlights.edges[].node` = `id`, `title`, `cover_media.cropped_image_version.url`, `user.{id,username}`; 7 destaques vistos; `page_info.end_cursor` veio `null`); `PolarisProfileSuggestedUsersWithPreloadableQuery` (doc 27929823133325729; vars `module`, `target_id`; `data.xdt_api__v1__discover__chaining.users[]`, 0 ou 76 itens, ruído); `PolarisProfileNoteBubbleQuery`, `PolarisSchoolPartnerProfileBadgeQuery`, `PolarisProfileDirectOrPartnershipInboxMessageEligibilityQuery` (ruído).
+- **Junto na mesma navegação (úteis ou ruído):** `PolarisProfilePostsQuery` (primeira página da grade, ver [Posts](#posts-de-uma-conta)); `PolarisProfileStoryHighlightsTrayContentQuery` (doc 29801247896135976; vars `first`, `user_id`; `data.highlights.edges[].node` = `id`, `title`, `cover_media.cropped_image_version.url`, `user.{id,username}`; 7 destaques vistos; `page_info.end_cursor` veio `null`); `PolarisProfileSuggestedUsersWithPreloadableQuery` (doc 27929823133325729; vars `module`, `target_id`; `data.xdt_api__v1__discover__chaining.users[]`: ver [Contas sugeridas](#contas-sugeridas-de-um-perfil)); `PolarisProfileNoteBubbleQuery`, `PolarisSchoolPartnerProfileBadgeQuery`, `PolarisProfileDirectOrPartnershipInboxMessageEligibilityQuery` (ruído).
 - **Logado/deslogado:** tudo observado logado. `friendship_status` e contagens de relação dependem do usuário logado.
 - **Perfil inexistente (observado ao vivo em 2026-12-19):** pela sonda de rede (net-probe), a URL continua `/<handle>/`, não vem nenhuma `PolarisProfilePageContentQuery` nem perfil embutido no HTML; a página só baixa as consultas de fundo de sempre (notificações, contadores de DMs, bandeja de stories, a timeline do feed inicial). No mesmo dia, com a extensão nova, o detector de página indisponível achou o aviso numa interface pt-BR (`ig_status` com `pageNotice: "unavailable"`, e `get_profile` devolveu `NOT_FOUND`), sem registrar qual rótulo casou nem o elemento (ver `docs/dom-map.md`, "Página indisponível"). O job `profile` (sessão 2.1) espera a consulta do perfil por 20 s e, sem ela, pergunta à aba: com o aviso = `NOT_FOUND`; sem o aviso = `PROFILE_UNAVAILABLE`.
 - **Privado e restrito por idade: não observados.** Perfil privado: espera-se `is_private: true` e, se a conta logada não segue (`friendship_status.following` diferente de `true`), nenhuma grade; o job grava o perfil com o código `PRIVATE` e não espera `PolarisProfilePostsQuery`. Restrição de idade, bloqueio pelo dono e outros casos em que a consulta do perfil não vem e não há o aviso caem em `PROFILE_UNAVAILABLE` (nenhum deles foi visto: conferir quando aparecer).
@@ -144,6 +147,25 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
   - indo do perfil para `/<handle>/reels/`, o `navigate` clicou no link da aba (SPA) e veio `PolarisProfileReelsTabContentQuery` (12 itens, todos `media_type` 2, `product_type` `clips`, sem `caption`, `taken_at`, `video_duration` nem `clips_metadata`); logo depois, sem rolar, a própria página pediu uma `PolarisProfileReelsTabContentQuery_connection` (5 itens);
   - na 1ª página da grade, os reels (`product_type` `clips`) trazem `video_duration` numérico e `clips_metadata` com `original_sound_info`; carrosséis e fotos trazem os dois `null`;
   - com o content script recém-recarregado (`deploy:win`) e a aba já em `/<handle>/reels/`, ir para `/<handle>/` pela SPA não refez `PolarisProfilePageContentQuery` (cache do Relay) e o buffer novo estava vazio: o perfil não foi achado e o job terminou com `PROFILE_UNAVAILABLE` (vale também para o job `profile`); partindo de outra página, o perfil veio normalmente.
+
+## Contas sugeridas de um perfil
+Mapeado ao vivo em **2026-12-22** (sessão 4.4), em 6 perfis públicos de 28 mil a 470 mil seguidores.
+- **Tela e ação:** abrir qualquer página do perfil (`/<handle>/`, `/<handle>/tagged/`). A página baixa a lista **sozinha**, junto com o perfil, para o carrossel de sugeridas: nada a rolar, nenhum clique (nem no botão de seguir, nem em "ver tudo").
+- **Requisição:** `PolarisProfileSuggestedUsersWithPreloadableQuery`, variáveis `module`, `target_id`. Começa a poucos ms da `PolarisProfilePageContentQuery` (em qualquer ordem) e é a última a chegar (~1,5 s).
+- **Raiz e itens:** `data.xdt_api__v1__discover__chaining.users[]`, na ordem do Instagram: de **76 a 80** contas em quatro perfis (de 38 mil a 330 mil seguidores) e **34** num de 470 mil. Lista única: sem cursor nem `page_info`. Na sonda de 2026-12-18 ela também veio com 0 itens (sem sugestões).
+- **Campos de cada conta:** `pk`, `id`, `username`, `full_name`, `is_verified`, `is_private`, `profile_pic_url`, `hd_profile_pic_url_info.url`, `friendship_status` (os seis subcampos de sempre). **Não traz seguidores, bio nem categoria.** `social_context`, `supervision_info` e `live_broadcast_*` vieram `null`.
+- **A resposta não diz de qual perfil é:** o id só está no pedido (`target_id`). Para estas consultas, e só estas (`NET_TARGET_VARIABLES` em `packages/shared/src/constants.ts`), o hook copia esse id numérico público para `targetId` na entrada capturada; quem lê (`findOfVisit` em `packages/daemon/src/jobs/capture.ts`) só aceita a resposta da conta visitada. Depois de um `deploy:win`, a página aberta segue com o hook antigo (sem `targetId`) até recarregar.
+- **Particularidades:** trocar de aba no mesmo perfil (de `/<handle>/` para `/<handle>/tagged/`) refaz a consulta, com uma lista quase igual (78 e 79). Voltar a um perfil já visto no mesmo documento pode não refazê-la (cache do Relay).
+- **Não observado:** a lista num perfil privado; um perfil que desligou as sugestões; o diálogo "ver tudo".
+
+## Marcações (aba de marcados)
+Mapeado ao vivo em **2026-12-22** (sessão 4.4), em 3 perfis públicos.
+- **Tela e ação:** abrir `/<handle>/tagged/` (pelo link da aba ou direto pela URL: nos dois casos a 1ª página vem **pela rede**, nada embutido no HTML); rolar traz as seguintes. 3 rolagens de 2 passos trouxeram 4 páginas.
+- **Requisições:** `PolarisProfileTaggedTabContentQuery` na 1ª (variáveis `count`, `user_id`); `PolarisProfileTaggedTabContentQuery_connection` nas seguintes (`after`, `before`, `count`, `first`, `last`, `user_id`). Na carga do zero vêm também `PolarisProfilePageContentQuery` e as contas sugeridas, mas **não** a grade (`PolarisProfilePostsQuery`).
+- **Raiz e itens:** `data.xdt_api__v1__usertags__user_id__feed_connection.edges[].node` (uma mídia; `edges[].cursor` vem `null`), 12 por página, do mais novo ao mais velho (com pequenas inversões). O `user` do node é **quem postou**, não a conta marcada. Cursor: `page_info.end_cursor` e `has_next_page`.
+- **O que falta em relação à grade:** `taken_at` (nenhum post traz data: usa-se a [data pelo id](#transporte-e-convenções)), contagem de visualização (`view_count` e `combined_view_count` vêm `null`; não há `play_count`), `video_versions`, `clips_metadata` e `usertags` no post (só nos filhos do carrossel, com `pk` e `id`). Os filhos vêm sem `original_width`/`original_height`. Traz legenda, curtidas, comentários, coautores e, em parte dos vídeos, `video_duration`.
+- **A resposta não diz de qual conta é a lista:** `targetId` = o `user_id` do pedido, como nas sugeridas.
+- **Não observado:** conta que esconde as marcações, conta privada seguida.
 
 ## Post e reel por shortcode
 - **Dois caminhos para a mesma forma:**
@@ -494,11 +516,13 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseTopSearch` | `PolarisSearchBoxRefetchableQuery`: usuários em ordem de `position` com `followersApprox` (do contexto `typeahead_follow_count`, por `parseApproxCount` em `ig/approx.ts`), hashtags (`name`, `mediaCount`, `position`; sem o id) e a contagem de `places` | [Busca](#busca) |
 | `parseHashtagHeader` | `PolarisHashtagHeaderActionButtonsQuery` → `{ tagFound }` (`data.fetch__XDTTagInfo` `{ id }` ou `null`) | [Hashtag](#hashtag) |
 | `parseKeywordSearch` | `PolarisKeywordSearchExplorePageRelayQuery`, `..._PaginationQuery` | [Hashtag](#hashtag), [Busca](#busca) |
+| `parseSuggestedUsers` | `PolarisProfileSuggestedUsersWithPreloadableQuery` (lista única: `hasMore` sempre `false`; vazia = sem sugestões) | [Contas sugeridas](#contas-sugeridas-de-um-perfil) |
+| `parseUserTagged` | `PolarisProfileTaggedTabContentQuery`, `..._connection` | [Marcações](#marcações-aba-de-marcados) |
 | `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` (entrada `kind: 'embedded'`) e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
 
 **Entradas embedded (sessão 1.6):** `parseNetEntry` com `kind: 'embedded'` lê o corpo `{ data }` e chama `parseEmbedded` (escolhe o parser pela chave de `data`, em `IG_DATA_KEYS`). Sem zod, para o content script: `ig/embedded.ts` (`IG_DATA_KEYS`, `extractEmbeddedData`; o `registry.ts` reexporta a mesma lista) e `ig/viewer.ts` (`viewerIdOfBody`, `viewerIdOfData`), cada um num subpath próprio de `@insta/shared`. Testes: `packages/shared/test/embedded.test.ts` (blocos inventados em volta das fixtures `embedded-post` e `embedded-reels`).
 
-**Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, sugeridos, e a grade relacionada embutida em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
+**Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, e a grade relacionada embutida em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
 
 ## Como atualizar
 Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram parecer ter mudado:

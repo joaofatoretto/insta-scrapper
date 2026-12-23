@@ -611,8 +611,11 @@ export class JobQueue {
       };
     }
     const e = item.edge;
-    if (!this.#store.addEdge(e.kind, e.srcId, e.dstId, jobId, readBy)) return null;
-    return { ref: { kind: 'edge', refId: e.kind + ':' + e.srcId + ':' + e.dstId }, line: { kind: 'edge', edge: e.kind, srcId: e.srcId, dstId: e.dstId } };
+    if (!this.#store.addEdge(e.kind, e.srcId, e.dstId, jobId, readBy, e.position ?? null)) return null;
+    return {
+      ref: { kind: 'edge', refId: e.kind + ':' + e.srcId + ':' + e.dstId },
+      line: { kind: 'edge', edge: e.kind, srcId: e.srcId, dstId: e.dstId, ...(e.position !== undefined ? { position: e.position } : {}) },
+    };
   }
 
   /** Um passo lançou: decide pelo código (espera, pausa ou falha). */

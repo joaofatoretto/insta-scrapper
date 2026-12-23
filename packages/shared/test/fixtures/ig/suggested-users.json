@@ -1,0 +1,96 @@
+{
+  "data": {
+    "xdt_api__v1__discover__chaining": {
+      "users": [
+        {
+          "friendship_status": {
+            "blocking": false,
+            "followed_by": false,
+            "following": false,
+            "incoming_request": false,
+            "is_bestie": false,
+            "is_feed_favorite": false,
+            "is_restricted": false,
+            "outgoing_request": false
+          },
+          "full_name": "Sugerida Exemplo 1",
+          "hd_profile_pic_url_info": {
+            "url": "https://cdn.example/sugerida1-hd.jpg"
+          },
+          "id": "5000000001",
+          "is_private": false,
+          "is_unpublished": false,
+          "is_verified": true,
+          "live_broadcast_id": null,
+          "live_broadcast_visibility": null,
+          "pk": "5000000001",
+          "profile_pic_url": "https://cdn.example/sugerida1.jpg",
+          "social_context": null,
+          "supervision_info": null,
+          "username": "conta_exemplo_sugerida1"
+        },
+        {
+          "friendship_status": {
+            "blocking": false,
+            "followed_by": false,
+            "following": true,
+            "incoming_request": false,
+            "is_bestie": false,
+            "is_feed_favorite": false,
+            "is_restricted": false,
+            "outgoing_request": false
+          },
+          "full_name": "Sugerida Exemplo 2",
+          "hd_profile_pic_url_info": {
+            "url": "https://cdn.example/sugerida2-hd.jpg"
+          },
+          "id": "5000000002",
+          "is_private": false,
+          "is_unpublished": false,
+          "is_verified": false,
+          "live_broadcast_id": null,
+          "live_broadcast_visibility": null,
+          "pk": "5000000002",
+          "profile_pic_url": "https://cdn.example/sugerida2.jpg",
+          "social_context": null,
+          "supervision_info": null,
+          "username": "conta_exemplo_sugerida2"
+        },
+        {
+          "friendship_status": {
+            "blocking": false,
+            "followed_by": false,
+            "following": false,
+            "incoming_request": false,
+            "is_bestie": false,
+            "is_feed_favorite": false,
+            "is_restricted": false,
+            "outgoing_request": false
+          },
+          "full_name": "Sugerida Exemplo 3",
+          "hd_profile_pic_url_info": {
+            "url": "https://cdn.example/sugerida3-hd.jpg"
+          },
+          "id": "5000000003",
+          "is_private": true,
+          "is_unpublished": false,
+          "is_verified": false,
+          "live_broadcast_id": null,
+          "live_broadcast_visibility": null,
+          "pk": "5000000003",
+          "profile_pic_url": "https://cdn.example/sugerida3.jpg",
+          "social_context": null,
+          "supervision_info": null,
+          "username": "conta_exemplo_sugerida3"
+        }
+      ]
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

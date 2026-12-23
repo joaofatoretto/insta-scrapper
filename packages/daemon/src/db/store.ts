@@ -7,6 +7,7 @@ import { IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, IG_USER_ID_PATTERN } from '@in
 import type { Comment, Location, Media, Music, Post, User } from '@insta/shared/ig';
 import type { AuditRecord } from '../audit';
 import type { Clock } from '../governor/clock';
+import { EDGE_KINDS } from '../jobs/types';
 import type { EdgeKind, JobProgress, JobRecord, JobStatus } from '../jobs/types';
 import type { Db } from './database';
 
@@ -219,6 +220,8 @@ export interface EdgeRow {
   last_seen_at: number;
   source_job_id: string | null;
   read_by: string | null;
+  /** suggested (sessão 4.4): o lugar na lista da última leitura (1 = a primeira); null nas outras. */
+  position: number | null;
 }
 
 /** Uma conta do Instagram logada no Chrome do usuário (sessão 1.6). Dado local: só no banco e na resposta das tools. */
@@ -506,19 +509,20 @@ export class Store {
   }
 
   /**
-   * Aresta (curtiu/comentou: usuário → post; segue: usuário → usuário). Repetida só atualiza last_seen_at (e read_by, se
-   * a conta que leu agora é conhecida).
+   * Aresta (curtiu/comentou/foi marcado: usuário → post; segue/sugerida: usuário → usuário). Repetida só atualiza last_seen_at
+   * (e read_by e position, quando conhecidos agora).
    */
-  addEdge(kind: EdgeKind, srcId: string, dstId: string, sourceJobId: string | null = null, readBy: string | null = null): boolean {
-    if (!['liked', 'commented', 'follows'].includes(kind) || !USER_ID_PATTERN.test(srcId)) return false;
-    if (!(kind === 'follows' ? USER_ID_PATTERN : POST_ID_PATTERN).test(dstId)) return false;
+  addEdge(kind: EdgeKind, srcId: string, dstId: string, sourceJobId: string | null = null, readBy: string | null = null, position: number | null = null): boolean {
+    if (!EDGE_KINDS.includes(kind) || !USER_ID_PATTERN.test(srcId)) return false;
+    if (!(kind === 'follows' || kind === 'suggested' ? USER_ID_PATTERN : POST_ID_PATTERN).test(dstId)) return false;
     const now = this.#clock.now();
     this.#run(
-      `INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id, read_by) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id, read_by, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (kind, src_id, dst_id) DO UPDATE SET last_seen_at = excluded.last_seen_at,
          source_job_id = COALESCE(edges.source_job_id, excluded.source_job_id),
-         read_by = COALESCE(excluded.read_by, edges.read_by)`,
-      kind, srcId, dstId, now, now, sourceJobId, readBy,
+         read_by = COALESCE(excluded.read_by, edges.read_by),
+         position = COALESCE(excluded.position, edges.position)`,
+      kind, srcId, dstId, now, now, sourceJobId, readBy, int(position),
     );
     return true;
   }
@@ -578,6 +582,22 @@ export class Store {
 
   edges(kind: EdgeKind, dstId: string): EdgeRow[] {
     return this.#all<EdgeRow>('SELECT * FROM edges WHERE kind = ? AND dst_id = ? ORDER BY first_seen_at, src_id', kind, dstId);
+  }
+
+  /**
+   * As sugestões de um job 'similar' (sessão 4.4), na ordem em que apareceram: perfil de origem e conta sugerida. Uma conta
+   * sugerida por vários perfis tem uma linha por perfil.
+   */
+  jobSuggestions(jobId: string): { srcId: string; dstId: string }[] {
+    const rows = this.#all<{ ref_id: string }>(
+      `SELECT ref_id, MIN(seq) AS seq FROM job_items WHERE job_id = ? AND kind = 'edge' AND ref_id LIKE 'suggested:%'
+       GROUP BY ref_id ORDER BY seq`,
+      jobId,
+    );
+    return rows.flatMap((r) => {
+      const [, srcId, dstId] = r.ref_id.split(':');
+      return srcId && dstId ? [{ srcId, dstId }] : [];
+    });
   }
 
   // Perfis (sessão 2.1) --------------------------------------------------------------------------------------------------

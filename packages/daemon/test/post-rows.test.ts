@@ -58,6 +58,15 @@ describe('postListItem: data estimada pelo id', () => {
     }
   });
 
+  it('anyType (resultado de get_tagged, sessão 4.4): imagem e carrossel sem taken_at também ganham a data estimada, marcada', () => {
+    const s = store();
+    const id = idAt(T_MS) + '_' + OWNER;
+    s.upsertPost({ ...post(3, media('image', { imageUrl: cdn('i.jpg') })), id, pk: idAt(T_MS), takenAt: null });
+    expect(postListItem(s.getPost(id)!, null, [], { anyType: true })).toMatchObject({ type: 'image', takenAt: T_SEC, takenAtEstimated: true });
+    s.upsertPost({ ...post(3, media('image', { imageUrl: cdn('i.jpg') })), id, pk: idAt(T_MS), takenAt: 1_763_476_183 });
+    expect(postListItem(s.getPost(id)!, null, [], { anyType: true })).toMatchObject({ takenAt: 1_763_476_183, takenAtEstimated: false });
+  });
+
   it('id que não é número (linha antiga ou estranha): sem estimativa', () => {
     const s = store();
     s.upsertPost(reel(null));

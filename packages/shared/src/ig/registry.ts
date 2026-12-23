@@ -5,7 +5,7 @@ import type { NetEntry } from '../methods';
 import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, User } from './models';
 import {
   parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers,
-  parseMediaInfo, parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
+  parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from './parsers';
 import { IG_DATA_KEYS } from './embedded';
 import { type ParseResult, isObj } from './read';
@@ -29,6 +29,8 @@ export interface IgResults {
   childComments: ChildCommentPage;
   commentsMedia: CommentsMedia;
   hashtagHeader: HashtagHeader;
+  tagged: Page<Post>;
+  suggested: Page<User>;
 }
 export type IgKind = keyof IgResults;
 
@@ -51,6 +53,8 @@ const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } =
   childComments: parseChildComments,
   commentsMedia: parseCommentsMedia,
   hashtagHeader: parseHashtagHeader,
+  tagged: parseUserTagged,
+  suggested: parseSuggestedUsers,
 };
 
 /** Friendly names (x-fb-friendly-name) das consultas GraphQL mapeadas; o doc_id muda sem aviso, o nome é a chave estável. */
@@ -71,6 +75,10 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   PolarisPostCommentsContainerQuery: 'commentsMedia',
   // Cabeçalho da página de resultados de uma hashtag (sessão 2.4): só diz se a tag existe (fetch__XDTTagInfo null ou { id }).
   PolarisHashtagHeaderActionButtonsQuery: 'hashtagHeader',
+  // Aba de marcados e contas sugeridas do perfil (sessão 4.4).
+  PolarisProfileTaggedTabContentQuery: 'tagged',
+  PolarisProfileTaggedTabContentQuery_connection: 'tagged',
+  PolarisProfileSuggestedUsersWithPreloadableQuery: 'suggested',
 };
 
 /** Caminhos REST (já redigidos por endpointOf, sem a query) e o tipo de cada um. */

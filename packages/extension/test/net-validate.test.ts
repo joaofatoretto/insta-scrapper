@@ -58,6 +58,10 @@ describe('validateCapturedResponse (validador estrito do content script)', () =>
     ['campo com espaço', { ...GOOD, request: { headers: [], fields: ['a b'] } }],
     ['variável que começa com dígito', { ...GOOD, request: { headers: [], variables: ['1x'] } }],
     ['nome não texto', { ...GOOD, request: { headers: [1] } }],
+    // Conta da resposta (sessão 4.4): só dígitos.
+    ['targetId com letras', { ...GOOD, targetId: 'conta_exemplo' }],
+    ['targetId número', { ...GOOD, targetId: 1000000001 }],
+    ['targetId longo', { ...GOOD, targetId: '1'.repeat(33) }],
     ['nomes demais', { ...GOOD, request: { headers: Array.from({ length: 65 }, (_, i) => 'h' + i) } }],
   ];
   it.each(bad)('recusa: %s', (_name, raw) => {
@@ -73,6 +77,11 @@ describe('validateCapturedResponse (validador estrito do content script)', () =>
     expect(netEntrySchema.safeParse({ seq: 1, ...GOOD, request }).success).toBe(true);
     expect(netEntrySchema.safeParse({ seq: 1, ...GOOD, request: { headers: Array.from({ length: 64 }, (_, i) => 'h' + i) } }).success).toBe(true);
     expect(validateCapturedResponse({ ...GOOD, request: { headers: Array.from({ length: 64 }, (_, i) => 'h' + i) } }, ORIGIN)).not.toBeNull();
+  });
+
+  it('targetId: aceito quando é só dígitos', () => {
+    expect(validateCapturedResponse({ ...GOOD, targetId: '1000000001' }, ORIGIN)).toEqual({ ...GOOD, targetId: '1000000001' });
+    expect(netEntrySchema.parse({ seq: 1, ...GOOD, targetId: '1000000001' }).targetId).toBe('1000000001');
   });
 
   it('concorda com o netEntrySchema do protocolo (o que o daemon confere)', () => {

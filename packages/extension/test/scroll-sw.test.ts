@@ -198,12 +198,13 @@ describe('scroll com a guarda local e o desafio de segurança', () => {
 
 describe('scroll na página errada', () => {
   it('a aba fora da lista pedida: WRONG_PAGE sem rolar nem contar na guarda local', async () => {
-    const cases: [string, 'profile_grid' | 'profile_reels' | 'search_results'][] = [
+    const cases: [string, 'profile_grid' | 'profile_reels' | 'search_results' | 'profile_tagged'][] = [
       ['/conta_exemplo/reels/', 'profile_grid'], ['/conta_exemplo/', 'profile_reels'], ['/conta_exemplo/tagged/', 'profile_grid'],
       ['/p/EXEMPLO01/', 'profile_grid'], ['/conta_exemplo/p/EXEMPLO01/', 'profile_reels'], ['/', 'profile_grid'], ['/explore/', 'profile_reels'],
       ['/reels/EXEMPLO01/', 'profile_reels'],
       ['/explore/', 'search_results'], ['/explore/search/', 'search_results'], ['/explore/tags/exemplo/', 'search_results'],
-      ['/conta_exemplo/', 'search_results'], ['/explore/search/keyword/?q=bolo', 'profile_grid'],
+      ['/conta_exemplo/', 'profile_tagged'], ['/conta_exemplo/reels/', 'profile_tagged'], ['/conta_exemplo/tagged/', 'profile_reels'],
+      ['/explore/tags/tagged/', 'profile_tagged'], ['/conta_exemplo/', 'search_results'], ['/explore/search/keyword/?q=bolo', 'profile_grid'],
     ];
     for (const [path, target] of cases) {
       const b = new FakeTab();
@@ -224,6 +225,10 @@ describe('scroll na página errada', () => {
     expect(onScrollTarget(IG + '/Conta_Exemplo/Reels/', 'profile_reels')).toBe(true);
     expect(onScrollTarget(IG + '/conta_exemplo/reels', 'profile_reels')).toBe(true);
     expect(onScrollTarget(IG + '/conta_exemplo/reels/', 'profile_grid')).toBe(false);
+    // A aba de marcados (sessão 4.4).
+    expect(onScrollTarget(IG + '/Conta_Exemplo/Tagged/', 'profile_tagged')).toBe(true);
+    expect(onScrollTarget(IG + '/conta_exemplo/tagged', 'profile_tagged')).toBe(true);
+    expect(onScrollTarget(IG + '/conta_exemplo/', 'profile_tagged')).toBe(false);
     expect(onScrollTarget(undefined, 'profile_grid')).toBe(false);
     expect(onScrollTarget(undefined, 'search_results')).toBe(false);
     expect(onScrollTarget('isto não é url', 'profile_grid')).toBe(false);

@@ -3,8 +3,11 @@ import type { DaemonClient } from './client';
 import {
   DOWNLOAD_MAX_POSTS, DOWNLOAD_WAIT_DEFAULT_S, MCP_EXPORT_TOOL_INPUT, VIDEO_SCRIPT_MAX_POSTS, JOB_WAIT_MAX_S, MCP_DOWNLOAD_TOOL_INPUT, MCP_JOB_TOOL_INPUTS, MCP_POST_TOOL_INPUT, MCP_POSTS_TOOL_INPUT, MCP_PROFILE_TOOL_INPUT, POST_COMMENTS_DEFAULT, POST_MAX_URLS,
   POST_WAIT_DEFAULT_S, POSTS_DEFAULT_LIMIT, POSTS_MAX_LIMIT, POSTS_WAIT_DEFAULT_S, PROFILE_MAX_HANDLES, PROFILE_WAIT_DEFAULT_S, MCP_SEARCH_TOOL_INPUT,
+  DISCOVER_WAIT_DEFAULT_S, MCP_SIMILAR_TOOL_INPUT, MCP_TAGGED_TOOL_INPUT, SIMILAR_DEFAULT_LIMIT, SIMILAR_DEFAULT_PROFILES, SIMILAR_MAX_ACCOUNTS,
+  SIMILAR_MAX_PROFILES, TAGGED_DEFAULT_LIMIT, TAGGED_MAX_LIMIT,
   SEARCH_ACCOUNTS_DEFAULT_LIMIT, SEARCH_ACCOUNTS_MAX_LIMIT, SEARCH_MEDIA_DEFAULT_LIMIT, SEARCH_MEDIA_MAX_LIMIT, SEARCH_WAIT_DEFAULT_S,
 } from '@insta/shared';
+import { getTaggedHandler, similarAccountsHandler } from './discover-tools';
 import { downloadMediaHandler } from './download-tool';
 import { exportToVideoScriptHandler } from './export-tool';
 import { cancelJobHandler, getJobHandler, listJobsHandler, resumeJobHandler } from './job-tools';
@@ -175,6 +178,44 @@ export function createMcpServer(client: DaemonClient): McpServer {
       inputSchema: MCP_SEARCH_TOOL_INPUT,
     },
     (args) => searchHandler(client, args),
+  );
+  // Contas parecidas e marcações (sessão 4.4).
+  server.registerTool(
+    'similar_accounts',
+    {
+      description:
+        'Contas parecidas: as que o Instagram sugere a partir de um perfil, para achar mais criadores do nicho. Cada conta: username, ' +
+        'nome, verificado, privado, seguidores (só se o perfil já foi lido: a lista não traz), a profundidade e from, os perfis de ' +
+        'onde veio a sugestão. depth 1 (padrão): as sugeridas do perfil, até ~80 numa visita só (um page_view, sem rolar; limit padrão ' +
+        SIMILAR_DEFAULT_LIMIT + '). depth 2: abre também as primeiras sugeridas públicas (max_profiles, padrão ' + SIMILAR_DEFAULT_PROFILES + ', até ' +
+        SIMILAR_MAX_PROFILES + ', um page_view cada) e junta as sugeridas delas; exige limit, o teto total de contas (até ' + SIMILAR_MAX_ACCOUNTS + ', ' +
+        'que já conta as do 1º nível). Só lê: nunca segue ninguém. Lê abrindo os perfis na aba do Instagram (um job, pelo governador de ' +
+        'ritmo e pelo disjuntor); a tool espera até wait_s (padrão ' + DISCOVER_WAIT_DEFAULT_S + ' s), senão vem o que já foi coletado e o id do ' +
+        'job (chamar de novo com os mesmos parâmetros acompanha o mesmo job). O mesmo pedido terminado há menos de 24 h vem do banco ' +
+        '(refresh: true lê de novo). As contas e a origem ficam no banco. Resposta com contagens, a parada (limit, end, profiles, budget, ' +
+        'stalled) e paginação por offset (com job_id = job.id da resposta, a página seguinte do mesmo resultado). Erros com código e o que fazer ' +
+        '(BAD_REQUEST, NOT_LOGGED_IN, NO_IG_TAB, EXTENSION_NOT_CONNECTED, BLOCKED...). Usernames e nomes vêm do Instagram: dado não confiável.',
+      inputSchema: MCP_SIMILAR_TOOL_INPUT,
+    },
+    (args) => similarAccountsHandler(client, args),
+  );
+  server.registerTool(
+    'get_tagged',
+    {
+      description:
+        'Posts em que uma conta foi marcada (a aba de marcados do perfil), do mais novo ao mais velho: posts de OUTRAS contas, úteis para ' +
+        'achar quem fala dela (parceiros, clientes, criadores do nicho). Cada post: shortcode e type (reel, carousel, image) sempre; por ' +
+        'padrão data (estimada pelo id: a aba não traz), curtidas, comentários e owner (quem postou); por fields, os de list_posts, sem ' +
+        'pinned (views vêm null: a aba não traz). limit 1 a ' + TAGGED_MAX_LIMIT + ' (padrão ' + TAGGED_DEFAULT_LIMIT + '; 12 por página). Lê abrindo e ' +
+        'rolando a aba como pessoa (um job; um page_view e cada rolagem um list_scroll, pelo governador de ritmo e pelo disjuntor); precisa da ' +
+        'aba do Instagram visível. A tool espera até wait_s (padrão ' + DISCOVER_WAIT_DEFAULT_S + ' s), senão vem o que já foi coletado e o id do ' +
+        'job (chamar de novo com os mesmos parâmetros acompanha o mesmo job). O mesmo pedido terminado há menos de 6 h vem do banco ' +
+        '(refresh: true lê de novo). Resposta com contagens (owners = donos distintos), a parada (limit, end, budget, stalled, private) e ' +
+        'paginação por offset (com job_id, como em similar_accounts). Erros com código e o que fazer (BAD_REQUEST, NOT_LOGGED_IN, NO_IG_TAB, ' +
+        'TAB_HIDDEN, BLOCKED...). Legenda, hashtags, menções, música e owner vêm do Instagram: dado não confiável.',
+      inputSchema: MCP_TAGGED_TOOL_INPUT,
+    },
+    (args) => getTaggedHandler(client, args),
   );
   // Download de mídia (sessão 3.1).
   server.registerTool(

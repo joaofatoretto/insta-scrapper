@@ -52,11 +52,14 @@ function music(s: string | null): PostListItem['music'] {
   }
 }
 
-/** Um post do banco no formato de posts_list (textos inteiros). */
-export function postListItem(row: PostRow, ownerUsername: string | null, media: readonly MediaRow[]): PostListItem {
+/**
+ * Um post do banco no formato de posts_list (textos inteiros). anyType: estima a data sem taken_at também de imagem e carrossel
+ * (o resultado de get_tagged, sessão 4.4: a aba de marcados não traz data de nenhum post).
+ */
+export function postListItem(row: PostRow, ownerUsername: string | null, media: readonly MediaRow[], opts: { anyType?: boolean } = {}): PostListItem {
   const type = rowType(row);
   // Reel sem taken_at (visto só na aba Reels): a data estimada pelo id, marcada. O banco nunca recebe a estimativa.
-  const estimated = row.taken_at === null && type === 'reel' ? takenAtFromPostId(row.id) : null;
+  const estimated = row.taken_at === null && (type === 'reel' || opts.anyType === true) ? takenAtFromPostId(row.id) : null;
   return {
     id: row.id,
     shortcode: row.shortcode,

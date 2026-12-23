@@ -84,6 +84,14 @@ const HOVER_USER: UserSpec = {
 };
 const LIKER_USER: UserSpec = { ...USER_BASE, hd_profile_pic_url_info: 'nullable', friendship_status: 'nullable', friendship: FRIENDSHIP_FULL };
 const LIST_USER: UserSpec = { ...USER_BASE, is_private: 'req' };
+const SUGGESTED_USER: UserSpec = {
+  ...USER_BASE, is_private: 'req', hd_profile_pic_url_info: 'nullable', friendship_status: 'nullable', friendship: FRIENDSHIP_FULL,
+};
+/** A aba de marcados: sem data, áudio, visualizações nem usertags; a legenda vem. O dono (user) é quem marcou a conta. */
+const TAGGED_TAB: PostSpec = {
+  caption: 'nullable', combined_view_count: 'nullable', video_duration: 'nullable', timeline_pinned_user_ids: 'req', coauthor_producers: 'req',
+  carousel_media_count: 'nullable', owner: ['following'], childSize: 'opt',
+};
 
 /** Itens de mídia de edges[] (node direto ou node.media). */
 function postsOf(r: Reader, edges: unknown[] | null, path: string, spec: PostSpec, inMedia: boolean): Post[] {
@@ -167,6 +175,29 @@ export function parseKeywordSearch(json: unknown): ParseResult<Page<Post>> {
       return null;
     });
     return { items, nextCursor: c.nextCursor, hasMore: c.hasMore };
+  });
+}
+
+/**
+ * PolarisProfileTaggedTabContentQuery e ..._connection (aba de marcados, /<handle>/tagged/, sessão 4.4) →
+ * data.xdt_api__v1__usertags__user_id__feed_connection: posts de outras contas em que o perfil foi marcado (cursor: after). A
+ * resposta não diz de qual perfil é: quem a lê confere pela página.
+ */
+export function parseUserTagged(json: unknown): ParseResult<Page<Post>> {
+  return safe((r) => postPage(r, json, 'xdt_api__v1__usertags__user_id__feed_connection', null, TAGGED_TAB, false));
+}
+
+/**
+ * PolarisProfileSuggestedUsersWithPreloadableQuery (vem sozinha com toda página de perfil, sessão 4.4) →
+ * data.xdt_api__v1__discover__chaining.users[]: as contas que o Instagram sugere a partir do perfil, na ordem dele (até ~80;
+ * lista única, sem cursor). Vazia = nenhuma sugestão. A resposta não diz de qual perfil é: quem a lê confere pela página.
+ */
+export function parseSuggestedUsers(json: unknown): ParseResult<Page<User>> {
+  return safe((r) => {
+    const { node, path } = gqlRoot(r, json, 'xdt_api__v1__discover__chaining');
+    const users = r.arr(node, 'users', path, 'req');
+    if (users === null) return null;
+    return { items: mapItems(users, join(path, 'users'), (u, p) => readUserItem(r, u, p, SUGGESTED_USER)), nextCursor: null, hasMore: false };
   });
 }
 

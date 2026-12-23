@@ -13,7 +13,7 @@ export { childrenMissing, postTypeOf, viewsOf } from './post-view';
 export { IG_ID_EPOCH_MS, takenAtFromPostId } from './post-id';
 export {
   FOLLOW_COUNT_SNIPPET, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch,
-  parseLikers, parseMediaInfo, parseProfilePage, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTimeline,
+  parseLikers, parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from './parsers';
 export type { IgKind, IgParsed, IgResults } from './registry';
 export { IG_DATA_KEYS, IG_FRIENDLY_NAMES, igKindOf, parseAs, parseEmbedded, parseNetEntry } from './registry';

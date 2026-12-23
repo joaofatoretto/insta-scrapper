@@ -108,8 +108,11 @@ function sameParams(given: unknown, want: JobParams): boolean {
   );
 }
 
-/** Antes de ler: extensão, aba, login e disjuntor. Algo faltando = o erro (nada começa). */
-export async function readyToRead(client: DaemonClient): Promise<CallToolResult | null> {
+/**
+ * Antes de ler: extensão, aba, login e disjuntor (e, para uma leitura que rola uma lista, a aba visível). Algo faltando = o erro
+ * (nada começa).
+ */
+export async function readyToRead(client: DaemonClient, opts: { visible?: boolean } = {}): Promise<CallToolResult | null> {
   const r = await client.rpc(Method.ig_status);
   if (!r.ok) return failure(r.error.code, r.error.message);
   const parsed = igStatusResultSchema.safeParse(r.result);
@@ -120,7 +123,7 @@ export async function readyToRead(client: DaemonClient): Promise<CallToolResult 
   if (!s.tabOpen) return failure(ErrorCode.NO_IG_TAB, 'Nenhuma aba do Instagram aberta.');
   if (!s.loggedIn) return failure(ErrorCode.NOT_LOGGED_IN, 'A aba do Instagram não está logada.');
   // A rolagem não carrega a lista com a aba em segundo plano (visto ao vivo): nada começa.
-  if (s.visible === false) return failure(ErrorCode.TAB_HIDDEN, 'A aba do Instagram não está visível; nenhuma leitura começa.');
+  if (opts.visible !== false && s.visible === false) return failure(ErrorCode.TAB_HIDDEN, 'A aba do Instagram não está visível; nenhuma leitura começa.');
   return null;
 }
 

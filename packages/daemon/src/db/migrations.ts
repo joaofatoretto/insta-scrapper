@@ -314,7 +314,39 @@ const downloadDeMidia: Migration = {
   },
 };
 
-export const MIGRATIONS: readonly Migration[] = [initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia];
+/**
+ * Contas parecidas e marcações (sessão 4.4): edges aceita kind suggested (perfil → conta sugerida) e tagged (usuário → post em que
+ * foi marcado) e ganha position (o lugar na lista de sugeridas). O CHECK de kind não muda com ALTER TABLE: a tabela é refeita com
+ * as mesmas linhas (nenhuma outra tabela aponta para ela).
+ */
+const parecidasEMarcacoes: Migration = {
+  version: 9,
+  name: 'contas parecidas e marcações',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE edges_new (
+        kind TEXT NOT NULL CHECK (kind IN ('liked', 'commented', 'follows', 'suggested', 'tagged')),
+        src_id TEXT NOT NULL,
+        dst_id TEXT NOT NULL,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        source_job_id TEXT,
+        read_by TEXT REFERENCES accounts (id),
+        position INTEGER,
+        PRIMARY KEY (kind, src_id, dst_id)
+      ) STRICT;
+      INSERT INTO edges_new (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id, read_by)
+        SELECT kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id, read_by FROM edges;
+      DROP TABLE edges;
+      ALTER TABLE edges_new RENAME TO edges;
+      CREATE INDEX edges_dst ON edges (kind, dst_id);
+    `);
+  },
+};
+
+export const MIGRATIONS: readonly Migration[] = [
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes,
+];
 
 /** Última versão que este código conhece. */
 export const SCHEMA_VERSION = MIGRATIONS.length;

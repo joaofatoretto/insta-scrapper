@@ -132,7 +132,7 @@ function readManifest(r: Reader, o: Obj, path: string, kind: MediaKind | null): 
   return kind === 'video' ? r.str(o, 'video_dash_manifest', path, 'opt') : null;
 }
 
-function readChild(r: Reader, v: unknown, path: string): Media | null {
+function readChild(r: Reader, v: unknown, path: string, size: Need): Media | null {
   const o = r.item(v, path);
   if (o === null) return null;
   const kind = readKind(r, o, path);
@@ -140,8 +140,8 @@ function readChild(r: Reader, v: unknown, path: string): Media | null {
   return {
     id: r.id(o, 'id', path, 'req'),
     kind,
-    width: r.num(o, 'original_width', path, 'req'),
-    height: r.num(o, 'original_height', path, 'req'),
+    width: r.num(o, 'original_width', path, size),
+    height: r.num(o, 'original_height', path, size),
     imageUrl: readImage(r, o, path, 'req'),
     videoUrl: readVideo(r, o, path, 'opt'),
     dashVideoUrl: dash.videoUrl,
@@ -227,8 +227,11 @@ export type PostKey =
   | 'timeline_pinned_user_ids' | 'clips_tab_pinned_user_ids' | 'coauthor_producers' | 'usertags' | 'has_liked'
   | 'carousel_media_count' | 'commenting_disabled_for_viewer';
 
-/** Need por campo; owner: subcampos de user.friendship_status que a forma sempre traz. */
-export type PostSpec = Partial<Record<PostKey, Need>> & { owner?: readonly FriendshipKey[] };
+/**
+ * Need por campo; owner: subcampos de user.friendship_status que a forma sempre traz; childSize: o tamanho dos filhos do
+ * carrossel (padrão 'req'; a aba de marcados não o traz).
+ */
+export type PostSpec = Partial<Record<PostKey, Need>> & { owner?: readonly FriendshipKey[]; childSize?: Need };
 
 /** Mídia de qualquer forma observada (grade, aba de reels, post por shortcode, feed de reels, busca por palavra). */
 export function readPost(r: Reader, v: unknown, path: string, spec: PostSpec): Post | null {
@@ -250,7 +253,7 @@ export function readPost(r: Reader, v: unknown, path: string, spec: PostSpec): P
   const cap = r.obj(o, 'caption', path, n('caption'));
   const caption = cap === null ? null : r.str(cap, 'text', join(path, 'caption'), 'req');
   const carousel = r.arr(o, 'carousel_media', path, 'nullable');
-  const children = mapItems(carousel, join(path, 'carousel_media'), (c, p) => readChild(r, c, p));
+  const children = mapItems(carousel, join(path, 'carousel_media'), (c, p) => readChild(r, c, p, spec.childSize ?? 'req'));
   if (kind === 'carousel' && carousel === null) r.warn(join(path, 'carousel_media'), 'array', 'null');
   const ownerId = owner?.id ?? null;
   // O post aberto por shortcode não traz video_duration: a duração sai do manifesto DASH do vídeo, quando há (dash.ts). Do

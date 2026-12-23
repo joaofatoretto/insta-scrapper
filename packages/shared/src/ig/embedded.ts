@@ -17,6 +17,9 @@ export const IG_DATA_KEYS: Readonly<Record<string, IgKind>> = {
   xdt_fbsearch__top_serp_graphql: 'keywordSearch',
   xdt_api__v1__fbsearch__topsearch_connection: 'topSearch',
   xig_user_by_igid_v2: 'hoverCard',
+  // Aba de marcados e contas sugeridas do perfil (sessão 4.4): vistas só pela rede.
+  xdt_api__v1__usertags__user_id__feed_connection: 'tagged',
+  xdt_api__v1__discover__chaining: 'suggested',
   // Primeira página de comentários embutida em /p/<sc>/ (PolarisPostCommentsContainerQuery, sessão 2.3). Nome genérico: o
   // filtro barato continua exigindo "__bbox" e a chave entre aspas, e só o data de um __bbox.result conta.
   comments_media: 'commentsMedia',

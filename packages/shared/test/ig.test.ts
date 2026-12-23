@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { NetEntry } from '../src/index';
 import {
   IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia,
-  parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseTopSearch,
-  parseUserClips, parseUserHoverCard, parseUserTimeline,
+  parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseSuggestedUsers,
+  parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from '../src/ig/index';
 import type { ParseResult, Post, User } from '../src/ig/index';
 
@@ -43,6 +43,8 @@ const CASES: [string, string, (j: unknown) => ParseResult<unknown>][] = [
   ['parseFriendships (following)', 'following', (j) => parseFriendships(j, 'following')],
   ['parseComments', 'comments', parseComments],
   ['parseChildComments', 'child-comments', parseChildComments],
+  ['parseSuggestedUsers', 'suggested-users', parseSuggestedUsers],
+  ['parseUserTagged', 'user-tagged', parseUserTagged],
   // A fixture é o data embutido (como embedded-post): o parser recebe { data }.
   ['parseCommentsMedia', 'comments-media', (j) => parseCommentsMedia({ data: j })],
 ];
@@ -148,6 +150,44 @@ describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos'
       ['EXEMPLOCF1', 1000, 1, false, 'conta_exemplo_2'],
       ['EXEMPLOCF2', 2000, 2, true, 'conta_exemplo_3'],
     ]);
+  });
+
+  it('parseSuggestedUsers: as contas na ordem da resposta; lista única, sem cursor; vazia é uma resposta válida', () => {
+    const v = parseSuggestedUsers(fx('suggested-users')).value!;
+    expect(v).toMatchObject({ nextCursor: null, hasMore: false });
+    expect(v.items.map((u) => [u.id, u.username, u.isVerified, u.isPrivate, u.friendship?.following, u.followerCount])).toEqual([
+      ['5000000001', 'conta_exemplo_sugerida1', true, false, false, null],
+      ['5000000002', 'conta_exemplo_sugerida2', false, false, true, null],
+      ['5000000003', 'conta_exemplo_sugerida3', false, true, false, null],
+    ]);
+    const j = fx('suggested-users');
+    j.data.xdt_api__v1__discover__chaining.users = [];
+    expect(parseSuggestedUsers(j)).toMatchObject({ value: { items: [] }, warnings: [] });
+    // Sem a lista: value null e aviso (nunca "nenhuma sugestão").
+    expect(parseSuggestedUsers({ data: { xdt_api__v1__discover__chaining: null } }).value).toBeNull();
+    expect(parseSuggestedUsers({ data: { xdt_api__v1__discover__chaining: {} } }).warnings).toHaveLength(1);
+  });
+
+  it('parseUserTagged: posts de outras contas, sem data nem views; filhos do carrossel sem tamanho não geram aviso', () => {
+    const v = parseUserTagged(fx('user-tagged')).value!;
+    expect(v).toMatchObject({ nextCursor: 'cursor_inventado_marcados', hasMore: true });
+    expect(v.items.map((p) => [p.shortcode, p.media.kind, p.owner?.username, p.takenAt, p.playCount ?? p.viewCount, p.likeCount, p.videoDuration])).toEqual([
+      ['EXEMPLOTG1', 'image', 'conta_exemplo_marcou1', null, null, 100, null],
+      ['EXEMPLOTG2', 'video', 'conta_exemplo_marcou2', null, null, 200, 21.5],
+      ['EXEMPLOTG3', 'carousel', 'conta_exemplo_marcou3', null, null, 300, null],
+    ]);
+    expect(v.items[1]!.coauthors.map((u) => u.username)).toEqual(['conta_exemplo_pessoa9']);
+    expect(v.items[2]).toMatchObject({ caption: null, carouselCount: 2 });
+    expect(v.items[2]!.media.children.map((m) => [m.kind, m.width, m.height])).toEqual([['image', null, null], ['video', null, null]]);
+  });
+
+  it('parseNetEntry: sugeridas e marcados pelo friendly name (1ª página e seguintes) e pela chave de data', () => {
+    const e = (friendlyName: string | undefined, name: string) => ({ url: 'https://www.instagram.com/api/graphql', body: JSON.stringify(fx(name)), ...(friendlyName ? { friendlyName } : {}) });
+    expect(parseNetEntry(e('PolarisProfileSuggestedUsersWithPreloadableQuery', 'suggested-users'))?.kind).toBe('suggested');
+    expect(parseNetEntry(e('PolarisProfileTaggedTabContentQuery', 'user-tagged'))?.kind).toBe('tagged');
+    expect(parseNetEntry(e('PolarisProfileTaggedTabContentQuery_connection', 'user-tagged'))?.kind).toBe('tagged');
+    expect(parseNetEntry(e(undefined, 'suggested-users'))?.kind).toBe('suggested');
+    expect(parseNetEntry(e(undefined, 'user-tagged'))?.kind).toBe('tagged');
   });
 
   it('parseKeywordSearch: itens de todas as edges achatados', () => {

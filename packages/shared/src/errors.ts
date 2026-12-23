@@ -44,7 +44,7 @@ export const ErrorCode = {
   TAB_HIDDEN: 'TAB_HIDDEN',
   /**
    * scroll: a aba não está na lista pedida (/<handle>/ para profile_grid, /<handle>/reels/ para profile_reels,
-   * /explore/search/keyword/ para search_results): nada rolado.
+   * /explore/search/keyword/ para search_results, /<handle>/tagged/ para profile_tagged): nada rolado.
    */
   WRONG_PAGE: 'WRONG_PAGE',
   // Busca (sessão 2.4)
@@ -79,6 +79,11 @@ export const ErrorCode = {
    * restrição de idade, a página demorou ou outro motivo: não observado). Transitório: get_post tenta de novo no próximo pedido.
    */
   POST_UNAVAILABLE: 'POST_UNAVAILABLE',
+  // Contas parecidas (sessão 4.4)
+  /** similar_accounts: o Instagram não sugere nenhuma conta a partir do perfil (a lista veio vazia). */
+  NO_SUGGESTIONS: 'NO_SUGGESTIONS',
+  /** similar_accounts: o perfil abriu, mas a lista de sugeridas não chegou a tempo. Transitório: nunca vale como cache. */
+  SUGGESTIONS_UNAVAILABLE: 'SUGGESTIONS_UNAVAILABLE',
   // Chamada direta (sessão 2.6)
   /**
    * A página não fez, neste documento e há menos de DIRECT_TEMPLATE_MAX_AGE_MS, o pedido que a chamada direta refaria (o

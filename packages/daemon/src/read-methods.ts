@@ -4,16 +4,19 @@
 import {
   COMPACT, ErrorCode, Method, downloadListParamsSchema, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
   normalizeSearchQuery, postGetParamsSchema, postsListParamsSchema, profileGetParamsSchema, rpcErr, rpcOk, searchGetParamsSchema, searchListParamsSchema,
+  similarListParamsSchema,
 } from '@insta/shared';
 import type {
   DownloadListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
-  SearchView,
+  SearchView, SimilarAccount, SimilarListResult,
 } from '@insta/shared';
 import type { PostRow, SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
 import { DOWNLOAD, downloadEntries } from './jobs/download';
 import { POSTS, resultMarks } from './jobs/posts';
 import { SEARCH } from './jobs/search';
+import { SIMILAR } from './jobs/similar';
+import { TAGGED } from './jobs/tagged';
 import { parseParams } from './methods';
 import { postDetail, postListItem, rowChildrenMissing } from './post-rows';
 import type { MethodHandler, MethodRegistry } from './methods';
@@ -74,19 +77,21 @@ const profileGet: MethodHandler = (params, ctx) => {
  * posts_list: os posts do resultado de um job 'posts' (job_items do tipo post, na ordem em que apareceram), lidos do banco
  * agora (o complemento e leituras depois do job já contam). Com params.since, os mais velhos ficam de fora (olderThanSince):
  * os de data conhecida mais velha e os que o cursor marcou (kind reels: a aba Reels não traz data; o complemento descobre
- * depois). isPinned = fixado na lista principal do job (cursor). Job de outro tipo = BAD_REQUEST.
+ * depois). isPinned = fixado na lista principal do job (cursor). Também o resultado de um job 'tagged' (get_tagged, sessão 4.4):
+ * a data de qualquer tipo sem taken_at é a estimada pelo id (a aba de marcados não traz data). Job de outro tipo = BAD_REQUEST.
  */
 const postsList: MethodHandler = (params, ctx) => {
   const p = parseParams(postsListParamsSchema, params);
   if (!p.ok) return p.error;
   const job = ctx.store.getJob(p.data.jobId);
   if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
-  if (job.type !== POSTS) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo posts.');
+  const tagged = job.type === TAGGED;
+  if (job.type !== POSTS && !tagged) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo posts nem tagged.');
   const since = (job.params as { since?: unknown } | null)?.since;
   // O resultado tem no máximo POSTS_MAX_LIMIT posts distintos (o teto do job): cabe numa leitura só.
   const rows = ctx.store.jobPosts(job.id, { limit: Math.max(POSTS_MAX_LIMIT, 1_000) });
   // Marcas do cursor do job: o fixado da lista principal e os que o complemento achou mais velhos que since.
-  const marks = resultMarks(job.cursor);
+  const marks = tagged ? null : resultMarks(job.cursor);
   const older = (r: (typeof rows)[number]) =>
     marks?.get(r.id)?.old === true || (typeof since === 'number' && r.taken_at !== null && r.taken_at < since);
   const kept = rows.filter((r) => !older(r));
@@ -99,7 +104,7 @@ const postsList: MethodHandler = (params, ctx) => {
     return users.get(id) ?? null;
   };
   const posts: PostListItem[] = kept.slice(offset, offset + limit).map((r) => {
-    const item = postListItem(r, owner(r.owner_id), ctx.store.getMedia(r.id));
+    const item = postListItem(r, owner(r.owner_id), ctx.store.getMedia(r.id), { anyType: tagged });
     // isPinned do banco é o da última forma lida (grade ou aba Reels); o do resultado é o da lista principal do job.
     const pinned = marks?.get(r.id)?.pinned;
     return pinned === undefined ? item : { ...item, isPinned: pinned };
@@ -268,6 +273,42 @@ const searchList: MethodHandler = (params, ctx) => {
   return rpcOk(result);
 };
 
+// Contas parecidas (sessão 4.4) -------------------------------------------------------------------------------------------
+
+/**
+ * similar_list: as contas do resultado de um job 'similar', na ordem em que apareceram, lidas do banco agora, com a profundidade
+ * e a origem (os perfis deste job que as sugeriram). A 1ª sugestão gravada é sempre do perfil pedido: ele é a raiz. Só o
+ * banco: nunca toca no Instagram. Job de outro tipo = BAD_REQUEST.
+ */
+const similarList: MethodHandler = (params, ctx) => {
+  const p = parseParams(similarListParamsSchema, params);
+  if (!p.ok) return p.error;
+  const job = ctx.store.getJob(p.data.jobId);
+  if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
+  if (job.type !== SIMILAR) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo similar.');
+  const sources = new Map<string, string[]>();
+  const rows = ctx.store.jobSuggestions(job.id);
+  for (const r of rows) sources.set(r.dstId, [...(sources.get(r.dstId) ?? []), r.srcId]);
+  const root = rows[0]?.srcId;
+  const offset = p.data.offset ?? 0;
+  const accounts: SimilarAccount[] = [...sources].slice(offset, offset + (p.data.limit ?? COMPACT.defaultLimit)).flatMap(([id, from]) => {
+    const u = ctx.store.getUser(id);
+    if (!u) return [];
+    return [{
+      id, username: u.username, fullName: u.full_name, isVerified: b(u.is_verified), isPrivate: b(u.is_private), followers: n(u.follower_count),
+      depth: root !== undefined && from.includes(root) ? 1 : 2,
+      from: from.flatMap((s) => ctx.store.getUser(s)?.username ?? []),
+    }];
+  });
+  const result: SimilarListResult = {
+    job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
+    total: sources.size,
+    ageMs: job.finishedAt === null ? null : Math.max(0, ctx.store.now() - job.finishedAt),
+    accounts,
+  };
+  return rpcOk(result);
+};
+
 // Download de mídia (sessão 3.1) ---------------------------------------------------------------------------------------
 
 /**
@@ -301,5 +342,6 @@ export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
     .register(Method.post_get, postGet)
     .register(Method.search_get, searchGet)
     .register(Method.search_list, searchList)
+    .register(Method.similar_list, similarList)
     .register(Method.download_list, downloadList);
 }

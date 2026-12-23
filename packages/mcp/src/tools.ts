@@ -50,6 +50,10 @@ export const HINTS: Record<string, string> = {
     'A busca não respondeu a tempo (a caixa de busca não respondeu ao texto completo, ou a página de resultados abriu sem a 1ª ' +
     'página): confira a aba do Instagram (visível, sem aviso na tela) e chame ig_search de novo em alguns minutos (este resultado ' +
     'nunca vale como cache).',
+  [ErrorCode.NO_SUGGESTIONS]: 'O Instagram não sugere nenhuma conta a partir deste perfil: tente outro criador do nicho.',
+  [ErrorCode.SUGGESTIONS_UNAVAILABLE]:
+    'O perfil abriu, mas a lista de contas sugeridas não chegou a tempo: chame similar_accounts de novo (este resultado nunca vale como cache). ' +
+    'Se a extensão acabou de ser atualizada, recarregue antes a aba do Instagram (F5).',
   [ErrorCode.POST_UNAVAILABLE]:
     'O post abriu sem os dados e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ' +
     'ou outro motivo): tente de novo mais tarde (get_post lê outra vez) ou confira na aba do Instagram.',

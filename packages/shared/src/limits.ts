@@ -127,3 +127,13 @@ export const POSTS_MAX_SCROLLS = 400;
  * de roda); 200 reels de uma palavra pedem umas 9 rolagens, e kind posts numa palavra (quase só reels) rola mais para achar poucos.
  */
 export const SEARCH_MAX_SCROLLS = 40;
+
+/** Teto do maxScrolls de um job 'tagged' (get_tagged, sessão 4.4): 200 posts, 12 por página e no mínimo uma por rolagem, com folga. */
+export const TAGGED_MAX_SCROLLS = 60;
+
+/**
+ * Tetos de um job 'similar' (similar_accounts, sessão 4.4): o total de contas do resultado e, na profundidade 2, os perfis de
+ * 1º nível abertos (um page_view cada; cada página de perfil traz até ~80 sugeridas).
+ */
+export const SIMILAR_MAX_ACCOUNTS = 500;
+export const SIMILAR_MAX_PROFILES = 20;

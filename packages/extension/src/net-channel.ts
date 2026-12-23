@@ -127,6 +127,7 @@ export function entryJson(r: CapturedResponse): string {
     ',"startedAt":' + r.startedAt +
     ',"endedAt":' + r.endedAt +
     ',"body":' + str(r.body) +
+    (typeof r.targetId === 'string' ? ',"targetId":' + str(r.targetId) : '') +
     (r.request !== undefined && r.request !== null ? ',"request":' + requestJson(r.request) : '') +
     '}'
   );

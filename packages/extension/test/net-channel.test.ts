@@ -50,6 +50,15 @@ describe('canal main world -> content script', () => {
     expect(bodies(c.buffer)).toEqual([r.body]);
   });
 
+  it('targetId (sessão 4.4) atravessa o canal; ausente não aparece', () => {
+    const win = page();
+    const c = content(win);
+    const hook = startHookChannel(win);
+    hook.send({ ...resp(), targetId: '1000000001' });
+    hook.send(resp());
+    expect(c.buffer.list().entries.map((e) => e.targetId)).toEqual(['1000000001', undefined]);
+  });
+
   it('aperto de mão com o hook primeiro (hello sem ninguém ouvindo; o init do content script entrega o que ficou guardado)', () => {
     const win = page();
     const hook = startHookChannel(win);

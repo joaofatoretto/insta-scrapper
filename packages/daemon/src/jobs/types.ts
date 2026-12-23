@@ -62,9 +62,14 @@ export interface JobRecord {
 export type JobItem =
   | { kind: 'user'; user: User }
   | { kind: 'post'; post: Post }
-  | { kind: 'edge'; edge: { kind: EdgeKind; srcId: string; dstId: string } };
+  | { kind: 'edge'; edge: { kind: EdgeKind; srcId: string; dstId: string; position?: number } };
 
-export type EdgeKind = 'liked' | 'commented' | 'follows';
+/**
+ * liked e commented: usuário → post; follows: usuário → usuário; suggested (sessão 4.4): perfil → conta que o Instagram sugere a
+ * partir dele (position = o lugar na lista, a partir de 1); tagged (sessão 4.4): usuário → post em que foi marcado.
+ */
+export const EDGE_KINDS = ['liked', 'commented', 'follows', 'suggested', 'tagged'] as const;
+export type EdgeKind = (typeof EDGE_KINDS)[number];
 
 /** O que um passo devolve. done presente = o job terminou (summary). */
 export interface StepResult {

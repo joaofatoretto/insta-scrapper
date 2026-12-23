@@ -420,6 +420,21 @@ describe('nomes do pedido nas capturas de XHR (T1: só nomes)', () => {
     for (const s of SECRETS) expect(json).not.toContain(s);
   });
 
+  it('targetId (sessão 4.4): o id da conta só nas consultas da lista; nenhum outro valor', async () => {
+    const { win, captured } = setup();
+    const send = (name: string, variables: Record<string, unknown>) =>
+      pageXhr(win, {
+        method: 'POST', url: '/api/graphql', headers: [['Content-Type', 'application/x-www-form-urlencoded'], ['X-FB-Friendly-Name', name]],
+        body: new URLSearchParams({ fb_dtsg: 'SEGREDO_DTSG_INVENTADO', variables: JSON.stringify(variables), doc_id: '1' }).toString(),
+      });
+    await send('PolarisProfileSuggestedUsersWithPreloadableQuery', { module: 'profile', target_id: '1000000001' });
+    await send('PolarisProfileTaggedTabContentQuery_connection', { after: 'cursor_inventado', user_id: '1000000002' });
+    await send('PolarisProfilePageContentQuery', { id: '1000000003' });
+    expect(captured.map((c) => c.targetId)).toEqual(['1000000001', '1000000002', undefined]);
+    const json = JSON.stringify(captured.map(({ body: _body, ...c }) => c));
+    for (const s of ['SEGREDO_DTSG_INVENTADO', 'cursor_inventado', '1000000003']) expect(json).not.toContain(s);
+  });
+
   it('nomes fora do padrão ficam de fora; repetidos uma vez só; teto de nomes', async () => {
     const { win, captured } = setup();
     const many: [string, string][] = Array.from({ length: 70 }, (_, i) => ['x-inventado-' + i, 'v']);

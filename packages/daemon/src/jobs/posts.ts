@@ -55,7 +55,7 @@ export interface TabSpec {
   /** Consulta da 1ª página (ao abrir a aba) e das seguintes (uma por rolagem). */
   first: string;
   next: string;
-  parse: 'timeline' | 'clips';
+  parse: 'timeline' | 'clips' | 'tagged';
   target: ScrollTarget;
   /**
    * Passos de roda por rolagem (sessão 2.9). Grade 2: um passo (700 a 1000 px) é menos que uma página de 12 posts (~4 linhas,

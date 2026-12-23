@@ -55,7 +55,7 @@ export function parseScrollAnswer(raw: unknown): PageAnswer | null {
 /**
  * A aba está na lista que o alvo rola: profile_grid = a grade do perfil (/<handle>/, sem aba depois do handle);
  * profile_reels = a aba Reels (/<handle>/reels/); search_results = a página de resultados por palavra ou hashtag
- * (/explore/search/keyword/, com qualquer query). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
+ * (/explore/search/keyword/, com qualquer query); profile_tagged = a aba de marcados (/<handle>/tagged/). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
  */
 export function onScrollTarget(url: string | undefined, target: ScrollTarget): boolean {
   if (url === undefined) return false;
@@ -68,13 +68,14 @@ export function onScrollTarget(url: string | undefined, target: ScrollTarget): b
     return false;
   }
   if (target === 'search_results') return segs.length === 3 && segs[1] === 'search' && segs[2] === 'keyword';
-  return target === 'profile_grid' ? segs.length === 1 : segs.length === 2 && segs[1] === 'reels';
+  if (target === 'profile_grid') return segs.length === 1;
+  return segs.length === 2 && segs[1] === (target === 'profile_tagged' ? 'tagged' : 'reels');
 }
 
 /** scroll { target, steps?, timeoutMs? } -> { pageId, moved, atBottom, visible, steps, ms }. */
 export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<ScrollOutcome> {
   const p = scrollParamsSchema.safeParse(params ?? {});
-  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels ou search_results, steps 1 a 3).');
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results ou profile_tagged, steps 1 a 3).');
   const now = opts.now ?? Date.now;
   const timeoutMs = p.data.timeoutMs ?? SCROLL_DEFAULT_TIMEOUT_MS;
   const start = now();

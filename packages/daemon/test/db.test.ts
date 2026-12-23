@@ -102,6 +102,36 @@ describe('banco: migrações', () => {
     expect(open(dir, [one]).version).toBe(1);
   });
 
+  it('migração 9: edges ganha suggested, tagged e position; as arestas de antes ficam', () => {
+    const dir = tempDir();
+    const v8 = open(dir, MIGRATIONS.slice(0, 8));
+    const post = '3000000000000000050_1000000050';
+    v8.sql.exec(`
+      INSERT INTO accounts (id, username, first_seen_at, last_seen_at) VALUES ('9000000001', 'conta_teste_a', 1, 1);
+      INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at, source_job_id, read_by) VALUES
+        ('liked', '1000000050', '${post}', 1, 2, 'job-inventado', '9000000001'), ('follows', '1000000050', '1000000051', 3, 4, NULL, NULL);
+    `);
+    expect(() => v8.sql.exec("INSERT INTO edges (kind, src_id, dst_id, first_seen_at, last_seen_at) VALUES ('suggested', '1', '2', 1, 1)")).toThrow();
+    v8.close();
+    const clock = new FakeClock();
+    const v9 = open(dir);
+    const s = new Store(v9, clock);
+    expect(s.edges('liked', post)).toEqual([
+      { kind: 'liked', src_id: '1000000050', dst_id: post, first_seen_at: 1, last_seen_at: 2, source_job_id: 'job-inventado', read_by: '9000000001', position: null },
+    ]);
+    expect(s.edges('follows', '1000000051')).toHaveLength(1);
+    expect((v9.sql.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'edges_dst'").all())).toHaveLength(1);
+    // As novas: sugerida é usuário → usuário (com a posição, que a leitura seguinte atualiza), marcado é usuário → post.
+    expect(s.addEdge('suggested', '1000000050', '1000000052', null, null, 7)).toBe(true);
+    expect(s.addEdge('suggested', '1000000050', '1000000052', null, null, 3)).toBe(true);
+    expect(s.addEdge('suggested', '1000000050', '1000000052')).toBe(true);
+    expect(s.edges('suggested', '1000000052')).toEqual([expect.objectContaining({ src_id: '1000000050', position: 3 })]);
+    expect(s.addEdge('tagged', '1000000050', post)).toBe(true);
+    expect(s.addEdge('suggested', '1000000050', post)).toBe(false);
+    expect(s.addEdge('tagged', 'conta_inventada', post)).toBe(false);
+    expect(s.counts().edges).toBe(4);
+  });
+
   it('migração 2: um banco v1 com dados sobe para a v2 sem perder nada (accounts, jobs.account_id, read_by)', () => {
     const dir = tempDir();
     const clock = new FakeClock();

@@ -1,0 +1,370 @@
+{
+  "data": {
+    "xdt_api__v1__usertags__user_id__feed_connection": {
+      "edges": [
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTMediaDict",
+            "accessibility_caption": "Texto alternativo inventado",
+            "ai_label_info": null,
+            "associated_clip_medias": null,
+            "audience": null,
+            "boosted_status": null,
+            "can_viewer_reshare": true,
+            "caption": {
+              "pk": "9000000000000000701",
+              "text": "Legenda inventada 1 com @conta_exemplo #tag_exemplo"
+            },
+            "carousel_media": null,
+            "carousel_media_count": null,
+            "coauthor_producers": [],
+            "code": "EXEMPLOTG1",
+            "combined_view_count": null,
+            "comment_count": 10,
+            "comments_disabled": null,
+            "display_uri": null,
+            "id": "3000000000000000701_6000000001",
+            "ig_media_sharing_disabled": false,
+            "image_versions2": {
+              "candidates": [
+                {
+                  "height": 1350,
+                  "url": "https://cdn.example/marcado1-1080.jpg",
+                  "width": 1080
+                },
+                {
+                  "height": 675,
+                  "url": "https://cdn.example/marcado1-540.jpg",
+                  "width": 540
+                }
+              ]
+            },
+            "inventory_source": null,
+            "is_active_trial": false,
+            "is_in_profile_grid": true,
+            "like_and_view_counts_disabled": false,
+            "like_count": 100,
+            "logging_info_token": null,
+            "longform_clip_metadata": null,
+            "media_cropping_info": null,
+            "media_notes": {
+              "items": []
+            },
+            "media_overlay_info": null,
+            "media_type": 1,
+            "original_height": 1350,
+            "original_width": 1080,
+            "pk": "3000000000000000701",
+            "preview": null,
+            "product_type": "feed",
+            "profile_grid_control_enabled": false,
+            "profile_grid_thumbnail_fitting_style": "UNSET",
+            "share_count_disabled": false,
+            "thumbnails": null,
+            "timeline_pinned_user_ids": [],
+            "upcoming_event": null,
+            "user": {
+              "__typename": "XDTUserDict",
+              "aigm_account_label_info": {
+                "attribution_label_text": null,
+                "is_auto_detected": false,
+                "is_enabled": false,
+                "is_manually_enabled": false
+              },
+              "friendship_status": {
+                "following": false,
+                "is_feed_favorite": false
+              },
+              "full_name": "Quem Marcou 1",
+              "id": "6000000001",
+              "is_embeds_disabled": false,
+              "is_private": false,
+              "is_unpublished": false,
+              "is_verified": false,
+              "pk": "6000000001",
+              "profile_pic_url": "https://cdn.example/marcou1.jpg",
+              "show_account_transparency_details": true,
+              "username": "conta_exemplo_marcou1"
+            },
+            "video_duration": null,
+            "view_count": null,
+            "visibility": null
+          }
+        },
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTMediaDict",
+            "accessibility_caption": "Texto alternativo inventado",
+            "ai_label_info": null,
+            "associated_clip_medias": null,
+            "audience": null,
+            "boosted_status": null,
+            "can_viewer_reshare": true,
+            "caption": {
+              "pk": "9000000000000000702",
+              "text": "Legenda inventada 2 com @conta_exemplo #tag_exemplo"
+            },
+            "carousel_media": null,
+            "carousel_media_count": null,
+            "coauthor_producers": [
+              {
+                "friendship_status": {
+                  "blocking": false,
+                  "followed_by": false,
+                  "following": false,
+                  "incoming_request": false,
+                  "is_bestie": false,
+                  "is_feed_favorite": false,
+                  "is_restricted": false,
+                  "outgoing_request": false
+                },
+                "full_name": "Pessoa Exemplo 9",
+                "id": "2000000009",
+                "is_verified": false,
+                "pk": "2000000009",
+                "profile_pic_url": "https://cdn.example/pessoa9.jpg",
+                "username": "conta_exemplo_pessoa9"
+              }
+            ],
+            "code": "EXEMPLOTG2",
+            "combined_view_count": null,
+            "comment_count": 20,
+            "comments_disabled": null,
+            "display_uri": null,
+            "id": "3000000000000000702_6000000002",
+            "ig_media_sharing_disabled": false,
+            "image_versions2": {
+              "candidates": [
+                {
+                  "height": 1350,
+                  "url": "https://cdn.example/marcado2-1080.jpg",
+                  "width": 1080
+                },
+                {
+                  "height": 675,
+                  "url": "https://cdn.example/marcado2-540.jpg",
+                  "width": 540
+                }
+              ]
+            },
+            "inventory_source": null,
+            "is_active_trial": false,
+            "is_in_profile_grid": true,
+            "like_and_view_counts_disabled": false,
+            "like_count": 200,
+            "logging_info_token": null,
+            "longform_clip_metadata": null,
+            "media_cropping_info": null,
+            "media_notes": {
+              "items": []
+            },
+            "media_overlay_info": null,
+            "media_type": 2,
+            "original_height": 1920,
+            "original_width": 1080,
+            "pk": "3000000000000000702",
+            "preview": null,
+            "product_type": "clips",
+            "profile_grid_control_enabled": false,
+            "profile_grid_thumbnail_fitting_style": "UNSET",
+            "share_count_disabled": false,
+            "thumbnails": null,
+            "timeline_pinned_user_ids": [],
+            "upcoming_event": null,
+            "user": {
+              "__typename": "XDTUserDict",
+              "aigm_account_label_info": {
+                "attribution_label_text": null,
+                "is_auto_detected": false,
+                "is_enabled": false,
+                "is_manually_enabled": false
+              },
+              "friendship_status": {
+                "following": false,
+                "is_feed_favorite": false
+              },
+              "full_name": "Quem Marcou 2",
+              "id": "6000000002",
+              "is_embeds_disabled": false,
+              "is_private": false,
+              "is_unpublished": false,
+              "is_verified": true,
+              "pk": "6000000002",
+              "profile_pic_url": "https://cdn.example/marcou2.jpg",
+              "show_account_transparency_details": true,
+              "username": "conta_exemplo_marcou2"
+            },
+            "video_duration": 21.5,
+            "view_count": null,
+            "visibility": null
+          }
+        },
+        {
+          "cursor": null,
+          "node": {
+            "__typename": "XDTMediaDict",
+            "accessibility_caption": "Texto alternativo inventado",
+            "ai_label_info": null,
+            "associated_clip_medias": null,
+            "audience": null,
+            "boosted_status": null,
+            "can_viewer_reshare": true,
+            "caption": null,
+            "carousel_media": [
+              {
+                "carousel_media": null,
+                "id": "3000000000000000731_6000000003",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1350,
+                      "url": "https://cdn.example/marcado3-filho1-1080.jpg",
+                      "width": 1080
+                    },
+                    {
+                      "height": 675,
+                      "url": "https://cdn.example/marcado3-filho1-540.jpg",
+                      "width": 540
+                    }
+                  ]
+                },
+                "media_overlay_info": null,
+                "media_type": 1,
+                "thumbnails": null,
+                "usertags": {
+                  "in": [
+                    {
+                      "user": {
+                        "id": "1000000001",
+                        "pk": "1000000001"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "carousel_media": null,
+                "id": "3000000000000000732_6000000003",
+                "image_versions2": {
+                  "candidates": [
+                    {
+                      "height": 1350,
+                      "url": "https://cdn.example/marcado3-filho2-1080.jpg",
+                      "width": 1080
+                    },
+                    {
+                      "height": 675,
+                      "url": "https://cdn.example/marcado3-filho2-540.jpg",
+                      "width": 540
+                    }
+                  ]
+                },
+                "media_overlay_info": null,
+                "media_type": 2,
+                "thumbnails": null,
+                "usertags": {
+                  "in": [
+                    {
+                      "user": {
+                        "id": "1000000001",
+                        "pk": "1000000001"
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "carousel_media_count": 2,
+            "coauthor_producers": [],
+            "code": "EXEMPLOTG3",
+            "combined_view_count": null,
+            "comment_count": 30,
+            "comments_disabled": null,
+            "display_uri": null,
+            "id": "3000000000000000703_6000000003",
+            "ig_media_sharing_disabled": false,
+            "image_versions2": {
+              "candidates": [
+                {
+                  "height": 1350,
+                  "url": "https://cdn.example/marcado3-1080.jpg",
+                  "width": 1080
+                },
+                {
+                  "height": 675,
+                  "url": "https://cdn.example/marcado3-540.jpg",
+                  "width": 540
+                }
+              ]
+            },
+            "inventory_source": null,
+            "is_active_trial": false,
+            "is_in_profile_grid": true,
+            "like_and_view_counts_disabled": false,
+            "like_count": 300,
+            "logging_info_token": null,
+            "longform_clip_metadata": null,
+            "media_cropping_info": null,
+            "media_notes": {
+              "items": []
+            },
+            "media_overlay_info": null,
+            "media_type": 8,
+            "original_height": 1350,
+            "original_width": 1080,
+            "pk": "3000000000000000703",
+            "preview": null,
+            "product_type": "carousel_container",
+            "profile_grid_control_enabled": false,
+            "profile_grid_thumbnail_fitting_style": "UNSET",
+            "share_count_disabled": false,
+            "thumbnails": null,
+            "timeline_pinned_user_ids": [],
+            "upcoming_event": null,
+            "user": {
+              "__typename": "XDTUserDict",
+              "aigm_account_label_info": {
+                "attribution_label_text": null,
+                "is_auto_detected": false,
+                "is_enabled": false,
+                "is_manually_enabled": false
+              },
+              "friendship_status": {
+                "following": false,
+                "is_feed_favorite": false
+              },
+              "full_name": "Quem Marcou 3",
+              "id": "6000000003",
+              "is_embeds_disabled": false,
+              "is_private": false,
+              "is_unpublished": false,
+              "is_verified": false,
+              "pk": "6000000003",
+              "profile_pic_url": "https://cdn.example/marcou3.jpg",
+              "show_account_transparency_details": true,
+              "username": "conta_exemplo_marcou3"
+            },
+            "video_duration": null,
+            "view_count": null,
+            "visibility": null
+          }
+        }
+      ],
+      "page_info": {
+        "end_cursor": "cursor_inventado_marcados",
+        "has_next_page": true,
+        "has_previous_page": false,
+        "start_cursor": null
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1766000000000,
+      "time_at_flush_ms": 1766000000100
+    }
+  }
+}

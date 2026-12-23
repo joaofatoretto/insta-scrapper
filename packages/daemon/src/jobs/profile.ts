@@ -11,8 +11,8 @@
 import { ErrorCode, PROFILE_MAX_HANDLES, profileHandlesSchema } from '@insta/shared';
 import type { Post } from '@insta/shared/ig';
 import { z } from 'zod';
-import { USER_ID_PATTERN } from '../db/store';
-import { closedTo, latestInBuffer, missingCode, navigateFresh, pageOf, postsOf, profileOf, sameHandle, waitFor } from './capture';
+import { closedTo, latestInBuffer, missingCode, pageOf, postsOf, visitProfile, waitFor } from './capture';
+import type { ProfileVisit } from './capture';
 import { JobInterrupt } from './types';
 import type { JobItem, JobType, ProfileLookup, StepContext, StepResult } from './types';
 
@@ -41,18 +41,23 @@ type Cursor = z.infer<typeof cursorSchema>;
 
 const START: Cursor = { i: 0, read: 0, private: 0, notFound: 0, unavailable: 0, posts: 0, warnings: 0 };
 
-async function readOne(ctx: StepContext, handle: string): Promise<{ items: JobItem[]; lookup: ProfileLookup; posts: number; warnings: number }> {
-  const at = await navigateFresh(ctx, 'https://www.instagram.com/' + handle + '/');
-  let prof = profileOf(await waitFor(ctx, 'PolarisProfilePageContentQuery', at, PROFILE_QUERY_WAIT_MS));
-  if (!sameHandle(prof.user, handle)) {
-    // Cache do Relay (perfil já visto nesta página): procura no buffer a última resposta deste perfil.
-    prof = profileOf(await latestInBuffer(ctx, at.pageId, 'PolarisProfilePageContentQuery', (e) => sameHandle(profileOf(e).user, handle)));
-  }
-  const user = sameHandle(prof.user, handle) && prof.user!.id !== null && USER_ID_PATTERN.test(prof.user!.id) ? prof.user! : null;
-  if (user === null) return { items: [], lookup: { handle, userId: null, code: await missingCode(ctx) }, posts: 0, warnings: 0 };
+export interface ProfileRead {
+  items: JobItem[];
+  lookup: ProfileLookup;
+  posts: number;
+  warnings: number;
+  /** A visita (para ler o que mais veio com ela: as contas sugeridas do job 'similar', sessão 4.4). */
+  visit: ProfileVisit;
+}
+
+/** Lê um perfil pela aba (um page_view): o usuário, a 1ª página da grade e o resultado da consulta. */
+export async function readProfile(ctx: StepContext, handle: string): Promise<ProfileRead> {
+  const visit = await visitProfile(ctx, handle, PROFILE_QUERY_WAIT_MS);
+  const { at, user } = visit;
+  if (user === null) return { items: [], lookup: { handle, userId: null, code: await missingCode(ctx) }, posts: 0, warnings: 0, visit };
   const userId = user.id!;
   if (closedTo(user)) {
-    return { items: [{ kind: 'user', user }], lookup: { handle, userId, code: ErrorCode.PRIVATE }, posts: 0, warnings: prof.warnings };
+    return { items: [{ kind: 'user', user }], lookup: { handle, userId, code: ErrorCode.PRIVATE }, posts: 0, warnings: visit.warnings, visit };
   }
   const ownedBy = (posts: Post[] | null) => pageOf(posts, userId);
   let tl = postsOf(await waitFor(ctx, 'PolarisProfilePostsQuery', at, PROFILE_POSTS_WAIT_MS), 'timeline');
@@ -64,7 +69,8 @@ async function readOne(ctx: StepContext, handle: string): Promise<{ items: JobIt
     items: [{ kind: 'user', user }, ...posts.map((post) => ({ kind: 'post' as const, post }))],
     lookup: { handle, userId, code: null },
     posts: posts.length,
-    warnings: prof.warnings + (posts.length > 0 ? tl.warnings : 0),
+    warnings: visit.warnings + (posts.length > 0 ? tl.warnings : 0),
+    visit,
   };
 }
 
@@ -89,7 +95,7 @@ export const profileJob: JobType<ProfileParams> = {
     }
     const handle = handles[c.i];
     if (handle === undefined) throw new JobInterrupt(ErrorCode.INTERNAL);
-    const r = await readOne(ctx, handle);
+    const r = await readProfile(ctx, handle);
     const code = r.lookup.code;
     const next: Cursor = {
       i: c.i + 1,
