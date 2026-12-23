@@ -30,6 +30,8 @@ export const SCROLL_GO = 'insta:scroll';
 export const REPLIES_GO = 'insta:replies';
 /** service worker -> content script: abrir a lista de quem curtiu o post aberto (sessão 4.2). */
 export const LIKES_GO = 'insta:likes';
+/** service worker -> content script: abrir a lista de seguidores ou de seguindo do perfil aberto (sessão 4.3). */
+export const CONNECTIONS_GO = 'insta:connections';
 /** service worker -> content script: digitar um texto na caixa de busca como pessoa (sessão 2.4). */
 export const SEARCH_TYPE_GO = 'insta:searchType';
 /**
@@ -61,6 +63,8 @@ export interface ContentStatus {
   accountReason?: AccountReason;
   /** Aviso de página visto agora (sessão 2.1): só o tipo ('unavailable'), nunca o texto. */
   pageNotice?: PageNotice;
+  /** Uma lista de seguidores ou de seguindo está aberta na tela (sessão 4.3): navegar daqui é sempre uma carga nova. */
+  listOpen?: true;
 }
 
 /** Conta { id, handle, viewerChecked } válida (só esses campos), ou null. */
@@ -96,7 +100,8 @@ export function parseBlockFields(raw: unknown): { code: BlockCode; source: Block
  */
 export function parseContentStatus(raw: unknown): ContentStatus | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { loggedIn, visibility, block, account, accountReason, pageNotice } = raw as {
+  const { loggedIn, visibility, block, account, accountReason, pageNotice, listOpen } = raw as {
+    listOpen?: unknown;
     loggedIn?: unknown;
     visibility?: unknown;
     block?: unknown;
@@ -115,6 +120,7 @@ export function parseContentStatus(raw: unknown): ContentStatus | null {
     ...(hasAccount ? { account: parseAccountFields(account) } : {}),
     ...(hasAccount && isAccountReason(accountReason) ? { accountReason } : {}),
     ...(isPageNotice(pageNotice) ? { pageNotice } : {}),
+    ...(listOpen === true ? { listOpen } : {}),
   };
 }
 

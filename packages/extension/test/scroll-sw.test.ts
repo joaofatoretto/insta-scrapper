@@ -1,11 +1,12 @@
 // scroll no service worker: navegador simulado com uma aba do Instagram cujo content script responde o estado e rola.
 import { describe, expect, it } from 'vitest';
-import { LOCAL_HARD_CAPS } from '@insta/shared';
+import { LOCAL_HARD_CAPS, SCROLL_TARGETS } from '@insta/shared';
+import type { ScrollTarget } from '@insta/shared';
 import { handleRequest } from '../src/logic';
-import { CONTENT_STATUS, LIKES_GO, REPLIES_GO, SCROLL_GO } from '../src/messages';
+import { CONNECTIONS_GO, CONTENT_STATUS, LIKES_GO, REPLIES_GO, SCROLL_GO } from '../src/messages';
 import { LocalGuard } from '../src/local-guard';
 import type { GuardStorage } from '../src/local-guard';
-import { SCROLL_REPLY_MARGIN_MS, likesTab, onScrollTarget, parseRepliesAnswer, parseScrollAnswer, repliesTab, scrollTab } from '../src/scroll';
+import { SCROLL_REPLY_MARGIN_MS, connectionsTab, likesTab, onScrollTarget, parseRepliesAnswer, parseScrollAnswer, repliesTab, scrollTab } from '../src/scroll';
 import type { BrowserApi, TabInfo } from '../src/tabs';
 
 const IG = 'https://www.instagram.com';
@@ -14,7 +15,7 @@ const PAGE_A = 'a'.repeat(32);
 interface Behavior {
   /** Resposta do content script a SCROLL_GO (padrão: rolou os passos pedidos, 850 px cada). */
   answer?: (m: { steps: number; budgetMs: number }) => unknown;
-  /** Resposta do content script a REPLIES_GO e a LIKES_GO (padrão: clicou). */
+  /** Resposta do content script a REPLIES_GO, LIKES_GO e CONNECTIONS_GO (padrão: clicou). */
   replies?: () => unknown;
   /** O content script some na hora de rolar. */
   dropOnScroll?: boolean;
@@ -51,7 +52,7 @@ class FakeTab implements BrowserApi {
       if (this.b.answer) return this.b.answer(m);
       return { pageId: PAGE_A, moved: 850 * m.steps, atBottom: false, visible: (this.b.visibility ?? 'visible') === 'visible', steps: m.steps };
     }
-    if (m.type === REPLIES_GO || m.type === LIKES_GO) {
+    if (m.type === REPLIES_GO || m.type === LIKES_GO || m.type === CONNECTIONS_GO) {
       if (this.b.delayMs) await new Promise((r) => setTimeout(r, this.b.delayMs));
       if (this.b.urlAfter) this.tab.url = this.b.urlAfter;
       if (this.b.replies) return this.b.replies();
@@ -438,5 +439,133 @@ describe('likes_open no service worker (sessão 4.2)', () => {
     for (const bad of [null, {}, { error: 'BAD_REQUEST' }, { pageId: 'x', visible: true }]) {
       expect(await likesTab(onPost({ replies: () => bad }), params), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'INVALID_RESPONSE' } });
     }
+  });
+});
+
+describe('seguidores e seguindo no service worker (sessão 4.3)', () => {
+  const params = { handle: 'conta_exemplo', list: 'followers', count: 31_305 };
+  const asked = (b: FakeTab) => b.sent.filter((m) => (m as { type: string }).type === CONNECTIONS_GO);
+  const call = (b: FakeTab, p: unknown, ctx: Parameters<typeof handleRequest>[2] = {}) =>
+    handleRequest({ type: 'request', id: 'r', method: 'connections_open', params: p as Record<string, unknown> }, b, ctx);
+  const PATHS: Record<ScrollTarget, string> = {
+    profile_grid: '/conta_exemplo/', profile_reels: '/conta_exemplo/reels/', search_results: '/explore/search/keyword/?q=bolo',
+    profile_tagged: '/conta_exemplo/tagged/', post_comments: '/p/EXEMPLO01/', post_likers: '/p/EXEMPLO01/',
+    profile_followers: '/conta_exemplo/', profile_following: '/conta_exemplo/',
+  };
+
+  it('cada rolagem conta uma vez: connections_scroll só nas duas listas, list_scroll em todo o resto', async () => {
+    for (const target of SCROLL_TARGETS) {
+      const b = new FakeTab();
+      b.tab.url = IG + PATHS[target];
+      const g = countingGuard();
+      expect((await scrollTab(b, { target }, { guard: g.guard })).ok, target).toBe(true);
+      expect(g.acquired, target).toEqual([target === 'profile_followers' || target === 'profile_following' ? 'connections_scroll' : 'list_scroll']);
+    }
+  });
+
+  it('o scroll das listas manda list followers ou following ao content script', async () => {
+    for (const list of ['followers', 'following'] as const) {
+      const b = new FakeTab();
+      await scrollTab(b, { target: ('profile_' + list) as ScrollTarget, steps: 2 });
+      expect(scrolls(b)).toEqual([{ type: SCROLL_GO, steps: 2, budgetMs: expect.any(Number), list }]);
+    }
+  });
+
+  it('onScrollTarget: as listas só em /<handle>/', () => {
+    for (const target of ['profile_followers', 'profile_following'] as const) {
+      expect(onScrollTarget(IG + '/conta_exemplo/', target)).toBe(true);
+      expect(onScrollTarget(IG + '/Conta_Exemplo', target)).toBe(true);
+      for (const path of ['/', '/explore/', '/p/EXEMPLO01/', '/conta_exemplo/followers/', '/conta_exemplo/following/', '/conta_exemplo/reels/', '/conta_exemplo/tagged/', '/direct/inbox/']) {
+        expect(onScrollTarget(IG + path, target), path).toBe(false);
+      }
+    }
+  });
+
+  it('NO_LIST do content script numa rolagem vira WRONG_PAGE', async () => {
+    const b = new FakeTab({ answer: () => ({ error: 'NO_LIST' }) });
+    expect(await scrollTab(b, { target: 'profile_followers' })).toMatchObject({ ok: false, error: { code: 'WRONG_PAGE' } });
+  });
+
+  it('connections_open: pede o clique com o prazo restante, conta um connections_scroll e responde pageId, visible e ms; log sem handle', async () => {
+    for (const list of ['followers', 'following'] as const) {
+      const b = new FakeTab();
+      const g = countingGuard();
+      const res = await call(b, { ...params, handle: 'Conta_Exemplo', list }, { guard: g.guard });
+      expect(res).toMatchObject({ type: 'response', id: 'r', ok: true, result: { pageId: PAGE_A, visible: true, ms: expect.any(Number) } });
+      expect(asked(b)).toEqual([{ type: CONNECTIONS_GO, ...params, list, budgetMs: expect.any(Number) }]);
+      expect((asked(b)[0] as { budgetMs: number }).budgetMs).toBeLessThanOrEqual(15_000 - SCROLL_REPLY_MARGIN_MS);
+      expect(g.acquired).toEqual(['connections_scroll']);
+      expect(b.logs).toEqual(['connections_open: lista aberta']);
+    }
+  });
+
+  it('noutro perfil ou noutra página: WRONG_PAGE sem contar na guarda nem pedir o clique', async () => {
+    for (const path of ['/outra_conta/', '/conta_exemplo_2/', '/conta_exemplo/reels/', '/conta_exemplo/followers/', '/p/EXEMPLO01/', '/', '/explore/']) {
+      const b = new FakeTab();
+      b.tab.url = IG + path;
+      const g = countingGuard();
+      const res = await connectionsTab(b, params, { guard: g.guard });
+      expect(res, path).toMatchObject({ ok: false, error: { code: 'WRONG_PAGE' } });
+      if (!res.ok) expect(res.error.message).not.toContain('conta_exemplo');
+      expect([g.acquired, asked(b)]).toEqual([[], []]);
+    }
+  });
+
+  it('parâmetros inválidos: BAD_REQUEST sem tocar na aba', async () => {
+    for (const bad of [undefined, {}, { ...params, list: 'likers' }, { ...params, handle: 'a/b' }, { ...params, count: -1 }, { ...params, extra: 1 }]) {
+      const b = new FakeTab();
+      expect(await connectionsTab(b, bad), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+      expect(b.sent).toEqual([]);
+    }
+  });
+
+  it('recusas do content script passam com o código delas; resposta fora do formato = INVALID_RESPONSE', async () => {
+    for (const code of ['NO_LIST', 'FOLLOW_CHANGED', 'UNEXPECTED_DIALOG', 'WRONG_PAGE', 'TIMEOUT', 'BUSY']) {
+      expect(await connectionsTab(new FakeTab({ replies: () => ({ error: code }) }), params), code).toMatchObject({ ok: false, error: { code } });
+    }
+    for (const bad of [null, {}, { error: 'BAD_REQUEST' }, { pageId: 'x', visible: true }]) {
+      expect(await connectionsTab(new FakeTab({ replies: () => bad }), params), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'INVALID_RESPONSE' } });
+    }
+  });
+
+  it('passado o teto absoluto de connections_scroll (abrir e rolar somam), LOCAL_CAP sem agir; list_scroll segue livre', async () => {
+    let now = Date.UTC(2026, 0, 15, 12);
+    const guard = new LocalGuard({ storage: storage(), now: () => now });
+    const b = new FakeTab();
+    const opts = { guard, now: () => now };
+    for (let i = 0; i < LOCAL_HARD_CAPS.connections_scroll.perHour; i++) {
+      now += 1_000;
+      const out = i % 2 === 0 ? await connectionsTab(b, params, opts) : await scrollTab(b, { target: 'profile_followers' }, opts);
+      expect(out.ok).toBe(true);
+    }
+    const before = b.sent.filter((m) => (m as { type: string }).type !== CONTENT_STATUS).length;
+    expect(await connectionsTab(b, params, opts)).toMatchObject({ ok: false, error: { code: 'LOCAL_CAP', retryAt: expect.any(Number) } });
+    expect(await scrollTab(b, { target: 'profile_following' }, opts)).toMatchObject({ ok: false, error: { code: 'LOCAL_CAP' } });
+    expect(b.sent.filter((m) => (m as { type: string }).type !== CONTENT_STATUS)).toHaveLength(before);
+    expect((await scrollTab(b, { target: 'profile_grid' }, opts)).ok).toBe(true);
+  });
+
+  it('bloqueio local, aba deslogada ou em desafio: nada é clicado', async () => {
+    const guard = new LocalGuard({ storage: storage() });
+    await guard.block('FEEDBACK_REQUIRED', 'network');
+    const blocked = new FakeTab();
+    expect(await connectionsTab(blocked, params, { guard })).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
+    const out = new FakeTab({ loggedIn: false });
+    expect(await connectionsTab(out, params)).toMatchObject({ ok: false, error: { code: 'NOT_LOGGED_IN' } });
+    const challenge = new FakeTab();
+    challenge.tab.url = IG + '/challenge/1/abc/';
+    expect(await connectionsTab(challenge, params)).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
+    expect([...asked(blocked), ...asked(out), ...asked(challenge)]).toEqual([]);
+  });
+
+  it('um gesto por vez por aba, e desafio depois do clique: BUSY e BLOCKED', async () => {
+    const busy = new FakeTab({ delayMs: 50 });
+    const [first, second] = await Promise.all([connectionsTab(busy, params), scrollTab(busy, { target: 'profile_followers' })]);
+    expect(first.ok).toBe(true);
+    expect(second).toMatchObject({ ok: false, error: { code: 'BUSY' } });
+    const seen: string[] = [];
+    const res = await call(new FakeTab({ urlAfter: IG + '/challenge/1/abc/' }), params, { onSignal: (c, s) => seen.push(c + '/' + s) });
+    expect(res).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
+    expect(seen).toEqual(['CHALLENGE_URL/url']);
   });
 });

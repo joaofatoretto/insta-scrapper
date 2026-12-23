@@ -287,14 +287,16 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 - **Logado/deslogado:** só logado observado.
 
 ## Seguidores
-- **Tela e ação:** link **"N seguidores"** no cabeçalho do perfil (`a[role=link]`, `href="#"`); abre um diálogo.
-- **Requisição:** `GET /api/v1/friendships/<user_id>/followers/`, parâmetros `count`, `search_surface` (valores não registrados).
-- **Itens:** `users[]`: `pk`, `pk_id`, `id`, `username`, `full_name`, `is_private`, `is_verified`, `profile_pic_url`, `profile_pic_id`, `latest_reel_media`, `fbid_v2`, `strong_id__`, `has_anonymous_profile_picture`.
-- **Topo:** `status`, `big_list`, `page_size`, `has_more`, `should_limit_list_of_followers`, `should_limit_list_of_followings`, `follow_ranking_token`, `show_spam_follow_request_tab`, `use_clickable_see_more`.
+- **Tela e ação (vista ao vivo em 2026-12-23, sessão 4.3):** clicar no contador **"N seguidores"** do cabeçalho do perfil (`a[role=link]`, `href="#"`) abre um diálogo, sem mudar a URL; rolar o diálogo pede as páginas seguintes, uma por rolagem de um passo.
+- **Requisição:** `GET /api/v1/friendships/<user_id>/followers/`: 1ª página com `count=12` e `search_surface=follow_list_page`; seguintes com `count`, `max_id` e `search_surface`. **O caminho diz de quem é a lista.** O diálogo tem uma caixa de busca, que usa o mesmo caminho com `query` (inferido): o job a ignora.
+- **Itens:** `users[]`: `pk`, `pk_id`, `id`, `username`, `full_name`, `is_private`, `is_verified`, `profile_pic_url`, `profile_pic_id`, `latest_reel_media`, `fbid_v2`, `strong_id__`, `has_anonymous_profile_picture`, `account_badges`, `third_party_downloads_enabled`.
+- **Topo:** `status`, `big_list`, `page_size`, `has_more`, `next_max_id`, `should_limit_list_of_followers`, `should_limit_list_of_followings`, `follow_ranking_token`, `show_spam_follow_request_tab`, `use_clickable_see_more` (veio `true`, e rolar bastou).
 - **Estado de seguir:** cada página dispara `POST /api/v1/friendships/show_many/` com `friendship_statuses{<user_id>: {following, incoming_request, outgoing_request, is_bestie, is_feed_favorite, is_private, is_restricted, text_post_app_pre_following}}`. **As chaves do objeto são os ids numéricos** (mapa por chave, não lista). Também vem `status`, `status_code`.
-- **Cursor:** em perfil que você não segue a lista veio **cortada, sem `next_max_id`**: paginação de seguidores **não observada**. Por simetria com "seguindo", o cursor seria `next_max_id` → `max_id` (inferido).
-- **Limite observado:** perfil que você **não segue** → `should_limit_list_of_followers: true`, `has_more: false`, **45 usuários**, sem `next_max_id`. Perfil que você segue: não observado.
+- **Cursor:** `next_max_id` da resposta vira o `max_id` da seguinte. É uma **posição** ("12", "24"...), e a ordem muda um pouco entre dois pedidos: uma página pode repetir as últimas pessoas da anterior (240 linhas trouxeram 196 pessoas distintas), e alguém pode passar de uma página para outra. O job tira as repetidas e não supõe que a soma das páginas é a lista inteira.
+- **Tamanho de página:** 12.
+- **Limite observado:** em 2026-12-18, um perfil que a conta **não segue** veio com `should_limit_list_of_followers: true`, `has_more: false`, **45 usuários** e sem `next_max_id`. Em 2026-12-23, um perfil não seguido (uns 9 mil seguidores) veio igual, com **49** numa resposta só; outro não seguido (uns 30 mil) veio com `should_limit_list_of_followers: false` e paginou (2 páginas lidas), e um seguido (uns 20 mil) paginou por 20 páginas. O que decide não se sabe: o job registra o que a resposta disser (`limited`).
 - **Logado/deslogado:** só logado observado.
+
 
 ## Seguindo
 - **Tela e ação:** link **"N seguindo"** no perfil; abre um diálogo; **rolar o diálogo** pede as páginas seguintes.
@@ -302,7 +304,7 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 - **Itens:** `users[]`, mesma forma de seguidores, mais `is_favorite`.
 - **Topo:** igual ao de seguidores, mais `next_max_id` (string curta) e `hidden_following_account_count`.
 - **Cursor:** `next_max_id` da resposta anterior vira o parâmetro **`max_id`**; `has_more` diz se há mais.
-- **Tamanho de página:** **12**. `has_more: true`, `big_list: true`; 6 páginas observadas (1ª + 5 com `max_id`).
+- **Tamanho de página:** **12**. `has_more: true`, `big_list: true`; 6 páginas observadas (1ª + 5 com `max_id`). Uma lista de 30 foi lida até o fim em 2026-12-23 (sessão 4.3): 3 páginas, `has_more: false` na última.
 - **Logado/deslogado:** só logado observado. `hidden_following_account_count` sugere que parte da lista pode não aparecer (significado exato não verificado).
 
 ## Hashtag
@@ -445,7 +447,7 @@ Desde a 1.6 o content script lê esses blocos e põe no **buffer da captura** um
 | Dado | Limite | Como aparece |
 |---|---|---|
 | Curtidas | até 100 por post, numa só resposta (97 num post com ~180 mil curtidas, 100 num de 202) | sem `page_info`; rolar o diálogo não pede mais; lista cortada |
-| Seguidores de quem você **não** segue | lista cortada em 45 | `should_limit_list_of_followers: true`, `has_more: false`, sem `next_max_id` |
+| Seguidores | 12 por página, paginável; perfis não seguidos vieram cortados em 45 (2026-12-18) e 49 (2026-12-23), e outro não | `next_max_id` → `max_id`; o corte, com `should_limit_list_of_followers: true`, `has_more: false` e sem `next_max_id` |
 | Seguindo | 12 por página; paginável | `has_more: true`, `next_max_id` → `max_id`; 6 páginas lidas |
 | Comentários | 15 por página; paginável | botão "Carregar mais comentários"; `next_min_id` → `min_id` |
 | Posts de uma conta | 12 por página | `end_cursor` → `after` |
@@ -545,7 +547,6 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 ## Não observado
 - **Deslogado:** nenhuma resposta (contexto isolado recusado).
 - **Avisos de bloqueio e checkpoint:** 429, `feedback_required`, `spam`, `checkpoint_required`, `/challenge/`, "Tente novamente mais tarde".
-- **Paginação de seguidores** (perfil seguido pelo usuário logado) e o cursor da lista.
 - **Paginação até o fim** de posts, reels, hashtag, busca por palavra, seguindo e explorar; tamanho máximo das listas.
 - **Nomes das variáveis** que recebem o cursor em `PolarisProfileReelsTabContentQuery_connection`, `PolarisClipsTabDesktopPaginationQuery` e `PolarisKeywordSearchExplorePageRelayPaginationQuery`; **valores** de `sort_order`, `paging_direction`, `is_chronological` e das demais variáveis (só nomes foram registrados).
 - **Cursor das respostas** a comentários (a origem de `min_id` nas respostas é inferida) e **paginação de conversas e de mensagens** em DMs.
@@ -553,7 +554,7 @@ Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram pare
 - **O que `PolarisHashtagHeaderActionButtonsQuery` traz** para uma hashtag inexistente, escondida ou bloqueada (o job supõe `null`).
 - **Contagem de visualização** de um reel pela consulta por shortcode (o item sondado era carrossel); significado dos valores de `media_type`, `messaging_folder_tag` e do mapeamento exato entre as abas "Primary"/"General" e as listas do inbox.
 - **Conta privada, perfil restrito por idade, mídia removida, comentários desligados, perfil que bloqueou o usuário.** (Perfil inexistente foi visto em 2026-12-19: ver [Perfil](#perfil-user).)
-- **Estados "Seguindo", "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
+- **Estados "Solicitado", "Seguir de volta" e "Descurtir"** (a conta alvo não era seguida e nada foi curtido; ver `docs/dom-map.md`).
 - **Mensagens em tempo real** (WebSocket/MQTT; o hook de rede não as vê).
 - **Resposta suspeita a uma chamada direta** (sessão 2.6): nenhuma vista; ver [Chamada direta](#chamada-direta-sessão-26).
 - **Forma embutida** dos comentários e da grade relacionada em `/p/<shortcode>/` (existem, não foram digeridas; a captura do embutido as pula).

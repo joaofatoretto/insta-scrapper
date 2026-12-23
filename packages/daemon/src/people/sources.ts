@@ -1,5 +1,4 @@
-// De onde vêm as pessoas a enriquecer ou filtrar (sessão 4.5): um job, uma lista salva ou handles. Só o banco. Uma origem nova (quem
-// segue uma conta...) é uma linha em JOB_SOURCES: o tipo do job e como ler as pessoas dele, na ordem que interessa.
+// De onde vêm as pessoas a enriquecer ou filtrar (sessão 4.5): um job, uma lista salva ou handles. Só o banco. Uma origem nova é uma linha em JOB_SOURCES: o tipo do job e como ler as pessoas dele, na ordem que interessa.
 import { AUDIENCE_WEIGHTS, ErrorCode, profileHandle, rpcErr } from '@insta/shared';
 import type { AudienceWeights, PeopleOrigin, PeopleSource, RpcResponse } from '@insta/shared';
 import type { Store } from '../db/store';
@@ -36,6 +35,8 @@ export const JOB_SOURCES: Readonly<Record<string, (store: Store, job: JobRecord,
   [COMMENTS]: (store, job) => commenters(store, job.id, null, null),
   [AUDIENCE]: (store, job, weights) => commenters(store, job.id, audienceReadOf(job.cursor)?.userId ?? null, audienceWithLikes(job.params) ? weights : null),
   [LIKERS]: (store, job) => all((offset) => store.jobLikers(job.id, { offset, limit: PAGE })),
+  followers: (store, job) => all((offset) => store.jobConnections(job.id, 'followers', { offset, limit: PAGE })),
+  following: (store, job) => all((offset) => store.jobConnections(job.id, 'following', { offset, limit: PAGE })),
   [SIMILAR]: (store, job) => [...new Set(store.jobSuggestions(job.id).map((s) => s.dstId))],
 };
 

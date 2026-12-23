@@ -6,7 +6,7 @@ import { pageRouteOf } from '@insta/shared/navigation';
 import type { AccountReason, PageNotice } from '@insta/shared/constants';
 import type { ActiveAccount } from '@insta/shared';
 import type { ContentStatus } from './messages';
-import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, findPageUnavailable, findProfileHandle, findScreenNotice } from './selectors';
+import { LOGGED_IN_COOKIE, NOTICE_CONTAINER, SELECTORS, connectionsListOpen, findPageUnavailable, findProfileHandle, findScreenNotice } from './selectors';
 import type { RootLike } from './selectors';
 
 /** O pedaço do document que o content script usa. Sem querySelectorAll, o link Perfil não é procurado (handle null). */
@@ -174,6 +174,7 @@ export function answerStatus(doc: PageLike & Partial<RootLike>, pathname?: strin
     account,
     ...(accountReason !== undefined ? { accountReason } : {}),
     ...(pageNotice !== null ? { pageNotice } : {}),
+    ...(typeof doc.querySelectorAll === 'function' && connectionsListOpen(doc as RootLike) ? { listOpen: true } : {}),
   };
 }
 

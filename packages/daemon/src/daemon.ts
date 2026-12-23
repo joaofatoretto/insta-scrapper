@@ -227,7 +227,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   });
   const ctx: MethodContext = {
     extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs,
-    likesHalt: { on: false }, audienceWeights,
+    likesHalt: { on: false }, connectionsHalt: { code: null }, connectionsUnread: { on: false }, audienceWeights,
+    audit: (input) => void audit.write(input),
     customerProfile: () => loadCustomerProfile(options.configDir),
     videoScript: {
       dir: videoScriptDir, library: libraryDir,

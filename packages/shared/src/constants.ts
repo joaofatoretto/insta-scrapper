@@ -178,9 +178,10 @@ export const NAVIGATE_MAX_PACING_MS = 20_000;
  * search_results = a página de resultados por palavra ou hashtag (/explore/search/keyword/?q=..., sessão 2.4);
  * profile_tagged = a aba de marcados do perfil (/<handle>/tagged/, sessão 4.4); post_comments = a lista de comentários de um post
  * aberto (/p/<shortcode>/, sessão 4.1): rola o contêiner da lista, não o documento; post_likers = o diálogo de quem curtiu o post aberto
- * (sessão 4.2, depois de likes_open).
+ * (sessão 4.2, depois de likes_open); profile_followers e profile_following = o diálogo de seguidores ou de seguindo do perfil aberto
+ * (sessão 4.3, depois de connections_open; classe connections_scroll: ver scrollClassOf).
  */
-export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'post_likers'] as const;
+export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'post_likers', 'profile_followers', 'profile_following'] as const;
 export type ScrollTarget = (typeof SCROLL_TARGETS)[number];
 /** Passos de rolagem num pedido scroll (cada um de SCROLL_STEP_MIN_PX a SCROLL_STEP_MAX_PX), padrão 1. */
 export const SCROLL_MAX_STEPS = 3;
@@ -213,6 +214,20 @@ export const LIKES_TARGET = 'likes_list';
 /** likes_open: prazo padrão e teto (escolha da aba, rolagem até o controle, pausas, o clique e a conferência do coração). */
 export const LIKES_DEFAULT_TIMEOUT_MS = 15_000;
 export const LIKES_MAX_TIMEOUT_MS = 30_000;
+
+// Seguidores e seguindo (sessão 4.3) ---------------------------------------------------------------------------------
+/** As duas listas de um perfil: quem o segue (followers) e quem ele segue (following). */
+export const CONNECTION_KINDS = ['followers', 'following'] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+/** O alvo do scroll e da auditoria de cada lista (nunca o handle). */
+export const CONNECTION_TARGETS = { followers: 'profile_followers', following: 'profile_following' } as const satisfies Record<ConnectionKind, ScrollTarget>;
+/** A classe do governador e da guarda local de uma rolagem: as listas de seguidores e seguindo nunca passam por list_scroll. */
+export function scrollClassOf(target: ScrollTarget): 'list_scroll' | 'connections_scroll' {
+  return target === CONNECTION_TARGETS.followers || target === CONNECTION_TARGETS.following ? 'connections_scroll' : 'list_scroll';
+}
+/** connections_open: prazo padrão e teto (escolha da aba, pausas, o clique e a espera pelo diálogo e pelo botão de seguir). */
+export const CONNECTIONS_DEFAULT_TIMEOUT_MS = 15_000;
+export const CONNECTIONS_MAX_TIMEOUT_MS = 30_000;
 
 // Digitação na caixa de busca (sessão 2.4) ----------------------------------------------------------------------------
 /** Texto máximo de uma busca digitada (caracteres, já sem os espaços das pontas). */

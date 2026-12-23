@@ -6,8 +6,8 @@ import {
 } from '../src/index';
 
 describe('classes de ação e tetos absolutos', () => {
-  it('as oito classes da arquitetura, cada uma com teto por hora e por dia (hora <= dia)', () => {
-    expect([...ACTION_CLASSES]).toEqual(['page_view', 'list_scroll', 'direct_call', 'follow', 'like', 'comment', 'dm_new', 'dm_reply']);
+  it('as nove classes da arquitetura, cada uma com teto por hora e por dia (hora <= dia)', () => {
+    expect([...ACTION_CLASSES]).toEqual(['page_view', 'list_scroll', 'connections_scroll', 'direct_call', 'follow', 'like', 'comment', 'dm_new', 'dm_reply']);
     for (const cls of ACTION_CLASSES) {
       expect(isActionClass(cls)).toBe(true);
       const cap = LOCAL_HARD_CAPS[cls];

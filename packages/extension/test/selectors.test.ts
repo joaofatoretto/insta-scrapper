@@ -12,7 +12,6 @@ import {
   findCommentSubmit,
   findOne,
   findPostLike,
-  findProfileCounter,
   findProfileFollowButton,
   findRequestButton,
   findRequestItems,
@@ -322,10 +321,6 @@ describe('perfil', () => {
   it('Enviar mensagem e Opções são os do cabeçalho', () => {
     expect(findOne(doc, 'profileMessage')?.id).toBe('msg');
     expect(clickTarget(findOne(doc, 'profileOptions') as Element, 'profileOptions').id).toBe('opcoes');
-  });
-  it('contadores: seguidores e seguindo não se confundem', () => {
-    expect(findProfileCounter(doc, 'followers')?.id).toBe('seguidores');
-    expect(findProfileCounter(doc, 'following')?.id).toBe('seguindo');
   });
   it('estados de seguir (hipóteses) pelo texto do botão', () => {
     expect(followState('Seguir')).toBe('follow');

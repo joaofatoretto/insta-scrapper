@@ -56,6 +56,15 @@ export function isBlockedPath(pathname: string): boolean {
 }
 
 /**
+ * O caminho é o da lista de seguidores ou de seguindo de um perfil (/<handle>/followers/...)? navigate nunca vai para lá: a lista só abre
+ * por connections_open, com a classe e os tetos dela (sessão 4.3).
+ */
+export function isConnectionsPath(pathname: string): boolean {
+  const [handle, list] = (normalizedPath(pathname) ?? '/').split('/').filter((s) => s !== '');
+  return handle !== undefined && (list === 'followers' || list === 'following') && !PROFILE_RESERVED_SEGMENTS.includes(handle);
+}
+
+/**
  * Algum valor da query aponta para um caminho bloqueado? Confere os parâmetros de redirecionamento (next, redirect, u,
  * url...) e qualquer valor que comece com / ou http, resolvidos contra o Instagram, inclusive aninhados (até um limite).
  */
@@ -81,7 +90,7 @@ function targetBlocked(target: string, depth: number): boolean {
   } catch {
     return false;
   }
-  return isBlockedPath(u.pathname) || queryPointsToBlocked(u.search, depth);
+  return isBlockedPath(u.pathname) || isConnectionsPath(u.pathname) || queryPointsToBlocked(u.search, depth);
 }
 
 /**
@@ -97,7 +106,7 @@ export function navigableUrl(raw: string): string | null {
     return null;
   }
   if (u.origin !== INSTAGRAM_ORIGIN || u.username !== '' || u.password !== '') return null;
-  if (isBlockedPath(u.pathname) || queryPointsToBlocked(u.search, 0)) return null;
+  if (isBlockedPath(u.pathname) || isConnectionsPath(u.pathname) || queryPointsToBlocked(u.search, 0)) return null;
   return u.href;
 }
 

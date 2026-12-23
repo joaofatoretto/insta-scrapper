@@ -29,6 +29,8 @@ interface Behavior {
   urlAfterMs?: number;
   /** O content script precisa deste tempo de pausa antes de agir: com prazo menor, responde TIMEOUT sem agir. */
   needsMs?: number;
+  /** O que o content script diz em listOpen (uma lista de seguidores ou de seguindo aberta). */
+  listOpen?: unknown;
 }
 
 class FakeNav implements BrowserApi {
@@ -53,7 +55,7 @@ class FakeNav implements BrowserApi {
     this.sent.push(message);
     if (!this.pageId) throw new Error('Receiving end does not exist.');
     const m = message as { type: string; url?: string; mode?: string };
-    if (m.type === CONTENT_STATUS) return { loggedIn: true, visibility: 'visible' };
+    if (m.type === CONTENT_STATUS) return { loggedIn: true, visibility: 'visible', ...(this.b.listOpen !== undefined ? { listOpen: this.b.listOpen } : {}) };
     if (m.type === NET_LIST) return { pageId: this.pageId, entries: [], nextSeq: this.lastSeq, truncated: false, missed: 0 };
     if (m.type === NAV_GO) {
       const url = m.url!;
@@ -280,5 +282,33 @@ describe('navigate com a guarda local (rede de segurança)', () => {
     const out = await p;
     expect(out).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
     expect(seen).toEqual(['CHALLENGE_URL/url']);
+  });
+});
+
+describe('navigate com uma lista de seguidores ou de seguindo aberta (sessão 4.3)', () => {
+  const PROFILE = IG + '/conta_exemplo/';
+
+  it('para o mesmo perfil: sempre location, nunca already nem clique', async () => {
+    const b = new FakeNav({ listOpen: true });
+    b.tab.url = PROFILE;
+    expect(await navigateTab(b, { url: PROFILE }, fast)).toMatchObject({ ok: true, result: { method: 'location', pageId: PAGE_B } });
+    expect(navTypes(b)).toEqual([{ type: NAV_GO, url: PROFILE, budgetMs: expect.any(Number), mode: 'location' }]);
+  });
+
+  it('para outra página, mesmo havendo link (as linhas da lista são links): location', async () => {
+    const b = new FakeNav({ listOpen: true, hasLink: true });
+    b.tab.url = PROFILE;
+    const url = IG + '/pessoa_1/';
+    expect(await navigateTab(b, { url }, fast)).toMatchObject({ ok: true, result: { method: 'location' } });
+    expect(navTypes(b)).toEqual([{ type: NAV_GO, url, budgetMs: expect.any(Number), mode: 'location' }]);
+  });
+
+  it('sem a lista (ou listOpen fora do formato): already no mesmo perfil', async () => {
+    for (const listOpen of [undefined, false, 'sim', 1]) {
+      const b = new FakeNav({ listOpen });
+      b.tab.url = PROFILE;
+      expect(await navigateTab(b, { url: PROFILE }, fast)).toMatchObject({ ok: true, result: { method: 'already' } });
+      expect(navTypes(b)).toEqual([]);
+    }
   });
 });

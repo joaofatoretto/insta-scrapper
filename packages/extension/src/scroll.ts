@@ -2,12 +2,12 @@
 // segurança, uma rolagem por vez por aba, conta um list_scroll na guarda local e pede ao content script os passos de roda
 // com o prazo restante. Nunca loga a URL: só passos e pixels.
 import {
-  ErrorCode, PAGE_ID_PATTERN, LIKES_DEFAULT_TIMEOUT_MS, REPLIES_DEFAULT_TIMEOUT_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_STEPS, detectBlockInUrl, pageRouteOf,
-  likesOpenParamsSchema, repliesOpenParamsSchema, scrollParamsSchema,
+  ErrorCode, PAGE_ID_PATTERN, CONNECTIONS_DEFAULT_TIMEOUT_MS, LIKES_DEFAULT_TIMEOUT_MS, REPLIES_DEFAULT_TIMEOUT_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_STEPS, detectBlockInUrl, pageRouteOf,
+  connectionsOpenParamsSchema, likesOpenParamsSchema, repliesOpenParamsSchema, scrollClassOf, scrollParamsSchema,
 } from '@insta/shared';
-import type { BlockCode, BlockSource, LikesOpenResult, RepliesOpenResult, ScrollResult, ScrollTarget } from '@insta/shared';
+import type { ActionClass, BlockCode, BlockSource, ConnectionsOpenResult, LikesOpenResult, RepliesOpenResult, ScrollResult, ScrollTarget } from '@insta/shared';
 import type { LocalGuard } from './local-guard';
-import { LIKES_GO, REPLIES_GO, SCROLL_GO } from './messages';
+import { CONNECTIONS_GO, LIKES_GO, REPLIES_GO, SCROLL_GO } from './messages';
 import { openPostOf } from './selectors';
 import { IG_STATUS_BUDGET_MS, frontmost, selectIgTab, withTimeout } from './tabs';
 import type { BrowserApi } from './tabs';
@@ -57,7 +57,7 @@ export function parseScrollAnswer(raw: unknown): PageAnswer | null {
  * A aba está na lista que o alvo rola: profile_grid = a grade do perfil (/<handle>/, sem aba depois do handle);
  * profile_reels = a aba Reels (/<handle>/reels/); search_results = a página de resultados por palavra ou hashtag
  * (/explore/search/keyword/, com qualquer query); profile_tagged = a aba de marcados (/<handle>/tagged/); post_comments e post_likers =
- * um post aberto (/p/<shortcode>/). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
+ * um post aberto (/p/<shortcode>/); profile_followers e profile_following = o perfil (/<handle>/), com o diálogo da lista aberto por cima. Outra página (um post aberto, outra aba do perfil, outra rota) = false.
  */
 export function onScrollTarget(url: string | undefined, target: ScrollTarget): boolean {
   if (url === undefined) return false;
@@ -73,11 +73,20 @@ export function onScrollTarget(url: string | undefined, target: ScrollTarget): b
   if (target === 'search_results') return segs.length === 3 && segs[1] === 'search' && segs[2] === 'keyword';
   if (onPost) return segs.length === 2 && segs[0] === 'p';
   if (target === 'profile_grid') return segs.length === 1;
+  // O diálogo de seguidores ou de seguindo abre sem mudar a URL do perfil.
+  if (target === 'profile_followers' || target === 'profile_following') return segs.length === 1;
   return segs.length === 2 && segs[1] === (target === 'profile_tagged' ? 'tagged' : 'reels');
 }
 
+/** A lista que cada alvo rola no lugar do documento. */
+const LIST_OF: Partial<Record<ScrollTarget, 'comments' | 'likers' | 'followers' | 'following'>> = {
+  post_comments: 'comments', post_likers: 'likers', profile_followers: 'followers', profile_following: 'following',
+};
+
 /** Um gesto numa lista da aba (rolar, abrir respostas): o que muda entre os métodos. */
 interface ListGesture<A> {
+  /** A classe que a guarda local conta. */
+  cls: Extract<ActionClass, 'list_scroll' | 'connections_scroll'>;
   timeoutMs: number;
   /** A aba está na página em que o gesto vale. */
   onPage(url: string | undefined): boolean;
@@ -91,7 +100,7 @@ interface ListGesture<A> {
 }
 
 /**
- * Escolhe a aba, recusa num desafio, deslogada ou noutra página, conta um list_scroll na guarda local, manda o pedido ao content
+ * Escolhe a aba, recusa num desafio, deslogada ou noutra página, conta o gesto na guarda local, manda o pedido ao content
  * script e confere o desafio de novo. Um gesto por vez por aba.
  */
 async function listGesture<A extends { visible: boolean }>(
@@ -119,7 +128,7 @@ async function listGesture<A extends { visible: boolean }>(
     if (opts.guard) {
       let d;
       try {
-        d = await opts.guard.acquire('list_scroll');
+        d = await opts.guard.acquire(g.cls);
       } catch {
         return fail(ErrorCode.INTERNAL, 'A guarda local da extensão não respondeu; nada foi feito.');
       }
@@ -164,15 +173,17 @@ async function listGesture<A extends { visible: boolean }>(
 /** scroll { target, steps?, timeoutMs? } -> { pageId, moved, atBottom, visible, steps, ms }. */
 export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<ScrollOutcome> {
   const p = scrollParamsSchema.safeParse(params ?? {});
-  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results, profile_tagged, post_comments ou post_likers, steps 1 a 3).');
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results, profile_tagged, post_comments, post_likers, profile_followers ou profile_following, steps 1 a 3).');
   const { target, steps } = p.data;
+  const list = LIST_OF[target];
   const r = await listGesture(api, {
+    cls: scrollClassOf(target),
     timeoutMs: p.data.timeoutMs ?? SCROLL_DEFAULT_TIMEOUT_MS,
     onPage: (url) => onScrollTarget(url, target),
     wrongPage: 'A aba do Instagram não está na lista pedida (' + target + '); nada foi rolado.',
     timeout: 'A rolagem não coube no prazo.',
-    message: (budgetMs) => ({ type: SCROLL_GO, steps: steps ?? 1, budgetMs, ...(target === 'post_comments' ? { list: 'comments' } : target === 'post_likers' ? { list: 'likers' } : {}) }),
-    refusals: { NO_LIST: { code: ErrorCode.WRONG_PAGE, message: 'O post aberto não mostra a lista pedida (' + target + '); nada foi rolado.' } },
+    message: (budgetMs) => ({ type: SCROLL_GO, steps: steps ?? 1, budgetMs, ...(list !== undefined ? { list } : {}) }),
+    refusals: { NO_LIST: { code: ErrorCode.WRONG_PAGE, message: 'A página aberta não mostra a lista pedida (' + target + '); nada foi rolado.' } },
     parse: parseScrollAnswer,
   }, opts);
   if (!r.ok) return r;
@@ -201,6 +212,7 @@ export async function repliesTab(api: BrowserApi, params: unknown, opts: ScrollT
   const { shortcode, commentId } = p.data;
   const wrongPage = 'A aba do Instagram não está no post pedido; nada foi clicado.';
   const r = await listGesture(api, {
+    cls: 'list_scroll',
     timeoutMs: p.data.timeoutMs ?? REPLIES_DEFAULT_TIMEOUT_MS,
     onPage: (url) => url !== undefined && onScrollTarget(url, 'post_comments') && openPostOf(new URL(url).pathname) === shortcode,
     wrongPage,
@@ -229,6 +241,7 @@ export async function likesTab(api: BrowserApi, params: unknown, opts: ScrollTab
   const { shortcode } = p.data;
   const wrongPage = 'A aba do Instagram não está no post pedido; nada foi clicado.';
   const r = await listGesture(api, {
+    cls: 'list_scroll',
     timeoutMs: p.data.timeoutMs ?? LIKES_DEFAULT_TIMEOUT_MS,
     onPage: (url) => url !== undefined && onScrollTarget(url, 'post_comments') && openPostOf(new URL(url).pathname) === shortcode,
     wrongPage,
@@ -243,5 +256,37 @@ export async function likesTab(api: BrowserApi, params: unknown, opts: ScrollTab
   }, opts);
   if (!r.ok) return r;
   api.log?.('likes_open: lista aberta');
+  return { ok: true, result: { pageId: r.answer.pageId, visible: r.visible, ms: r.ms } };
+}
+
+export type ConnectionsOutcome = { ok: true; result: ConnectionsOpenResult } | ScrollFailure;
+
+/**
+ * connections_open { handle, list, count, timeoutMs? } -> { pageId, visible, ms } (sessão 4.3): abre a lista de seguidores ou de seguindo do
+ * perfil aberto na aba. Conta um connections_scroll, a classe própria destas listas.
+ */
+export async function connectionsTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<ConnectionsOutcome> {
+  const p = connectionsOpenParamsSchema.safeParse(params ?? {});
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (handle, list followers ou following, count).');
+  const { handle, list, count } = p.data;
+  const wrongPage = 'A aba do Instagram não está no perfil pedido; nada foi clicado.';
+  const halted = 'Nada mais foi clicado: confira a aba.';
+  const r = await listGesture(api, {
+    cls: 'connections_scroll',
+    timeoutMs: p.data.timeoutMs ?? CONNECTIONS_DEFAULT_TIMEOUT_MS,
+    onPage: (url) => url !== undefined && onScrollTarget(url, 'profile_grid') && new URL(url).pathname.toLowerCase().replaceAll('/', '') === handle,
+    wrongPage,
+    timeout: 'A lista não abriu no prazo.',
+    message: (budgetMs) => ({ type: CONNECTIONS_GO, handle, list, count, budgetMs }),
+    refusals: {
+      WRONG_PAGE: { code: ErrorCode.WRONG_PAGE, message: wrongPage },
+      NO_LIST: { code: ErrorCode.NO_LIST, message: 'O perfil não mostra, na forma conhecida, o contador que abre a lista; nada foi clicado.' },
+      FOLLOW_CHANGED: { code: ErrorCode.FOLLOW_CHANGED, message: 'O botão de seguir do perfil mudou de estado depois do clique. ' + halted },
+      UNEXPECTED_DIALOG: { code: ErrorCode.UNEXPECTED_DIALOG, message: 'O clique abriu um diálogo que não é a lista pedida. ' + halted },
+    },
+    parse: parseRepliesAnswer,
+  }, opts);
+  if (!r.ok) return r;
+  api.log?.('connections_open: lista aberta');
   return { ok: true, result: { pageId: r.answer.pageId, visible: r.visible, ms: r.ms } };
 }

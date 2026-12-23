@@ -137,7 +137,7 @@ describe('métodos', () => {
   });
   it('scroll: alvo é o tipo de lista (nunca URL), 1 a 3 passos, prazo até 30 s; resultado com pageId e números', () => {
     expect(Method.scroll).toBe('scroll');
-    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'post_likers']);
+    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'post_likers', 'profile_followers', 'profile_following']);
     expect(scrollParamsSchema.parse({ target: 'post_comments' })).toEqual({ target: 'post_comments' });
     expect(scrollParamsSchema.parse({ target: 'search_results' })).toEqual({ target: 'search_results' });
     expect(scrollParamsSchema.parse({ target: 'profile_grid' })).toEqual({ target: 'profile_grid' });

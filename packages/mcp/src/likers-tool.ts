@@ -4,11 +4,10 @@
 import {
   COMPACT, ErrorCode, LIKERS_CACHE_MAX_AGE_MS, LIKERS_DEFAULT_LIMIT, LIKERS_MAX_LIMIT, LIKERS_UNTRUSTED_NOTICE, Method, likersListResultSchema, postShortcodeFromInput,
 } from '@insta/shared';
-import type { Liker, LikersListResult, PostLikes } from '@insta/shared';
+import type { LikersListResult, PostLikes } from '@insta/shared';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { DaemonClient } from './client';
-import { cutText } from './compact';
-import { answer, badRequest, checkPaging, commonHints, guard, isInt, run } from './discover-tools';
+import { answer, badRequest, checkPaging, commonHints, guard, isInt, personOut, run } from './discover-tools';
 import type { CommonArgs } from './discover-tools';
 import { HINTS } from './tools';
 
@@ -17,21 +16,6 @@ const MAX_OFFSET = 1_000_000;
 export interface GetLikersArgs extends Omit<CommonArgs, 'handle'> {
   url: string;
   limit?: number | undefined;
-}
-
-function likerOut(p: Liker): { o: Record<string, unknown>; cut: number } {
-  let cut = 0;
-  const text = (s: string | null) => {
-    if (s === null) return null;
-    const c = cutText(s);
-    if (c.cut) cut++;
-    return c.text;
-  };
-  const o: Record<string, unknown> = { username: text(p.username), fullName: text(p.fullName) };
-  if (p.isVerified === true) o.isVerified = true;
-  if (p.isPrivate !== null) o.isPrivate = p.isPrivate;
-  if (p.followers !== null) o.followers = p.followers;
-  return { o, cut };
 }
 
 function likersHints(l: PostLikes | null, limit: number): string[] {
@@ -72,6 +56,6 @@ export function getLikersHandler(client: DaemonClient, args: GetLikersArgs): Pro
       counts: { shown: l?.shown ?? null, collected: l?.collected ?? 0, truncated: l?.truncated ?? null, byCreator: l?.byCreator ?? 0 },
       hiddenByCreator: l?.hidden ?? null,
     };
-    return answer(r, head, 'likers', r.list.likers.map(likerOut), c.offset, LIKERS_UNTRUSTED_NOTICE, [...commonHints(r, 'get_likers', 'post'), ...likersHints(l, limit)]);
+    return answer(r, head, 'likers', r.list.likers.map(personOut), c.offset, LIKERS_UNTRUSTED_NOTICE, [...commonHints(r, 'get_likers', 'post'), ...likersHints(l, limit)]);
   });
 }

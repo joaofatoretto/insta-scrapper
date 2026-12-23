@@ -39,6 +39,8 @@ export const AUDIT_EVENTS = [
   'job_cancelled',
   'job_done',
   'job_failed',
+  /** Uma resposta de uma lista de seguidores ou de seguindo chegou (sessão 4.3): people = quantas pessoas ela traz (o teto do dia soma isto). */
+  'people_read',
 ] as const;
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];
 
@@ -69,6 +71,7 @@ export const auditRecordSchema = z
     waitedMs: z.number().int().nonnegative().optional(),
     retryAt: z.number().int().nonnegative().nullable().optional(),
     closesAt: z.number().int().nonnegative().optional(),
+    people: z.number().int().nonnegative().optional(),
   })
   .strict();
 export type AuditRecord = z.infer<typeof auditRecordSchema>;
@@ -87,6 +90,7 @@ export interface AuditInput {
   waitedMs?: number;
   retryAt?: number | null;
   closesAt?: number;
+  people?: number;
 }
 
 /** Alvo gravável (id numérico ou tipo de página) ou null. */
@@ -168,6 +172,7 @@ export class AuditLog {
       if (input.waitedMs !== undefined) rec.waitedMs = input.waitedMs;
       if (input.retryAt !== undefined) rec.retryAt = input.retryAt;
       if (input.closesAt !== undefined) rec.closesAt = input.closesAt;
+      if (input.people !== undefined) rec.people = input.people;
       const parsed = auditRecordSchema.safeParse(rec);
       if (!parsed.success) {
         this.#log('auditoria: linha fora do formato descartada (' + input.event + ')');

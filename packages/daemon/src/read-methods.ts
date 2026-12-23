@@ -4,16 +4,18 @@
 import {
   COMPACT, ErrorCode, Method, downloadListParamsSchema, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
   normalizeSearchQuery, postGetParamsSchema, postsListParamsSchema, profileGetParamsSchema, rpcErr, rpcOk, searchGetParamsSchema, searchListParamsSchema,
-  commentsListParamsSchema, likersListParamsSchema, similarListParamsSchema,
+  commentsListParamsSchema, connectionsListParamsSchema, likersListParamsSchema, similarListParamsSchema,
 } from '@insta/shared';
 import type {
-  CommentItem, Commenter, CommentsListResult, DownloadListResult, Liker, LikersListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
+  CommentItem, Commenter, CommentsListResult, Connection, ConnectionsListResult, DownloadListResult, Liker, LikersListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
   SearchView, SimilarAccount, SimilarListResult,
 } from '@insta/shared';
 import type { PostRow, SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
 import { AUDIENCE, audienceReadOf, audienceWithLikes } from './jobs/audience';
 import { COMMENTS, commentsReadOf } from './jobs/comments';
+import { connectionsReadOf, isConnectionKind } from './jobs/connections';
+import { connectionsBudget } from './people/connections-budget';
 import { DOWNLOAD, downloadEntries } from './jobs/download';
 import { LIKERS, likersReadOf, likesOf } from './jobs/likers';
 import { POSTS, resultMarks } from './jobs/posts';
@@ -381,6 +383,33 @@ const likersList: MethodHandler = (params, ctx) => {
   return rpcOk(result);
 };
 
+// Seguidores e seguindo (sessão 4.3) --------------------------------------------------------------------------------------
+
+/**
+ * connections_list: as pessoas do resultado de um job 'followers' ou 'following', na ordem do Instagram, com o que o perfil mostra, por que a
+ * leitura parou (do cursor) e o teto de pessoas do dia. Só o banco: nunca toca no Instagram. Job de outro tipo = BAD_REQUEST.
+ */
+const connectionsList: MethodHandler = (params, ctx) => {
+  const p = parseParams(connectionsListParamsSchema, params);
+  if (!p.ok) return p.error;
+  const job = ctx.store.getJob(p.data.jobId);
+  if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
+  if (!isConnectionKind(job.type)) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo followers nem following.');
+  const people: Connection[] = ctx.store.jobConnections(job.id, job.type, { offset: p.data.offset ?? 0, limit: p.data.limit ?? COMPACT.defaultLimit }).map((r) => ({
+    id: r.id, username: r.username, fullName: r.full_name, isVerified: b(r.is_verified), isPrivate: b(r.is_private), followers: n(r.follower_count),
+  }));
+  const result: ConnectionsListResult = {
+    job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
+    ageMs: job.finishedAt === null ? null : Math.max(0, ctx.store.now() - job.finishedAt),
+    list: job.type,
+    read: connectionsReadOf(job.cursor),
+    budget: connectionsBudget(ctx.store, ctx.governor.config),
+    total: ctx.store.jobConnectionTotal(job.id),
+    people,
+  };
+  return rpcOk(result);
+};
+
 // Download de mídia (sessão 3.1) ---------------------------------------------------------------------------------------
 
 /**
@@ -417,5 +446,6 @@ export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
     .register(Method.similar_list, similarList)
     .register(Method.comments_list, commentsList)
     .register(Method.likers_list, likersList)
+    .register(Method.connections_list, connectionsList)
     .register(Method.download_list, downloadList);
 }

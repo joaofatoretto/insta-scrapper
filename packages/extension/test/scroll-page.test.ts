@@ -6,12 +6,13 @@ import { SCROLL_MAX_TIMEOUT_MS, SCROLL_STEP_MAX_PX, SCROLL_STEP_MIN_PX } from '@
 import { PAUSE_AFTER_SCROLL_STEPS, PAUSE_BETWEEN_SCROLL_STEPS } from '../src/pause';
 import type { DelaySpec } from '../src/pause';
 import {
-  SCROLL_BOTTOM_MARGIN_PX, SCROLL_MIN_STEP_ROOM_MS, SCROLL_REPLY_RESERVE_MS, atBottom, createScroller, domCommentsPage, domLikersPage, domScrollPage,
+  SCROLL_BOTTOM_MARGIN_PX, SCROLL_MIN_STEP_ROOM_MS, SCROLL_REPLY_RESERVE_MS, atBottom, createScroller, domCommentsPage, domConnectionsListPage, domLikersPage, domScrollPage,
   parseScrollRequest, performScroll, scrollerOf, stepPx,
 } from '../src/scroll-page';
 import type { ScrollPage } from '../src/scroll-page';
 import { C1, C2, postPage } from './comments-dom';
 import { likersDialog, likesPage } from './likes-dom';
+import { connectionsDialog, profilePage, unfollowDialog } from './connections-dom';
 
 interface FakeOpts {
   docHeight?: number;
@@ -340,5 +341,50 @@ describe('a lista de comentários de um post (sessão 4.1)', () => {
     expect(atBottom(domLikersPage(win)!)).toBe(true);
     expect(domLikersPage(post(likesPage()).win)).toBeNull();
     expect(domLikersPage(post('<div role="dialog"><h2>Seguidores</h2></div>').win)).toBeNull();
+  });
+
+  it('as listas de seguidores e seguindo (sessão 4.3): rolam o contêiner do diálogo delas, sem nenhum clique', () => {
+    for (const [list, title] of [['followers', 'Seguidores'], ['following', 'Seguindo']] as const) {
+      const { win, byId } = post(profilePage() + connectionsDialog(title));
+      const el = byId('linhas');
+      el.setAttribute('style', 'overflow-y: auto');
+      sized(el, 6_000, 600);
+      const calls: unknown[] = [];
+      for (const id of ['linhas', 'dialogo']) Object.assign(byId(id), { scrollBy: (o: unknown) => void calls.push([id, o]) });
+      win.scrollBy = (() => void calls.push('janela')) as typeof win.scrollBy;
+      const events: string[] = [];
+      for (const t of ['click', 'mousedown', 'pointerdown', 'keydown']) win.document.addEventListener(t, () => events.push(t), true);
+      const page = domConnectionsListPage(win, list)!;
+      expect([page.viewportHeight(), page.documentHeight()]).toEqual([600, 6_000]);
+      page.scrollBy(820);
+      expect(calls).toEqual([['linhas', { top: 820, left: 0, behavior: 'smooth' }]]);
+      expect(events).toEqual([]);
+    }
+  });
+
+  it('domConnectionsListPage: o diálogo da outra lista, outro diálogo, dois ou nenhum, null', () => {
+    const none = (html: string, list: 'followers' | 'following') => expect(domConnectionsListPage(post(profilePage() + html).win, list), list + ' ' + html.slice(0, 60)).toBeNull();
+    none('', 'followers');
+    none('', 'following');
+    none(connectionsDialog('Seguindo'), 'followers');
+    none(connectionsDialog('Seguidores'), 'following');
+    none(unfollowDialog, 'followers');
+    none(likersDialog(), 'following');
+    none(connectionsDialog() + unfollowDialog, 'followers');
+  });
+
+  it('createScroller e parseScrollRequest: followers e following rolam a lista deles; sem ela, NO_LIST', async () => {
+    for (const list of ['followers', 'following'] as const) {
+      const doc = fakePage();
+      const dialog = fakePage();
+      const scroll = createScroller(doc.page, { [list]: () => dialog.page });
+      expect(await scroll({ steps: 1, budgetMs: 5_000, list })).toMatchObject({ steps: 1 });
+      expect(dialog.scrolls()).toHaveLength(1);
+      expect(doc.scrolls()).toEqual([]);
+      const without = createScroller(doc.page, { [list]: () => null });
+      expect(await without({ steps: 1, budgetMs: 5_000, list })).toEqual({ error: 'NO_LIST' });
+      expect(doc.scrolls()).toEqual([]);
+      expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, list })).toEqual({ steps: 1, budgetMs: 9_000, list });
+    }
   });
 });

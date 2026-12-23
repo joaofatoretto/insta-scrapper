@@ -5,7 +5,8 @@
 import { SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_STEP_MAX_PX, SCROLL_STEP_MIN_PX } from '@insta/shared/constants';
 import { PAUSE_AFTER_SCROLL_STEPS, PAUSE_BETWEEN_SCROLL_STEPS, randomDelay, sleep } from './pause';
 import type { DelaySpec } from './pause';
-import { COMMENT_LINK, findLikersDialog } from './selectors';
+import { COMMENT_LINK, findConnectionsDialog, findLikersDialog } from './selectors';
+import type { ElementLike } from './selectors';
 
 export interface ScrollPage {
   /** Posição vertical do documento (window.scrollY). */
@@ -54,7 +55,7 @@ export interface ScrollRefusal {
   error: 'TIMEOUT' | 'BUSY' | 'NO_LIST';
 }
 
-export const SCROLL_LISTS = ['comments', 'likers'] as const;
+export const SCROLL_LISTS = ['comments', 'likers', 'followers', 'following'] as const;
 export type ScrollListName = (typeof SCROLL_LISTS)[number];
 
 export interface ScrollOptions {
@@ -62,7 +63,9 @@ export interface ScrollOptions {
   steps: number;
   /** Prazo (ms a partir de agora): as pausas encolhem para caber; sem espaço para o primeiro passo = TIMEOUT sem rolar. */
   budgetMs: number;
-  /** Rola uma lista do post aberto em vez do documento: os comentários (sessão 4.1) ou o diálogo de quem curtiu (sessão 4.2). */
+  /**
+   * Rola uma lista do post aberto em vez do documento: os comentários (sessão 4.1) ou o diálogo de quem curtiu (sessão 4.2),
+   * ou o diálogo de seguidores ou de seguindo do perfil aberto (sessão 4.3). */
   list?: ScrollListName;
 }
 
@@ -182,7 +185,16 @@ export function domCommentsPage(win: Window & typeof globalThis): ScrollPage | n
  * inteira, o próprio diálogo (não anda, já no fim). null = o diálogo não está aberto. Só rola: nada nele é clicado.
  */
 export function domLikersPage(win: Window & typeof globalThis): ScrollPage | null {
-  const dialog = findLikersDialog(win.document) as Element | null;
+  return dialogPage(win, findLikersDialog(win.document));
+}
+
+/** ScrollPage sobre o diálogo de seguidores ou de seguindo (sessão 4.3), como domLikersPage. */
+export function domConnectionsListPage(win: Window & typeof globalThis, list: 'followers' | 'following'): ScrollPage | null {
+  return dialogPage(win, findConnectionsDialog(win.document, list));
+}
+
+function dialogPage(win: Window & typeof globalThis, found: ElementLike | null): ScrollPage | null {
+  const dialog = found as Element | null;
   if (dialog === null) return null;
   return elementScrollPage(win, [dialog, ...Array.from(dialog.querySelectorAll('div'))].find((d) => scrolls(win, d)) ?? dialog);
 }

@@ -45,7 +45,7 @@ export function jobHint(job: JobView): string | undefined {
         'interrompido não foi gravado), ou cancele com cancel_job.';
     }
     const code = job.pauseReason ?? job.errorCode ?? '';
-    return (HINTS[code] ? HINTS[code] + ' ' : '') + 'Depois, retome com resume_job (continua de onde parou).';
+    return (HINTS[code] ? HINTS[code] + ' ' : '') + (typeof job.retryAt === 'number' ? 'A partir de ' + iso(job.retryAt) : 'Depois') + ', retome com resume_job (continua de onde parou).';
   }
   if (job.status === 'waiting') {
     return 'Esperando o governador de ritmo (' + (job.errorCode ?? 'limite') + ') até ' + iso(job.retryAt ?? null) + ': volta sozinho, não precisa fazer nada.';

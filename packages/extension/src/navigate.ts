@@ -96,7 +96,9 @@ export async function navigateTab(api: BrowserApi, params: unknown, opts: Naviga
       }
       if (!d.ok) return fail(d.code === 'BLOCKED' ? ErrorCode.BLOCKED : ErrorCode.LOCAL_CAP, d.message, d.retryAt);
     }
-    return await navigateIn(api, tabId, sel.tab.tab.url, navigableUrl(p.data.url)!, p.data.load === true, start, start + timeoutMs, opts);
+    return await navigateIn(api, tabId, sel.tab.tab.url, navigableUrl(p.data.url)!,
+      // Com uma lista de seguidores ou de seguindo aberta, nunca clica num link (as linhas dela são links) nem fica onde está.
+      p.data.load === true || sel.status.listOpen === true, start, start + timeoutMs, opts);
   } finally {
     busyTabs.delete(tabId);
   }

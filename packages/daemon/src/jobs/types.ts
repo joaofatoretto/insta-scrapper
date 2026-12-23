@@ -41,7 +41,7 @@ export interface JobRecord {
   pauseReason: PauseReason | null;
   /** Código conhecido (ErrorCode ou BlockCode); nunca uma mensagem. */
   errorCode: string | null;
-  /** waiting: quando o runner volta (epoch ms). */
+  /** waiting: quando o runner volta (epoch ms); paused: a partir de quando dá para retomar, se a recusa disse. */
   retryAt: number | null;
   /** <dataDir>/jobs/<id>.jsonl, uma linha por item (ids e campos normalizados). */
   resultPath: string | null;
@@ -65,7 +65,7 @@ export type JobItem =
   | { kind: 'edge'; edge: { kind: EdgeKind; srcId: string; dstId: string; position?: number } };
 
 /**
- * liked e commented: usuário → post; follows: usuário → usuário; suggested (sessão 4.4): perfil → conta que o Instagram sugere a
+ * liked e commented: usuário → post; follows: usuário → usuário (quem segue → quem é seguido); suggested (sessão 4.4): perfil → conta que o Instagram sugere a
  * partir dele (position = o lugar na lista, a partir de 1); tagged (sessão 4.4): usuário → post em que foi marcado.
  */
 export const EDGE_KINDS = ['liked', 'commented', 'follows', 'suggested', 'tagged'] as const;
@@ -133,7 +133,7 @@ export interface ProfileLookup {
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
 export const JOB_RPC_METHODS: readonly string[] = [
-  'navigate', 'scroll', 'replies_open', 'likes_open', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
+  'navigate', 'scroll', 'replies_open', 'likes_open', 'connections_open', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
   // Chamada direta (sessão 2.6): o método do daemon pergunta direct_status sozinho antes de pedir a licença.
   'direct_call',
   // Da caixa à página de resultados (sessão 2.7): o job 'search' de hashtag e palavra.

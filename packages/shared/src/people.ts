@@ -185,7 +185,7 @@ export const PEOPLE_DEFAULT_FIELDS: readonly PeopleField[] = ['fullName', 'follo
 
 const terms = z.union([z.string().max(200), z.array(z.string().max(200)).max(100)]).optional();
 const sourceInputs = {
-  job_id: z.string().max(64).optional().describe('A lista é o resultado deste job: quem comentou (get_comments, engaged_audience), quem curtiu (get_likers) ou as contas de similar_accounts.'),
+  job_id: z.string().max(64).optional().describe('A lista é o resultado deste job: quem comentou (get_comments, engaged_audience), quem curtiu (get_likers), quem segue ou é seguido (get_followers, get_following) ou as contas de similar_accounts.'),
   handles: z
     .union([z.string().max(2_048), z.array(z.string().max(2_048)).max(500)])
     .optional()

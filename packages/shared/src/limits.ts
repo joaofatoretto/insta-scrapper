@@ -63,6 +63,13 @@ export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLim
     burst: { stopChance: 0.15, stop: pause(2.5 * S, 1.2 * S, 8 * S) },
     longPause: { probability: 0.01, spec: pause(20 * S, 8 * S, 60 * S) },
   },
+  // Seguidores e seguindo (sessão 4.3): 500 pessoas por dia são umas 42 páginas de 12; a folga é para abrir a lista e para rolar de novo
+  // o começo dela numa retomada. Ritmo de quem lê a lista: intervalo médio de uns 5 s, contra 1 s do list_scroll.
+  connections_scroll: {
+    perHour: 30, perDay: 60, pause: pause(3 * S, 1.5 * S, 10 * S),
+    burst: { stopChance: 0.25, stop: pause(8 * S, 4 * S, 30 * S) },
+    longPause: { probability: 0.03, spec: pause(40 * S, 15 * S, 2 * MIN) },
+  },
   direct_call: { perHour: 0, perDay: 0, pause: pause(15 * S, 6 * S, 60 * S) },
   follow: { perHour: 8, perDay: 40, ramp: { initial: 10, stepPerDay: 2 }, pause: pause(20 * S, 8 * S, 90 * S) },
   like: { perHour: 15, perDay: 100, ramp: { initial: 20, stepPerDay: 5 }, pause: pause(20 * S, 8 * S, 90 * S) },
@@ -107,6 +114,7 @@ export const BREAKER_DEFAULTS: Readonly<{ baseHours: number; stepHours: number; 
 export const LOCAL_HARD_CAPS: Readonly<Record<Classes, Readonly<HardCap>>> = {
   page_view: { perHour: 900, perDay: 9_000 },
   list_scroll: { perHour: 3_000, perDay: 30_000 },
+  connections_scroll: { perHour: 60, perDay: 120 },
   direct_call: { perHour: 40, perDay: 200 },
   follow: { perHour: 16, perDay: 80 },
   like: { perHour: 30, perDay: 200 },
@@ -164,3 +172,17 @@ export const LIKERS_MAX_SCROLLS = 10;
  */
 export const ENRICH_PER_DAY = 300;
 export const ENRICH_MAX_PEOPLE = 1_000;
+
+/**
+ * Seguidores e seguindo (get_followers e get_following, sessão 4.3), decisão do usuário: pessoas por job e pessoas em 24 h, as duas listas
+ * juntas. CONNECTIONS_PER_DAY conta as linhas que o Instagram entregou, repetidas também (rolar o começo de novo numa retomada conta), e
+ * é um limite a mais: cada gesto ainda pede a licença connections_scroll. Por usuário: config.json, governor.connectionsPerDay, até
+ * CONNECTIONS_HARD_PER_DAY. CONNECTIONS_PAGE: pessoas por página (12, visto). CONNECTIONS_FIRST_PAGE:
+ * o que a abertura da lista pode trazer (a de um perfil limitado vem inteira numa resposta só, de 45 e 49, visto). Um gesto só sai se o
+ * que ele pode trazer ainda cabe no teto.
+ */
+export const CONNECTIONS_MAX_LIMIT = 200;
+export const CONNECTIONS_PER_DAY = 500;
+export const CONNECTIONS_HARD_PER_DAY = 1_000;
+export const CONNECTIONS_PAGE = 12;
+export const CONNECTIONS_FIRST_PAGE = 50;

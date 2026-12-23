@@ -10,8 +10,8 @@
 //  - aqui só se ACHA o elemento: clicar, digitar e esperar são das sessões de ação, e passam pelo governador.
 
 import { detectBlockInPath } from '@insta/shared/block';
-import { IG_HANDLE_PATTERN, SEARCH_TARGET_ROLES } from '@insta/shared/constants';
-import type { SearchLinkClass, SearchOpenAt, SearchTargetRole } from '@insta/shared/constants';
+import { CONNECTION_KINDS, IG_HANDLE_PATTERN, SEARCH_TARGET_ROLES } from '@insta/shared/constants';
+import type { ConnectionKind, SearchLinkClass, SearchOpenAt, SearchTargetRole } from '@insta/shared/constants';
 import { pageRouteOf } from '@insta/shared/navigation';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -106,11 +106,14 @@ export const LABELS = {
   requestAccept: L(['Accept'], ['Aceitar', 'Permitir', 'Allow']),
   // perfil
   follow: L(['Seguir'], ['Follow']),
-  following: L([], ['Seguindo', 'Following']),
+  following: L(['Seguindo'], ['Following']),
   requested: L([], ['Solicitado', 'Requested']),
   followBack: L([], ['Seguir de volta', 'Follow back']),
   profileMessage: L(['Enviar mensagem'], ['Message']),
   profileOptions: L(['Opções'], ['Options']),
+  /** Título do diálogo de cada lista (sessão 4.3). */
+  followersHeading: L(['Seguidores'], ['Followers']),
+  followingHeading: L(['Seguindo'], ['Following']),
   followersCounter: L(['seguidores'], ['followers']),
   followingCounter: L(['seguindo'], ['following']),
   // post
@@ -594,11 +597,6 @@ export function isDisabled(el: ElementLike): boolean {
   return el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('disabled');
 }
 
-/** Contador de seguidores/seguindo do cabeçalho do perfil. */
-export function findProfileCounter(root: RootLike, which: 'followers' | 'following'): ElementLike | null {
-  return findOne(root, which === 'followers' ? 'profileFollowersLink' : 'profileFollowingLink');
-}
-
 /** Primeiro ancestral-ou-vizinho, a partir do elemento, que contém um botão de texto igual ao rótulo (até alguns níveis). */
 function nearbyButton(start: ElementLike, css: string, labels: readonly string[]): ElementLike | null {
   let scope: ElementLike | null = start.parentElement;
@@ -1066,7 +1064,109 @@ export function findLikesControl(root: RootLike, shortcode: string): ElementLike
 
 /** O diálogo de quem curtiu, aberto na tela: o que tem o título "Curtidas" (só para rolar: nenhuma linha dele é clicada). */
 export function findLikersDialog(root: RootLike): ElementLike | null {
-  const open = Array.from(root.querySelectorAll('[role="dialog"]')).filter((d) =>
-    Array.from(d.querySelectorAll('h1, h2, [role="heading"]')).some((h) => labelMatches(visibleText(h), LABELS.likersHeading.all)));
+  const open = Array.from(root.querySelectorAll('[role="dialog"]')).filter((d) => titled(d, LABELS.likersHeading.all));
   return open.length === 1 ? open[0]! : null;
+}
+
+const titled = (dialog: ElementLike, labels: readonly string[]): boolean =>
+  Array.from(dialog.querySelectorAll('h1, h2, [role="heading"]')).some((h) => labelMatches(visibleText(h), labels));
+
+// Seguidores e seguindo (sessão 4.3) -----------------------------------------------------------------------------------
+
+/** O texto inteiro de cada contador do cabeçalho do perfil, já normalizado: sempre um número e a palavra ("83 seguindo"). */
+const COUNTER_NUMBER = '([0-9][0-9.,]*)(?: ?(mil|mi|bi|k|m|b))?';
+const COUNTER_TEXT = {
+  posts: new RegExp('^' + COUNTER_NUMBER + ' (?:posts?|publicacao|publicacoes)$'),
+  followers: new RegExp('^' + COUNTER_NUMBER + ' (?:seguidor|seguidores|followers?)$'),
+  following: new RegExp('^' + COUNTER_NUMBER + ' (?:seguindo|following)$'),
+} as const;
+const COUNTER_TEXT_MAX_CHARS = 60;
+/** O que nunca pode estar dentro de um contador nem em volta dele. */
+const COUNTER_FORBIDDEN_INSIDE = 'svg, img, a, button, input, textarea, [role="button"], [role="link"]';
+
+/** Diálogos abertos (um dentro de outro conta uma vez). */
+function openDialogs(root: RootLike): ElementLike[] {
+  return Array.from(root.querySelectorAll('[role="dialog"]')).filter((d) => (d.parentElement?.closest('[role="dialog"]') ?? null) === null);
+}
+
+/**
+ * O cabeçalho do perfil de handle (minúsculas): o único header da página, com um único h2, que é o handle. Senão null. Um h1 é outra coisa:
+ * uma conta comercial tem um (o endereço, visto vazio em 2026-12-23).
+ */
+function profileHeaderOf(root: RootLike, handle: string): ElementLike | null {
+  const headers = Array.from(root.querySelectorAll(CONTROLS.profileHeader.css)).filter((h) => h.closest('[role="dialog"]') === null);
+  const titles = headers.length === 1 ? Array.from(headers[0]!.querySelectorAll('h2')) : [];
+  return titles.length === 1 && visibleText(titles[0]!).trim().toLowerCase() === handle ? headers[0]! : null;
+}
+
+/** O texto do contador (null = não é um: o texto não é, inteiro, um número e a palavra dele). */
+function counterText(el: ElementLike, kind: keyof typeof COUNTER_TEXT): RegExpExecArray | null {
+  const text = visibleTextUpTo(el, COUNTER_TEXT_MAX_CHARS);
+  return text === null ? null : COUNTER_TEXT[kind].exec(normalizeText(text));
+}
+
+/** O link do contador numa célula da fileira: a célula só tem ele, e ele só tem texto. */
+function counterLink(cell: ElementLike, handle: string, list: ConnectionKind): ElementLike | null {
+  const a = cell.children[0];
+  if (cell.children.length !== 1 || a === undefined || a.tagName.toLowerCase() !== 'a' || a.getAttribute('role') !== 'link') return null;
+  const href = a.getAttribute('href')?.toLowerCase();
+  if (href !== '#' && href !== '/' + handle + '/' + list + '/') return null;
+  if (counterText(a, list) === null || counterText(cell, list) === null) return null;
+  if (a.hasAttribute('aria-label') || isDisabled(a) || a.querySelector(COUNTER_FORBIDDEN_INSIDE) !== null) return null;
+  return cell.closest('a, button, [role="button"], [role="link"]') === null ? a : null;
+}
+
+/**
+ * O contador que abre a lista de seguidores ou de seguindo do perfil de handle (minúsculas), ou null (dúvida: nada a clicar). Os links têm
+ * href "#" (visto em 18 e 23/12/2026), então o que os identifica é a fileira inteira: no cabeçalho deste perfil, exatamente três células, na
+ * ordem publicações, seguidores e seguindo, com o texto inteiro de cada uma. Nunca um botão: o de seguir é um button e diz só "Seguindo",
+ * sem número. count: a contagem do perfil; se o contador mostra o número inteiro, tem de ser ela. Com um diálogo aberto, null.
+ */
+export function findConnectionsLink(root: RootLike, handle: string, list: ConnectionKind, count: number): ElementLike | null {
+  const header = profileHeaderOf(root, handle);
+  if (header === null || openDialogs(root).length > 0) return null;
+  const links = Array.from(header.querySelectorAll('a[role="link"]')).filter((a) => counterText(a, list) !== null);
+  const row = links.length === 1 ? (links[0]!.parentElement?.parentElement ?? null) : null;
+  if (row === null || row.children.length !== 3) return null;
+  const [posts, followers, following] = Array.from(row.children) as [ElementLike, ElementLike, ElementLike];
+  if (counterText(posts, 'posts') === null || posts.querySelector(COUNTER_FORBIDDEN_INSIDE) !== null) return null;
+  const pair = { followers: counterLink(followers, handle, 'followers'), following: counterLink(following, handle, 'following') };
+  if (pair.followers === null || pair.following === null || pair[list] !== links[0]) return null;
+  const [, digits, unit] = counterText(pair[list], list)!;
+  return unit === undefined && Number(digits!.replace(/[.,]/g, '')) !== count ? null : pair[list];
+}
+
+/**
+ * O botão de seguir do perfil de handle, como está agora: o texto dele, ou "own" no perfil da conta ativa, que não tem um. null = não dá
+ * para dizer (nenhum botão conhecido, ou mais de um).
+ */
+export function profileFollowLabel(root: RootLike, handle: string): string | null {
+  const header = profileHeaderOf(root, handle);
+  if (header === null) return null;
+  const labels = Array.from(header.querySelectorAll(ROLE_BUTTON)).map((el) => visibleText(el)).filter((text) => followState(text) !== null);
+  if (labels.length === 1) return normalizeText(labels[0]!);
+  return labels.length === 0 && findProfileHandle(root)?.toLowerCase() === handle ? 'own' : null;
+}
+
+/** O diálogo aberto agora: a lista pedida (o único diálogo, com o título dela), outro, ou nenhum. */
+export function connectionsDialogState(root: RootLike, list: ConnectionKind): 'list' | 'other' | 'none' {
+  if (openDialogs(root).length === 0) return 'none';
+  return findConnectionsDialog(root, list) !== null ? 'list' : 'other';
+}
+
+/** O diálogo da lista de seguidores ou de seguindo (só para rolar: nada nele é clicado); outro diálogo, ou mais de um = null. */
+export function findConnectionsDialog(root: RootLike, list: ConnectionKind): ElementLike | null {
+  const open = openDialogs(root);
+  return open.length === 1 && titled(open[0]!, LABELS[list === 'followers' ? 'followersHeading' : 'followingHeading'].all) ? open[0]! : null;
+}
+
+/** O elemento está dentro de um diálogo de curtidas, seguidores ou seguindo? Lá só se rola: a caixa de busca dele não é a do Instagram. */
+export function inPeopleDialog(el: ElementLike): boolean {
+  const dialog = el.closest('[role="dialog"]');
+  return dialog !== null && titled(dialog, [...LABELS.likersHeading.all, ...LABELS.followersHeading.all, ...LABELS.followingHeading.all]);
+}
+
+/** Uma lista de seguidores ou de seguindo está aberta na tela? */
+export function connectionsListOpen(root: RootLike): boolean {
+  return CONNECTION_KINDS.some((list) => findConnectionsDialog(root, list) !== null);
 }

@@ -213,7 +213,8 @@ export function dispatchClick(el: Element, win: Window & typeof globalThis): voi
 export function domNavigatePage(win: Window & typeof globalThis): NavigatePage<HTMLAnchorElement> {
   const doc = win.document;
   return {
-    links: () => Array.from(doc.querySelectorAll<HTMLAnchorElement>(SELECTORS.link)),
+    // Nunca um link de um diálogo: nas listas de pessoas só se rola, e um diálogo inesperado é do usuário.
+    links: () => Array.from(doc.querySelectorAll<HTMLAnchorElement>(SELECTORS.link)).filter((a) => a.closest('[role="dialog"]') === null),
     href: (a) => {
       try {
         return new URL(a.getAttribute('href') ?? '', doc.baseURI).href;

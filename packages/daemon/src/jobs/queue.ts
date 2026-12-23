@@ -74,7 +74,7 @@ export const WAIT_CODES: readonly string[] = [
 export const PAUSE_CODES: readonly string[] = [
   ErrorCode.EXTENSION_NOT_CONNECTED, ErrorCode.EXTENSION_DISCONNECTED, ErrorCode.NO_IG_TAB, ErrorCode.NOT_LOGGED_IN,
   ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, ErrorCode.LOCAL_CAP, ErrorCode.BUSY, ErrorCode.ACCOUNT_CHANGED, ErrorCode.ACCOUNT_UNKNOWN,
-  ErrorCode.TAB_HIDDEN,
+  ErrorCode.TAB_HIDDEN, ErrorCode.CONNECTIONS_DAY_LIMIT,
 ];
 
 /**
@@ -644,14 +644,15 @@ export class JobQueue {
       return;
     }
     if (PAUSE_CODES.includes(code) || WAIT_CODES.includes(code)) {
-      this.#pauseRunning(id, code, code);
+      this.#pauseRunning(id, code, code, err.retryAt);
       return;
     }
     this.#finishFailed(id, isErrorCode(code) ? code : ErrorCode.INTERNAL, ['running']);
   }
 
-  #pauseRunning(id: string, reason: string, code: string | null): void {
-    const updated = this.#store.updateJob(id, { status: 'paused', pauseReason: reason, errorCode: code, retryAt: null }, ['running']);
+  /** retryAt: quando dá para retomar, se a recusa disse (um pausado nunca volta sozinho). */
+  #pauseRunning(id: string, reason: string, code: string | null, retryAt: number | null = null): void {
+    const updated = this.#store.updateJob(id, { status: 'paused', pauseReason: reason, errorCode: code, retryAt }, ['running']);
     if (!updated) return;
     this.#auditJob('job_paused', id, code !== null ? { code } : {});
     this.#log('job ' + id + ' pausado (' + reason + ')');

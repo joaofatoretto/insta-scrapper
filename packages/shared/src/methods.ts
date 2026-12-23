@@ -6,7 +6,7 @@ import {
   SEARCH_TARGET_NEAR_MAX_LEVELS, SEARCH_TARGET_ROLES, SEARCH_ROW_TAGS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
-  IG_COMMENT_ID_PATTERN, LIKES_MAX_TIMEOUT_MS, REPLIES_MAX_TIMEOUT_MS,
+  CONNECTIONS_MAX_TIMEOUT_MS, CONNECTION_KINDS, IG_COMMENT_ID_PATTERN, LIKES_MAX_TIMEOUT_MS, REPLIES_MAX_TIMEOUT_MS,
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
 } from './constants';
 import { ACTION_CLASSES } from './actions';
@@ -43,6 +43,11 @@ export const Method = {
    * criador esconde a contagem, e só nele (nunca no coração), e confere depois que o coração não mudou. Um list_scroll. Sem tool MCP.
    */
   likes_open: 'likes_open',
+  /**
+   * Abre a lista de seguidores ou de seguindo do perfil aberto na aba (sessão 4.3): clica no contador dela, e só nele (nunca num botão), e
+   * confere depois que o botão de seguir não mudou e que o diálogo é o da lista. Um connections_scroll. Sem tool MCP.
+   */
+  connections_open: 'connections_open',
   /**
    * Digita um texto na caixa de busca da aba do Instagram como pessoa (clique, foco e uma tecla por vez), sem Enter e sem
    * abrir resultado; a página busca sozinha a cada tecla (sem tool MCP; sessão 2.4).
@@ -106,6 +111,9 @@ export const Method = {
   // Curtidas (sessão 4.2), resolvido pelo daemon só sobre o banco.
   /** As pessoas do resultado de um job 'likers' (tool get_likers). */
   likers_list: 'likers_list',
+  // Seguidores e seguindo (sessão 4.3), resolvido pelo daemon só sobre o banco.
+  /** As pessoas do resultado de um job 'followers' ou 'following' e o teto diário (tools get_followers e get_following). */
+  connections_list: 'connections_list',
   // Pessoas de uma lista (sessão 4.5), resolvidos pelo daemon.
   /**
    * O que já foi lido e o que falta dos perfis de uma lista (job, handles ou lista salva) e o teto diário do enriquecimento; com start,
@@ -438,6 +446,25 @@ export type LikesOpenParams = z.infer<typeof likesOpenParamsSchema>;
 export const likesOpenResultSchema = repliesOpenResultSchema;
 export type LikesOpenResult = z.infer<typeof likesOpenResultSchema>;
 
+// connections_open (sessão 4.3) -------------------------------------------------------------------------------------
+
+export const connectionsOpenParamsSchema = z
+  .object({
+    /** O perfil aberto na aba (/<handle>/), em minúsculas: outra página = WRONG_PAGE. */
+    handle: z.string().regex(IG_HANDLE_PATTERN).transform((h) => h.toLowerCase()),
+    list: z.enum(CONNECTION_KINDS),
+    /** A contagem do perfil na resposta do Instagram: um contador que mostra o número inteiro precisa mostrar este. */
+    count: z.number().int().nonnegative(),
+    /** Prazo total; padrão CONNECTIONS_DEFAULT_TIMEOUT_MS. */
+    timeoutMs: z.number().int().min(1).max(CONNECTIONS_MAX_TIMEOUT_MS).optional(),
+  })
+  .strict();
+export type ConnectionsOpenParams = z.infer<typeof connectionsOpenParamsSchema>;
+
+/** Página onde clicou (cursor da captura para a lista), aba visível e o tempo todo. */
+export const connectionsOpenResultSchema = repliesOpenResultSchema;
+export type ConnectionsOpenResult = z.infer<typeof connectionsOpenResultSchema>;
+
 // search_type (sessão 2.4) -----------------------------------------------------------------------------------------
 
 /**
@@ -709,6 +736,16 @@ const classLimitsSchema = z.object({
 });
 export type ClassLimitsResult = z.infer<typeof classLimitsSchema>;
 
+/** O teto de pessoas das listas de seguidores e seguindo nas últimas 24 h (sessão 4.3). */
+export const connectionsBudgetSchema = z.object({
+  perDay: count,
+  used: count,
+  remaining: count,
+  /** Sem espaço para abrir uma lista (até 50 pessoas numa resposta): quando ele volta (epoch ms); null = há espaço, ou o teto da config é menor que uma página. */
+  nextAt: count.nullable(),
+});
+export type ConnectionsBudget = z.infer<typeof connectionsBudgetSchema>;
+
 /** Só números, horários e códigos: nenhum alvo, nenhuma URL. */
 export const limitsResultSchema = z.object({
   at: count,
@@ -722,5 +759,6 @@ export const limitsResultSchema = z.object({
   }),
   rest: z.object({ resting: z.boolean(), until: count.nullable() }),
   breaker: breakerSnapshotSchema,
+  connections: connectionsBudgetSchema,
 });
 export type LimitsResult = z.infer<typeof limitsResultSchema>;

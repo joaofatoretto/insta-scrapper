@@ -20,7 +20,8 @@ import type { Post } from '@insta/shared/ig';
 import { z } from 'zod';
 import { POST_ID_PATTERN, USER_ID_PATTERN } from '../db/store';
 import { rowChildrenMissing, rowViews } from '../post-rows';
-import { closedTo, latestInBuffer, missingCode, navigateFresh, pageOf, postsOf, profileOf, sameHandle, waitFor } from './capture';
+import { closedTo, latestInBuffer, matchesNet, missingCode, navigateFresh, pageOf, postsOf, profileOf, sameHandle, waitFor } from './capture';
+import type { NetMatch } from './capture';
 import { PROFILE_POSTS_WAIT_MS, PROFILE_QUERY_WAIT_MS } from './profile';
 import { JobInterrupt } from './types';
 import type { JobItem, JobType, ProfileLookup, StepContext, StepResult } from './types';
@@ -432,14 +433,14 @@ export function scrollWaitMs(empty: number): number {
 }
 
 /** Página da lista que já chegou depois de afterSeq (uma rolagem pode trazer mais de uma; a retomada acha as do buffer). */
-async function pending(ctx: StepContext, s: ListState, name: string, owned: (e: NetEntry) => boolean): Promise<{ pageId: string; nextSeq: number; entry: NetEntry | null }> {
+async function pending(ctx: StepContext, s: ListState, next: NetMatch, owned: (e: NetEntry) => boolean): Promise<{ pageId: string; nextSeq: number; entry: NetEntry | null }> {
   const pageId = s.pageId!;
   let afterSeq = s.afterSeq;
   for (let i = 0; i < MAX_SCAN_BATCHES; i++) {
     const res = netResponsesResultSchema.safeParse(await ctx.call('net_responses', { afterSeq, pageId, limit: 200 }));
     if (!res.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
     if (res.data.pageId !== pageId) return { pageId: res.data.pageId, nextSeq: res.data.nextSeq, entry: null };
-    for (const e of res.data.entries) if (e.friendlyName === name && owned(e)) return { pageId, nextSeq: res.data.nextSeq, entry: e };
+    for (const e of res.data.entries) if (matchesNet(e, next) && owned(e)) return { pageId, nextSeq: res.data.nextSeq, entry: e };
     afterSeq = res.data.nextSeq;
     if (!res.data.truncated) break;
   }
@@ -448,10 +449,10 @@ async function pending(ctx: StepContext, s: ListState, name: string, owned: (e: 
 
 /**
  * Uma rolagem da lista aberta (s.pageId), como pessoa: primeiro as páginas que já chegaram; depois, abaixo do teto, scroll
- * (um list_scroll pelo governador) e a espera pela página seguinte. Atualiza s (afterSeq, empty, scrolls, wrongPage).
+ * (uma licença da classe do alvo pelo governador) e a espera pela página seguinte. Atualiza s (afterSeq, empty, scrolls, wrongPage).
  */
 export async function scrollList(
-  ctx: StepContext, s: ListState, spec: Pick<TabSpec, 'next' | 'target' | 'steps'>, owned: (e: NetEntry) => boolean, maxScrolls: number,
+  ctx: StepContext, s: ListState, spec: Pick<TabSpec, 'target' | 'steps'> & { next: NetMatch }, owned: (e: NetEntry) => boolean, maxScrolls: number,
 ): Promise<ScrollOutcome> {
   const page = (e: NetEntry): ScrollOutcome => {
     s.afterSeq = Math.max(s.afterSeq, e.seq);

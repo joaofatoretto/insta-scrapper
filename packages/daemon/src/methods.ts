@@ -3,24 +3,26 @@ import {
   directCallResultSchema, directStatusResultSchema,
   ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_MAX_PACING_MS, breakerResetParamsSchema, detectBlockInResponse,
   detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
-  navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
-  scrollParamsSchema, scrollResultSchema, LIKES_DEFAULT_TIMEOUT_MS, LIKES_TARGET, likesOpenParamsSchema, likesOpenResultSchema, REPLIES_DEFAULT_TIMEOUT_MS, REPLIES_TARGET, repliesOpenParamsSchema, repliesOpenResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
+  navigateResultSchema, NET_RESPONSES_MAX_LIMIT, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
+  scrollClassOf, scrollParamsSchema, scrollResultSchema, CONNECTIONS_DEFAULT_TIMEOUT_MS, CONNECTION_KINDS, CONNECTION_TARGETS, connectionsOpenParamsSchema, connectionsOpenResultSchema, LIKES_DEFAULT_TIMEOUT_MS, LIKES_TARGET, likesOpenParamsSchema, likesOpenResultSchema, REPLIES_DEFAULT_TIMEOUT_MS, REPLIES_TARGET, repliesOpenParamsSchema, repliesOpenResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
   SEARCH_TYPE_MAX_PACING_MS, searchTypeParamsSchema, searchTypeResultSchema, SEARCH_OPEN_DAEMON_MARGIN_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
   SEARCH_OPEN_MAX_PACING_MS, SEARCH_RESULTS_TARGET, searchOpenParamsSchema, searchOpenResultSchema, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
 import type {
-  AudienceWeights, BlockCode, DirectCallParams, DirectCallResult,
+  ActionClass, AudienceWeights, ErrorCodeValue, BlockCode, DirectCallParams, DirectCallResult,
   BreakerResetResult, BreakerStatusResult, CustomerProfile, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
 } from '@insta/shared';
 import type { z } from 'zod';
+import type { AuditInput } from './audit';
 import type { ExtensionLink } from './extension-link';
 import type { Breaker } from './governor/breaker';
 import type { EntryScanner } from './scan';
-import type { Denial, Governor } from './governor/governor';
+import type { AcquireOptions, Denial, Governor, Grant } from './governor/governor';
 import type { Store } from './db/store';
 import type { JobQueue } from './jobs/queue';
 import { enrichDenial } from './people/budget';
+import { connectionsBudget, connectionsDenial, peopleRead } from './people/connections-budget';
 import type { VideoScriptContext } from './video-script/method';
 
 /** O que um método do /rpc pode usar. Sessões futuras somam aqui (banco, jobs). */
@@ -47,6 +49,12 @@ export interface MethodContext {
   videoScript?: VideoScriptContext;
   /** Um likes_open mudou o coração de um post (LIKE_CHANGED, sessão 4.2): nenhum outro sai até o daemon reiniciar. */
   likesHalt: { on: boolean };
+  /** Um connections_open mudou um botão de seguir ou abriu outro diálogo (sessão 4.3): nenhuma lista de seguidores ou de seguindo abre nem rola até o daemon reiniciar. */
+  connectionsHalt: { code: ErrorCodeValue | null };
+  /** Um gesto destas listas saiu desde a última carga: a página pode ter respostas que ninguém leu, e elas contam no teto de pessoas. */
+  connectionsUnread: { on: boolean };
+  /** Escreve uma linha na auditoria (só a lista branca dela é gravada). */
+  audit(input: AuditInput): void;
   /** Pesos da audiência engajada com curtidas (sessão 4.2), do config.json. */
   audienceWeights: AudienceWeights;
   /** Perfil de cliente da nota de aderência (sessão 4.5), lido do config.json a cada chamada; null = não configurado. Lança CustomerProfileError. */
@@ -158,6 +166,12 @@ const igStatus: MethodHandler = async (params, ctx) => {
   return rpcOk(result);
 };
 
+/** Cada resposta nova de uma lista de seguidores ou de seguindo conta no teto de pessoas do dia, venha de onde vier o pedido. */
+const countPeople = (ctx: MethodContext) => (e: NetEntry): void => {
+  const line = peopleRead(e, ctx.jobId);
+  if (line !== null) ctx.audit(line);
+};
+
 /** net_responses: encaminha e procura sinais de bloqueio nas entradas (o resultado sai como veio). */
 const netResponses: MethodHandler = async (params, ctx) => {
   const res = await forwardToExtension(Method.net_responses, {
@@ -166,10 +180,24 @@ const netResponses: MethodHandler = async (params, ctx) => {
   })(params, ctx);
   if (res.ok) {
     const r = res.result as NetResponsesResult;
-    ctx.scanner.scan(r.pageId, r.entries);
+    ctx.scanner.scan(r.pageId, r.entries, countPeople(ctx));
   }
   return res;
 };
+
+/** Lê (e conta) o que sobrou no buffer de uma página que abriu ou rolou uma lista de seguidores ou de seguindo, antes de sair dela. */
+async function countUnread(ctx: MethodContext): Promise<void> {
+  if (!ctx.connectionsUnread.on) return;
+  let cursor: { afterSeq: number; pageId?: string } = { afterSeq: 0 };
+  for (let more = true; more; ) {
+    const res = await netResponses({ ...cursor, limit: NET_RESPONSES_MAX_LIMIT }, ctx);
+    if (!res.ok) return;
+    const r = res.result as NetResponsesResult;
+    more = r.truncated && r.nextSeq > cursor.afterSeq;
+    cursor = { afterSeq: r.nextSeq, pageId: r.pageId };
+  }
+  ctx.connectionsUnread.on = false;
+}
 
 /**
  * net_wait: encaminha com prazo maior que o da espera (timeoutMs + NET_WAIT_DAEMON_MARGIN_MS), para a extensão responder
@@ -182,7 +210,7 @@ const netWait: MethodHandler = async (params, ctx) => {
   const res = await forwardToExtension(Method.net_wait, { resultSchema: netWaitResultSchema, timeoutMs })(p.data, ctx);
   if (res.ok) {
     const r = res.result as NetWaitResult;
-    ctx.scanner.scan(r.pageId, [r.entry]);
+    ctx.scanner.scan(r.pageId, [r.entry], countPeople(ctx));
   }
   return res;
 };
@@ -198,9 +226,15 @@ const navigate: MethodHandler = async (params, ctx) => {
   if (!p.ok) return p.error;
   // Sem extensão não há navegação: não gasta orçamento nem pausa.
   if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  await countUnread(ctx);
   // Teto próprio do enriquecimento (sessão 4.5), antes do orçamento de page_view, que vale do mesmo jeito.
   const full = enrichDenial(ctx.store, ctx.governor.config, ctx.jobId);
   if (full) return full;
+  // Um job de seguidores ou de seguindo com o teto do dia cheio nem abre o perfil (sessão 4.3).
+  if (CONNECTION_KINDS.some((k) => k === (ctx.jobId === undefined ? undefined : ctx.store.getJob(ctx.jobId)?.type))) {
+    const stop = connectionsStop(ctx, true);
+    if (stop) return stop;
+  }
   const grant = await ctx.governor.acquire('page_view', {
     target: pageRouteOf(p.data.url),
     maxWaitMs: NAVIGATE_MAX_PACING_MS,
@@ -219,7 +253,7 @@ const navigate: MethodHandler = async (params, ctx) => {
 };
 
 /**
- * scroll: conta um list_scroll no governador (espera a pausa humana até SCROLL_MAX_PACING_MS; recusa = o erro do governador,
+ * scroll: conta um list_scroll no governador, ou, nas listas de seguidores e seguindo, um connections_scroll, com o teto de pessoas delas (espera a pausa humana até SCROLL_MAX_PACING_MS; recusa = o erro do governador,
  * sem chegar à extensão) e encaminha com prazo maior que o da rolagem (timeoutMs + SCROLL_DAEMON_MARGIN_MS). O alvo
  * registrado é o tipo de lista (profile_grid, profile_reels), nunca a URL. Uma extensão anterior à 2.2 responde
  * UNKNOWN_METHOD (a licença fica contada e completada com esse código).
@@ -229,7 +263,12 @@ const scroll: MethodHandler = async (params, ctx) => {
   if (!p.ok) return p.error;
   // Sem extensão não há rolagem: não gasta orçamento nem pausa.
   if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
-  const grant = await ctx.governor.acquire('list_scroll', {
+  const cls = scrollClassOf(p.data.target);
+  if (cls === 'connections_scroll') {
+    const stop = connectionsStop(ctx, false);
+    if (stop) return stop;
+  }
+  const grant = await acquireList(ctx, cls, {
     target: p.data.target,
     maxWaitMs: SCROLL_MAX_PACING_MS,
     ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -274,10 +313,50 @@ const likesOpen: MethodHandler = async (params, ctx) => {
   return res;
 };
 
-/** Um clique que faz uma lista baixar mais: um list_scroll no governador e o pedido à extensão, com o prazo dela mais a folga. */
-async function listClick(ctx: MethodContext, target: string, method: string, opts: { resultSchema: typeof repliesOpenResultSchema; timeoutMs: number }, data: unknown): Promise<RpcResponse> {
+/**
+ * A licença de um gesto de lista. Em connections_scroll, o teto de gestos do dia cheio é CONNECTIONS_DAY_LIMIT, como o de pessoas (o job pausa e
+ * diz quando continuar, em vez de esperar sozinho); o teto por hora continua sendo BUDGET_EXHAUSTED.
+ */
+async function acquireList(ctx: MethodContext, cls: 'list_scroll' | 'connections_scroll', opts: AcquireOptions): Promise<Grant | Denial> {
+  const r = await ctx.governor.acquire(cls, opts);
+  if (cls === 'list_scroll') return r;
+  if (r.ok) ctx.connectionsUnread.on = true;
+  else if (r.code === ErrorCode.BUDGET_EXHAUSTED && ctx.governor.limits().classes.connections_scroll.day.remaining === 0) return { ...r, code: ErrorCode.CONNECTIONS_DAY_LIMIT };
+  return r;
+}
+
+/** Por que nenhuma lista de seguidores ou de seguindo abre nem rola agora (a parada depois de um clique suspeito, ou o teto de pessoas); null = pode. */
+function connectionsStop(ctx: MethodContext, opening: boolean): RpcResponse | null {
+  if (ctx.connectionsHalt.code !== null) {
+    return rpcErr(ctx.connectionsHalt.code, 'Um connections_open anterior mudou um botão de seguir ou abriu outro diálogo: nenhuma lista abre até o usuário conferir e reiniciar o daemon. Nada foi clicado.');
+  }
+  return connectionsDenial(ctx.store, ctx.governor.config, opening);
+}
+
+/**
+ * connections_open (sessão 4.3): abre a lista de seguidores ou de seguindo do perfil aberto na aba. Um connections_scroll, com o alvo da
+ * lista na auditoria (nunca o handle), depois do teto de pessoas do dia. Não segue ninguém: nenhuma licença 'follow' é pedida nem gasta.
+ * FOLLOW_CHANGED ou UNEXPECTED_DIALOG para estas listas em todos os jobs. Uma extensão anterior à 4.3 responde UNKNOWN_METHOD.
+ */
+const connectionsOpen: MethodHandler = async (params, ctx) => {
+  const p = parseParams(connectionsOpenParamsSchema, params);
+  if (!p.ok) return p.error;
+  const stop = connectionsStop(ctx, true);
+  if (stop) return stop;
+  const opts = { resultSchema: connectionsOpenResultSchema, timeoutMs: p.data.timeoutMs ?? CONNECTIONS_DEFAULT_TIMEOUT_MS };
+  const res = await listClick(ctx, CONNECTION_TARGETS[p.data.list], Method.connections_open, opts, p.data, 'connections_scroll');
+  const code = res.ok ? null : ([ErrorCode.FOLLOW_CHANGED, ErrorCode.UNEXPECTED_DIALOG] as const).find((c) => c === res.error.code);
+  if (code) ctx.connectionsHalt.code = code;
+  return res;
+};
+
+/** Um clique que faz uma lista baixar mais: um gesto da classe cls no governador e o pedido à extensão, com o prazo dela mais a folga. */
+async function listClick(
+  ctx: MethodContext, target: string, method: string, opts: { resultSchema: typeof repliesOpenResultSchema; timeoutMs: number }, data: unknown,
+  cls: Extract<ActionClass, 'list_scroll' | 'connections_scroll'> = 'list_scroll',
+): Promise<RpcResponse> {
   if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
-  const grant = await ctx.governor.acquire('list_scroll', {
+  const grant = await acquireList(ctx, cls, {
     target,
     maxWaitMs: SCROLL_MAX_PACING_MS,
     ...(ctx.signal ? { signal: ctx.signal } : {}),
@@ -472,7 +551,7 @@ const limits: MethodHandler = (params, ctx) => {
   const p = parseParams(noParamsSchema, params);
   if (!p.ok) return p.error;
   const l = ctx.governor.limits();
-  const result: LimitsResult = { at: l.at, classes: l.classes, activeHours: l.activeHours, rest: l.rest, breaker: ctx.breaker.snapshot() };
+  const result: LimitsResult = { at: l.at, classes: l.classes, activeHours: l.activeHours, rest: l.rest, breaker: ctx.breaker.snapshot(), connections: connectionsBudget(ctx.store, ctx.governor.config) };
   return rpcOk(result);
 };
 
@@ -521,6 +600,8 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     // Respostas de um comentário (sessão 4.1): sem tool MCP; quem usa é o job de comentários.
     .register(Method.replies_open, repliesOpen)
     .register(Method.likes_open, likesOpen)
+    // Seguidores e seguindo (sessão 4.3): sem tool MCP; quem usa são os jobs followers e following.
+    .register(Method.connections_open, connectionsOpen)
     // Digitação na busca (sessão 2.4): sem tool MCP; quem usa é o job de busca.
     .register(Method.search_type, searchType)
     // Da caixa à página de resultados (sessão 2.7): sem tool MCP; quem usa é o job de busca.

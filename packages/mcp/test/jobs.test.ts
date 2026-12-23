@@ -92,7 +92,7 @@ describe('tools de job no MCP', () => {
   it('o servidor lista as tools de job (e get_profile, list_posts e get_post, as que começam um job: os de leitura), sem nenhuma que mexa no disjuntor', async () => {
     const { mcp } = await setup();
     const names = (await mcp.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
+    expect(names).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'get_followers', 'get_following', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
     expect(names.some((n) => /start|probe|breaker|reset/.test(n))).toBe(false);
   });
 

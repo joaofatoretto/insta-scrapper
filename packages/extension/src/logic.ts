@@ -8,7 +8,7 @@ import type { LocalGuard } from './local-guard';
 import { HELLO } from './messages';
 import { navigateTab } from './navigate';
 import { netResponses, netWait } from './net';
-import { likesTab, repliesTab, scrollTab } from './scroll';
+import { connectionsTab, likesTab, repliesTab, scrollTab } from './scroll';
 import { searchOpenTab } from './search-open';
 import { searchTypeTab } from './search-type';
 import { CONTENT_TIMEOUT_MS, askOnce, frontmost, isInstagramTabUrl, selectIgTab } from './tabs';
@@ -116,6 +116,9 @@ export async function handleRequest(req: RequestMessage, api: BrowserApi, ctx: S
   }
   if (req.method === Method.likes_open) {
     return respond(req.id, await likesTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
+  }
+  if (req.method === Method.connections_open) {
+    return respond(req.id, await connectionsTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));
   }
   if (req.method === Method.search_type) {
     return respond(req.id, await searchTypeTab(api, req.params, { ...sig, ...(ctx.guard ? { guard: ctx.guard } : {}) }));

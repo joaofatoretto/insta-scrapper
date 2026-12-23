@@ -59,6 +59,18 @@ describe('padrões', () => {
     expect(d.classes.list_scroll).toEqual({
       perHour: 1_800, perDay: 18_000, pause: ms(600, 250, 2_000), burst: { stopChance: 0.15, stop: ms(2_500, 1_200, 8_000) }, longPause: readingLong,
     });
+    // Seguidores e seguindo (sessão 4.3): rajada e pausa longa próprias, mais lenta que list_scroll e com tetos bem menores.
+    expect(d.classes.connections_scroll).toEqual({
+      perHour: 30, perDay: 60, pause: ms(3_000, 1_500, 10_000), burst: { stopChance: 0.25, stop: ms(8_000, 4_000, 30_000) },
+      longPause: { probability: 0.03, spec: ms(40_000, 15_000, 120_000) },
+    });
+    const { connections_scroll: calm, list_scroll: fast } = d.classes;
+    for (const k of ['medianMs', 'minMs', 'maxMs'] as const) {
+      expect(calm.pause[k], k).toBeGreaterThan(fast.pause[k]);
+      expect(calm.burst!.stop[k], k).toBeGreaterThan(fast.burst!.stop[k]);
+    }
+    expect(calm.longPause!.probability).toBeGreaterThan(fast.longPause!.probability);
+    expect(calm.perDay).toBeLessThan(fast.perDay);
     for (const cls of ['direct_call', 'follow', 'like', 'comment', 'dm_new', 'dm_reply'] as const) {
       expect(d.classes[cls], cls).not.toHaveProperty('burst');
       expect(d.classes[cls], cls).not.toHaveProperty('longPause');
@@ -83,6 +95,13 @@ describe('loadGovernorConfig', () => {
     // Sessão 4.5: o teto do enriquecimento e a chave customerProfile (validada só ao filtrar).
     expect(loadGovernorConfig(withConfig({ customerProfile: {}, governor: { enrichPerDay: 50 } })).enrichPerDay).toBe(50);
     expect(() => loadGovernorConfig(withConfig({ governor: { enrichPerDay: 9_001 } }))).toThrow(/enrichPerDay/);
+  });
+
+  it('connectionsPerDay: 500 por padrão, até 1000 (sessão 4.3)', () => {
+    expect(defaultGovernorConfig('UTC').connectionsPerDay).toBe(500);
+    const load = (connectionsPerDay: number) => loadGovernorConfig(withConfig({ governor: { connectionsPerDay } })).connectionsPerDay;
+    expect([0, 1_000].map(load)).toEqual([0, 1_000]);
+    for (const bad of [1_001, -1, 1.5]) expect(loadError({ governor: { connectionsPerDay: bad } })).toContain('governor.connectionsPerDay');
   });
 
   it('override parcial é mesclado sobre os padrões, campo a campo', () => {

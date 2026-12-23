@@ -23,8 +23,8 @@ export class EntryScanner {
     this.#breaker = breaker;
   }
 
-  /** Examina as entradas ainda não vistas desta página; abre o disjuntor no que achar. Nunca lança. Devolve quantos achou. */
-  scan(pageId: string, entries: readonly NetEntry[]): number {
+  /** Examina as entradas ainda não vistas desta página; abre o disjuntor no que achar. Nunca lança. Devolve quantos achou. onNew: cada entrada nova. */
+  scan(pageId: string, entries: readonly NetEntry[], onNew: (e: NetEntry) => void = () => {}): number {
     let seen = this.#seen.get(pageId);
     if (seen) this.#seen.delete(pageId);
     else seen = new Set();
@@ -35,6 +35,7 @@ export class EntryScanner {
       if (seen.has(e.seq)) continue;
       seen.add(e.seq);
       if (seen.size > MAX_SEQS_PER_PAGE) seen.delete(seen.values().next().value!);
+      onNew(e);
       const code = detectBlockInResponse(e);
       if (!code) continue;
       found++;

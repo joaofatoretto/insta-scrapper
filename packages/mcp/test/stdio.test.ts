@@ -44,7 +44,7 @@ describe('servidor MCP compilado por stdio', () => {
     td = await startTestDaemon({ extensionId: EXTENSION_ID });
     await connectFakeExtension(td.port, { token: td.token, origin: 'chrome-extension://' + EXTENSION_ID, handlers: { ig_status: () => TAB } });
     client = await spawnServer(td.port, td.configDir);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'get_followers', 'get_following', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
     const r = await client.callTool({ name: 'ig_status', arguments: {} });
     expect(r.isError).toBeFalsy();
     expect(JSON.parse(textOf(r))).toEqual({ extensionConnected: true, ...TAB, breaker: { open: false } });
@@ -64,6 +64,8 @@ describe('servidor MCP compilado por stdio', () => {
     const cap = LOCAL_HARD_CAPS.page_view; // a config permissiva dos testes usa os tetos absolutos
     expect(out).toContain('page_view: hora 2/' + cap.perHour + ' (resta ' + (cap.perHour - 2) + ') | dia 2/' + cap.perDay + ' (resta ' + (cap.perDay - 2) + ')');
     expect(out).toContain('like: hora 0/' + LOCAL_HARD_CAPS.like.perHour);
+    expect(out).toContain('connections_scroll: hora 0/' + LOCAL_HARD_CAPS.connections_scroll.perHour);
+    expect(out).toContain('pessoas de seguidores e seguindo: dia 0/500 (resta 500)');
     expect(out).toContain('Horário ativo: dia inteiro (sem janela; fuso UTC)');
     expect(out).toContain('Disjuntor: fechado');
     expect(out).not.toContain('perfil_inventado');

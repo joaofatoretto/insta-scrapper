@@ -3,7 +3,7 @@ import http from 'node:http';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ENRICH_PER_DAY, LOCAL_HARD_CAPS, PROTOCOL_VERSION, WS_PATH } from '@insta/shared';
+import { CONNECTIONS_PER_DAY, ENRICH_PER_DAY, LOCAL_HARD_CAPS, PROTOCOL_VERSION, WS_PATH } from '@insta/shared';
 import type { ActiveAccount, DaemonMessage, IgStatusResult, IgTabStatus, RequestMessage } from '@insta/shared';
 import WebSocket from 'ws';
 import { createDaemon } from './daemon';
@@ -119,6 +119,7 @@ export function testGovernorConfig(): GovernorConfig {
   return {
     classes,
     enrichPerDay: ENRICH_PER_DAY,
+    connectionsPerDay: CONNECTIONS_PER_DAY,
     longPause: { probability: 0, spec: { ...zero } },
     usageBlocks: { block: { medianMs: 86_400_000, sigma: 0, minMs: 86_400_000, maxMs: 86_400_000 }, break: { ...zero } },
     activeHours: { window: null, timeZone: 'UTC' },

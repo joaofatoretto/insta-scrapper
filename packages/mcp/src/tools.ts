@@ -62,6 +62,17 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.LIKE_CHANGED]:
     'Depois do clique que abre a lista, o coração do post mudou de estado: a conta pode ter curtido (ou descurtido) o post sem querer. Não repita: avise o ' +
     'usuário para conferir o post na aba do Instagram. Nenhuma outra lista de curtidas é aberta até ele reiniciar o daemon.',
+  [ErrorCode.NO_LIST]:
+    'O perfil não mostra, na forma conhecida, o contador que abre a lista, e nada foi clicado: a interface do Instagram pode ter mudado (docs/dom-map.md, Perfil).',
+  [ErrorCode.FOLLOW_CHANGED]:
+    'Depois do clique que abre a lista, o botão de seguir do perfil mudou de estado: a conta pode ter seguido (ou deixado de seguir) alguém sem querer. Não repita: ' +
+    'avise o usuário para conferir o perfil na aba do Instagram. Nenhuma lista de seguidores ou de seguindo abre até ele reiniciar o daemon.',
+  [ErrorCode.UNEXPECTED_DIALOG]:
+    'O clique abriu na aba do Instagram um diálogo que não é a lista pedida, e nada nele foi clicado. Não repita: avise o usuário para ler o diálogo e fechá-lo. ' +
+    'Nenhuma lista de seguidores ou de seguindo abre até ele reiniciar o daemon.',
+  [ErrorCode.CONNECTIONS_DAY_LIMIT]:
+    'O teto diário das listas de seguidores e seguindo (pessoas ou gestos, as duas listas juntas) acabou: são as que o Instagram mais vigia. O que já foi lido está ' +
+    'guardado. Não contorne o teto; ig_limits mostra o uso.',
   [ErrorCode.POST_UNAVAILABLE]:
     'O post abriu sem os dados e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ' +
     'ou outro motivo): tente de novo mais tarde (get_post lê outra vez) ou confira na aba do Instagram.',
@@ -167,6 +178,10 @@ export function formatLimits(l: LimitsResult): string {
         ' (resta ' + c.day.remaining + ')' + ramp,
     );
   }
+  const p = l.connections;
+  lines.push(
+    'pessoas de seguidores e seguindo: dia ' + p.used + '/' + p.perDay + ' (resta ' + p.remaining + ')' + (p.nextAt !== null ? ', volta em ' + iso(p.nextAt) : ''),
+  );
   if (b.open) lines.push('', breakerOpenHint(b));
   return lines.join('\n');
 }

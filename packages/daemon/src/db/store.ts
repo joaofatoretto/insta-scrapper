@@ -4,6 +4,7 @@
 // disso: um valor que o Instagram REMOVEU (bio apagada, legenda tirada, link externo removido) chega como null e o valor
 // antigo fica no banco até chegar outro não nulo. Strings vazias contam como valor e substituem.
 import { IG_HANDLE_PATTERN, IG_SHORTCODE_PATTERN, IG_USER_ID_PATTERN } from '@insta/shared';
+import type { ConnectionKind } from '@insta/shared';
 import type { Comment, Location, Media, Music, Post, User } from '@insta/shared/ig';
 import type { AuditRecord } from '../audit';
 import type { Clock } from '../governor/clock';
@@ -188,6 +189,12 @@ export interface LikerRow {
 
 /** SQL: a pessoa (src_id) de um job_items 'liked:<pessoa>:<post>'. */
 const LIKER_ID = "substr(i.ref_id, 7, instr(substr(i.ref_id, 7), ':') - 1)";
+
+/** SQL: em 'follows:<quem segue>:<quem é seguido>', a pessoa de cada lista. */
+const CONNECTION_ID: Record<ConnectionKind, string> = {
+  followers: "substr(i.ref_id, 9, instr(substr(i.ref_id, 9), ':') - 1)",
+  following: "substr(i.ref_id, 9 + instr(substr(i.ref_id, 9), ':'))",
+};
 
 /** SQL: o comentário c é de quem publicou o post p (o dono ou um coautor). */
 const BY_CREATOR = `(c.user_id IS NOT NULL AND (c.user_id IS p.owner_id
@@ -728,6 +735,12 @@ export class Store {
     ).map((r) => Date.parse(r.ts));
   }
 
+  /** Pessoas de listas de seguidores e seguindo que o Instagram entregou depois de since (epoch ms), por resposta, da mais antiga à mais nova. */
+  connectionReadsSince(since: number): { at: number; people: number }[] {
+    return this.#all<{ ts: string; people: number }>("SELECT ts, people FROM audit WHERE event = 'people_read' AND people IS NOT NULL AND ts > ? ORDER BY ts, id", new Date(since).toISOString())
+      .map((r) => ({ at: Date.parse(r.ts), people: r.people }));
+  }
+
   /** Salva uma lista de pessoas (já gravadas em users), na ordem. */
   savePeopleList(list: PeopleListRow, items: readonly { userId: string; score: unknown }[]): void {
     this.#db.transaction(() => {
@@ -881,6 +894,24 @@ export class Store {
     return { likers: r?.likers ?? 0, onlyLiked: r?.only_liked ?? 0 };
   }
 
+  /**
+   * As pessoas do resultado de um job 'followers' (as origens das arestas 'follows') ou 'following' (os destinos), na ordem em que
+   * apareceram (sessão 4.3).
+   */
+  jobConnections(jobId: string, list: ConnectionKind, opts: { offset?: number; limit: number }): LikerRow[] {
+    return this.#all<LikerRow>(
+      `SELECT u.id AS id, u.username AS username, u.full_name AS full_name, u.is_verified AS is_verified, u.is_private AS is_private, u.follower_count AS follower_count
+       FROM (SELECT ${CONNECTION_ID[list]} AS id, MIN(i.seq) AS seq FROM job_items i WHERE i.job_id = ? AND i.kind = 'edge' AND i.ref_id LIKE 'follows:%' GROUP BY 1) k
+       JOIN users u ON u.id = k.id ORDER BY k.seq LIMIT ` + Math.max(1, Math.min(1_000, Math.floor(opts.limit))) + ' OFFSET ' + Math.max(0, Math.floor(opts.offset ?? 0)),
+      jobId,
+    );
+  }
+
+  /** Quantas pessoas jobConnections tem. */
+  jobConnectionTotal(jobId: string): number {
+    return this.#get<{ n: number }>("SELECT COUNT(DISTINCT ref_id) AS n FROM job_items WHERE job_id = ? AND kind = 'edge' AND ref_id LIKE 'follows:%'", jobId)?.n ?? 0;
+  }
+
   /** Totais do resultado: primeiro nível, respostas, escritos por quem publicou, e pessoas distintas (as de jobCommenters). */
   jobCommentTotals(jobId: string, exclude: string | null = null): { comments: number; replies: number; byCreator: number; commenters: number } {
     const r = this.#get<{ comments: number | null; replies: number | null; by_creator: number | null; commenters: number }>(
@@ -1024,10 +1055,10 @@ export class Store {
   /** Acrescenta uma linha já validada pela lista branca (auditRecordSchema). */
   insertAudit(rec: AuditRecord): void {
     this.#run(
-      `INSERT INTO audit (ts, event, class, target, result, code, source, grant_id, job_id, waited_ms, retry_at, closes_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO audit (ts, event, class, target, result, code, source, grant_id, job_id, waited_ms, retry_at, closes_at, people)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       rec.ts, rec.event, rec.class ?? null, rec.target ?? null, rec.result ?? null, rec.code ?? null, rec.source ?? null,
-      rec.grant ?? null, rec.job ?? null, rec.waitedMs ?? null, rec.retryAt ?? null, rec.closesAt ?? null,
+      rec.grant ?? null, rec.job ?? null, rec.waitedMs ?? null, rec.retryAt ?? null, rec.closesAt ?? null, rec.people ?? null,
     );
   }
 
@@ -1162,7 +1193,7 @@ function auditFromRow(r: Record<string, unknown>): AuditRecord {
   const out: Record<string, unknown> = { ts: r.ts, event: r.event };
   const map: [string, string][] = [
     ['class', 'class'], ['target', 'target'], ['result', 'result'], ['code', 'code'], ['source', 'source'], ['grant_id', 'grant'],
-    ['job_id', 'job'], ['waited_ms', 'waitedMs'], ['retry_at', 'retryAt'], ['closes_at', 'closesAt'],
+    ['job_id', 'job'], ['waited_ms', 'waitedMs'], ['retry_at', 'retryAt'], ['closes_at', 'closesAt'], ['people', 'people'],
   ];
   for (const [col, key] of map) if (r[col] !== null && r[col] !== undefined) out[key] = r[col];
   return out as AuditRecord;

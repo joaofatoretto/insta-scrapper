@@ -18,6 +18,7 @@ export * from './post';
 export * from './search';
 export * from './discover';
 export * from './likers';
+export * from './connections';
 export * from './comments';
 export * from './people-filter';
 export * from './people';

@@ -393,8 +393,15 @@ const listasDePessoas: Migration = {
   },
 };
 
+/** Migração 12 (sessão 4.3): audit.people, quantas pessoas de uma lista de seguidores ou de seguindo uma resposta trouxe (evento people_read). */
+const pessoasNaAuditoria: Migration = {
+  version: 12,
+  name: 'pessoas-na-auditoria',
+  up: (sql) => sql.exec("ALTER TABLE audit ADD COLUMN people INTEGER; CREATE INDEX audit_people ON audit (ts) WHERE event = 'people_read';"),
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria,
 ];
 
 /** Última versão que este código conhece. */

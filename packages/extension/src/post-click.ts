@@ -1,15 +1,13 @@
-// Um clique num controle do post aberto (/p/<shortcode>/), como pessoa (sessões 4.1 e 4.2), sem APIs do Chrome: acha o controle, rola até
+// Um clique num controle do post aberto (/p/<shortcode>/) ou do perfil aberto, como pessoa (sessões 4.1 a 4.3), sem APIs do Chrome: acha o controle, rola até
 // ele, faz as pausas e o acha DE NOVO logo antes do clique: se a tela mudou, nada é clicado. Qual controle é decide quem chama
-// (selectors.ts); aqui só o gesto. O DOM entra por PostClickPage (testável com a medição injetada).
+// (selectors.ts); aqui só o gesto. O DOM entra por ClickPage (testável com a medição injetada).
 import { dispatchClick, domNavigatePage, inViewport, isRendered } from './navigate-page';
 import type { Measure } from './navigate-page';
 import { PAUSE_AFTER_SCROLL, PAUSE_BEFORE_CLICK, randomDelay, sleep } from './pause';
 import type { DelaySpec } from './pause';
 import { openPostOf } from './selectors';
 
-export interface PostClickPage<E> {
-  /** O post aberto (/p/<shortcode>/), ou null em qualquer outra página. */
-  shortcode(): string | null;
+export interface ClickPage<E> {
   measure(el: E): Measure;
   scrollIntoView(el: E): void;
   click(el: E): void;
@@ -17,6 +15,11 @@ export interface PostClickPage<E> {
   sleep(ms: number): Promise<void>;
   delay(spec: DelaySpec): number;
   now(): number;
+}
+
+export interface PostClickPage<E> extends ClickPage<E> {
+  /** O post aberto (/p/<shortcode>/), ou null em qualquer outra página. */
+  shortcode(): string | null;
 }
 
 export interface PostClickRequest {
@@ -33,9 +36,16 @@ export const POST_CLICK_REPLY_RESERVE_MS = 50;
 /** Espaço mínimo para as pausas e o clique. */
 export const POST_CLICK_MIN_ACT_MS = 600;
 
-/** find: o controle agora, ou null (recusa com missing, sem clicar). */
-export async function clickInPost<E, M extends string>(
+/** O gesto no post aberto (as sessões 4.1 e 4.2). */
+export function clickInPost<E, M extends string>(
   page: PostClickPage<E>, req: PostClickRequest, find: () => E | null, missing: M,
+): Promise<PostClickAnswer | { error: 'TIMEOUT' | 'WRONG_PAGE' | M }> {
+  return clickOnPage(page, req, () => page.shortcode() === req.shortcode, find, missing);
+}
+
+/** onPage: a aba está na página do controle; find: o controle agora, ou null (recusa com missing, sem clicar). */
+export async function clickOnPage<E, M extends string>(
+  page: ClickPage<E>, req: { budgetMs: number }, onPage: () => boolean, find: () => E | null, missing: M,
 ): Promise<PostClickAnswer | { error: 'TIMEOUT' | 'WRONG_PAGE' | M }> {
   const deadline = page.now() + req.budgetMs;
   const room = () => deadline - page.now() - POST_CLICK_REPLY_RESERVE_MS;
@@ -45,7 +55,7 @@ export async function clickInPost<E, M extends string>(
     if (d > 0) await page.sleep(d);
   };
   const look = (): { el: E } | { error: 'WRONG_PAGE' | M } => {
-    if (page.shortcode() !== req.shortcode) return { error: 'WRONG_PAGE' };
+    if (!onPage()) return { error: 'WRONG_PAGE' };
     const el = find();
     return el !== null && isRendered(page.measure(el)) ? { el } : { error: missing };
   };
@@ -78,9 +88,13 @@ export function oneAtATime<Q, A>(act: (req: Q) => Promise<A>): (req: Q) => Promi
 
 /** PostClickPage sobre o DOM de verdade. */
 export function domPostClickPage(win: Window & typeof globalThis): PostClickPage<Element> {
+  return { ...domClickPage(win), shortcode: () => openPostOf(win.location.pathname) };
+}
+
+/** ClickPage sobre o DOM de verdade. */
+export function domClickPage(win: Window & typeof globalThis): ClickPage<Element> {
   const nav = domNavigatePage(win);
   return {
-    shortcode: () => openPostOf(win.location.pathname),
     measure: (el) => nav.measure(el as HTMLAnchorElement),
     scrollIntoView: (el) => el.scrollIntoView({ behavior: 'smooth', block: 'center' }),
     click: (el) => dispatchClick(el, win),

@@ -2,6 +2,8 @@ import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
 import { CONTENT_GUARD_KEY, answerStatus, detectLoggedIn, hasCookie, shouldRegister } from '../src/page';
 import { LOGGED_IN_COOKIE, SELECTORS } from '../src/selectors';
+import { parseContentStatus } from '../src/messages';
+import { connectionsDialog, profilePage, unfollowDialog } from './connections-dom';
 
 // Páginas inventadas: só a estrutura que a checagem olha, nenhum dado real do Instagram.
 const LOGIN_PAGE = `<main><form id="loginForm"><input name="username" type="text"><input name="password" type="password"><button type="submit">Entrar</button></form></main>`;
@@ -64,6 +66,28 @@ describe('answerStatus', () => {
   it('página em segundo plano: hidden (prerender e afins também)', () => {
     expect(answerStatus(page(HOME_PAGE, [], 'hidden')).visibility).toBe('hidden');
     expect(answerStatus(page(HOME_PAGE, [], 'prerender')).visibility).toBe('hidden');
+  });
+});
+
+describe('listOpen (sessão 4.3)', () => {
+  const status = (html: string) => {
+    const doc = new JSDOM(html, { url: 'https://www.instagram.com/conta_exemplo/' }).window.document;
+    return answerStatus({ querySelector: (s: string) => doc.querySelector(s), querySelectorAll: (s: string) => doc.querySelectorAll(s), cookie: '', visibilityState: 'visible' } as Parameters<typeof answerStatus>[0]);
+  };
+
+  it('só com o diálogo de uma das listas aberto', () => {
+    expect(status(profilePage() + connectionsDialog()).listOpen).toBe(true);
+    expect(status(profilePage() + connectionsDialog('Seguindo')).listOpen).toBe(true);
+    for (const html of [profilePage(), profilePage() + unfollowDialog, profilePage() + connectionsDialog('Curtidas'), profilePage() + connectionsDialog() + unfollowDialog]) {
+      expect(status(html)).not.toHaveProperty('listOpen');
+    }
+  });
+
+  it('parseContentStatus mantém listOpen, só quando é true', () => {
+    const base = { loggedIn: true, visibility: 'visible' };
+    expect(parseContentStatus(status(profilePage() + connectionsDialog()))?.listOpen).toBe(true);
+    expect(parseContentStatus({ ...base, listOpen: true })).toEqual({ ...base, listOpen: true });
+    for (const listOpen of [false, 'true', 1, null]) expect(parseContentStatus({ ...base, listOpen })).toEqual(base);
   });
 });
 

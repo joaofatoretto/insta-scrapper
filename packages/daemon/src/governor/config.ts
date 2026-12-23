@@ -3,7 +3,7 @@
 // campo (o daemon não sobe); nunca volta para os padrões em silêncio.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACTION_CLASSES, BREAKER_DEFAULTS, ENRICH_PER_DAY, GOVERNOR_CLASS_DEFAULTS, LOCAL_HARD_CAPS, LONG_PAUSE, USAGE_BLOCKS } from '@insta/shared';
+import { ACTION_CLASSES, BREAKER_DEFAULTS, CONNECTIONS_HARD_PER_DAY, CONNECTIONS_PER_DAY, ENRICH_PER_DAY, GOVERNOR_CLASS_DEFAULTS, LOCAL_HARD_CAPS, LONG_PAUSE, USAGE_BLOCKS } from '@insta/shared';
 import type { ActionClass, DelaySpec } from '@insta/shared';
 import { z } from 'zod';
 
@@ -73,6 +73,8 @@ export const governorConfigSchema = z
      * perDay de page_view.
      */
     enrichPerDay: z.number().int().min(0).max(LOCAL_HARD_CAPS.page_view.perDay),
+    /** Teto de pessoas das listas de seguidores e seguindo nas últimas 24 h, as duas juntas (sessão 4.3), além dos tetos de connections_scroll. */
+    connectionsPerDay: z.number().int().min(0).max(CONNECTIONS_HARD_PER_DAY),
     /** Pausa longa ocasional somada ao intervalo humano, com esta probabilidade por ação (classes sem longPause própria). */
     longPause: longPauseSchema,
     /** Blocos de uso: duração de um bloco e do descanso entre blocos. */
@@ -151,6 +153,7 @@ export function defaultGovernorConfig(timeZone: string = systemTimeZone()): Gove
   return {
     classes,
     enrichPerDay: ENRICH_PER_DAY,
+    connectionsPerDay: CONNECTIONS_PER_DAY,
     longPause: { probability: LONG_PAUSE.probability, spec: copy(LONG_PAUSE.spec) },
     usageBlocks: { block: copy(USAGE_BLOCKS.block), break: copy(USAGE_BLOCKS.break) },
     // Sem janela (decisão do usuário em 18/12/2026): o governador não recusa por horário. Janela opcional na config.

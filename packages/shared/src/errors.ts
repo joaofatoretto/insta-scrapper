@@ -55,6 +55,18 @@ export const ErrorCode = {
   NO_LIKES: 'NO_LIKES',
   /** likes_open: depois do clique o coração do post mudou de estado. Não deveria acontecer: o job para e o usuário confere o post. */
   LIKE_CHANGED: 'LIKE_CHANGED',
+  // Seguidores e seguindo (sessão 4.3)
+  /** connections_open: o perfil não mostra, na forma conhecida, o contador que abre a lista pedida: nada clicado. */
+  NO_LIST: 'NO_LIST',
+  /**
+   * connections_open: depois do clique o botão de seguir do perfil mudou de estado. Não deveria acontecer: o job para, nenhuma lista
+   * abre até o daemon reiniciar e o usuário confere o perfil.
+   */
+  FOLLOW_CHANGED: 'FOLLOW_CHANGED',
+  /** connections_open: abriu um diálogo que não é a lista pedida. Nada nele é clicado, nem para fechar; mesma parada de FOLLOW_CHANGED. */
+  UNEXPECTED_DIALOG: 'UNEXPECTED_DIALOG',
+  /** O teto de 24 h das listas de seguidores e seguindo acabou (pessoas ou gestos): o job pausa com o cursor salvo e o retryAt. */
+  CONNECTIONS_DAY_LIMIT: 'CONNECTIONS_DAY_LIMIT',
   // Busca (sessão 2.4)
   /** search_type: nenhuma caixa de busca visível na página; nada foi clicado nem digitado (abra /explore/ e tente de novo). */
   NO_SEARCH_BOX: 'NO_SEARCH_BOX',

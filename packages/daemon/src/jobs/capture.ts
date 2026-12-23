@@ -30,11 +30,18 @@ export async function navigateFresh(ctx: StepContext, url: string): Promise<Capt
   return nav.data.pageId === mark.data.pageId ? { pageId: nav.data.pageId, afterSeq: mark.data.nextSeq } : { pageId: nav.data.pageId, afterSeq: 0 };
 }
 
-/** Primeira resposta com o friendly name depois do cursor; null no TIMEOUT (a página não pediu: cache). */
-export async function waitFor(ctx: StepContext, friendlyName: string, at: CaptureAt, timeoutMs: number): Promise<NetEntry | null> {
+/** Qual resposta: o friendly name de uma consulta GraphQL, ou o caminho inteiro de um pedido REST (seguidores e seguindo, sessão 4.3). */
+export type NetMatch = string | { path: string };
+
+export function matchesNet(e: NetEntry, m: NetMatch): boolean {
+  return typeof m === 'string' ? e.friendlyName === m : e.friendlyName === undefined && new URL(e.url).pathname === m.path;
+}
+
+/** Primeira resposta de m depois do cursor; null no TIMEOUT (a página não pediu: cache). */
+export async function waitFor(ctx: StepContext, m: NetMatch, at: CaptureAt, timeoutMs: number): Promise<NetEntry | null> {
   try {
     const r = netWaitResultSchema.safeParse(
-      await ctx.call('net_wait', { filter: { friendlyName }, afterSeq: at.afterSeq, pageId: at.pageId, timeoutMs }),
+      await ctx.call('net_wait', { filter: typeof m === 'string' ? { friendlyName: m } : { path: m.path }, afterSeq: at.afterSeq, pageId: at.pageId, timeoutMs }),
     );
     if (!r.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
     return r.data.entry;
@@ -183,7 +190,8 @@ export function postInEntry(e: NetEntry, shortcode: string): FoundPost | null {
   return { post, source: e.kind === 'embedded' ? 'embedded' : 'network', warnings: p.result.warnings.length };
 }
 
-async function bufferEnd(ctx: StepContext): Promise<{ pageId: string; nextSeq: number }> {
+/** A página da aba agora e o fim do buffer dela. */
+export async function bufferEnd(ctx: StepContext): Promise<{ pageId: string; nextSeq: number }> {
   const r = netResponsesResultSchema.safeParse(await ctx.call('net_responses', { afterSeq: Number.MAX_SAFE_INTEGER, limit: 1 }));
   if (!r.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
   return { pageId: r.data.pageId, nextSeq: r.data.nextSeq };

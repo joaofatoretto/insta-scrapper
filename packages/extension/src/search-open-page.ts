@@ -19,6 +19,7 @@ import { PAUSE_BEFORE_CLICK, PAUSE_BEFORE_ENTER, randomDelay, sleep } from './pa
 import type { DelaySpec } from './pause';
 import { isSearchQuery } from './search-type-page';
 import {
+  inPeopleDialog,
   SEARCH_NEAR_CLICKABLES, SEARCH_ROW_CLICKABLE, SELECTORS, classifySearchHref, findQueryText, findSearchSeeAll, searchRoleOf,
 } from './selectors';
 import type { ElementLike } from './selectors';
@@ -405,7 +406,7 @@ export function domSearchOpenPage(win: Window & typeof globalThis): SearchOpenPa
       }),
     );
   return {
-    inputs: () => Array.from(doc.querySelectorAll<HTMLElement>(SELECTORS.searchInput)),
+    inputs: () => Array.from(doc.querySelectorAll<HTMLElement>(SELECTORS.searchInput)).filter((el) => !inPeopleDialog(el)),
     links: () => Array.from(doc.querySelectorAll<HTMLElement>(SELECTORS.link)),
     href: (el) => {
       try {

@@ -161,7 +161,7 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
   it('o servidor MCP expõe as tools ig_status, ig_limits e as de job', async () => {
     const r = await rig({ connectExtension: false });
     const { tools } = await r.mcp.listTools();
-    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
+    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'get_followers', 'get_following', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
   });
 
   it('aba aberta, logada e visível: conectado + logado + URL + visível', async () => {
@@ -207,7 +207,7 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
 
   it('o MCP não expõe o reset do disjuntor: nenhuma tool de reset e nenhum uso de breaker_reset no código', async () => {
     const r = await rig({ connectExtension: false });
-    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
+    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'get_followers', 'get_following', 'enrich_users', 'filter_users', 'download_media', 'export_to_video_script']);
     const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
     for (const f of readdirSync(src)) expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/breaker_reset|local_guard_reset|BREAKER_RESET/);
   });
@@ -221,7 +221,10 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
     expect(t).toContain('Disjuntor: ABERTO (SCREEN_RESTRICTED, screen) até ' + new Date(closesAt).toISOString());
     expect(t).toContain('Não tente contornar');
     expect(t).not.toMatch(/pnpm breaker|breaker_reset/);
-    expect(t.split('\n').filter((l) => /^[a-z_]+: hora /.test(l))).toHaveLength(8);
+    expect(t.split('\n').filter((l) => /^[a-z_]+: hora /.test(l))).toHaveLength(9);
+    // Sessão 4.3: a classe das listas de seguidores e seguindo e o teto de pessoas delas.
+    expect(t).toMatch(/^connections_scroll: hora 0\//m);
+    expect(t).toContain('pessoas de seguidores e seguindo: dia 0/500 (resta 500)');
   });
 
   it('ig_limits mostra o horário ativo: dia inteiro por padrão; com janela na config, a janela, dentro ou fora e a próxima troca', async () => {

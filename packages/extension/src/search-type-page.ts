@@ -11,7 +11,7 @@ import {
   PAUSE_KEY_HESITATION, randomDelay, sleep,
 } from './pause';
 import type { DelaySpec } from './pause';
-import { SELECTORS } from './selectors';
+import { inPeopleDialog, SELECTORS } from './selectors';
 
 export interface SearchBoxPage<E extends object> {
   /** Inputs da caixa de busca (SELECTORS.searchInput). */
@@ -290,7 +290,7 @@ export function domSearchPage(win: Window & typeof globalThis): SearchBoxPage<HT
   const input = (el: HTMLElement, inputType: string, data: string | null) =>
     el.dispatchEvent(new win.InputEvent('input', { bubbles: true, composed: true, inputType, data }));
   return {
-    inputs: () => Array.from(doc.querySelectorAll<HTMLElement>(SELECTORS.searchInput)),
+    inputs: () => Array.from(doc.querySelectorAll<HTMLElement>(SELECTORS.searchInput)).filter((el) => !inPeopleDialog(el)),
     measure: (el) => {
       const r = el.getBoundingClientRect();
       const s = win.getComputedStyle(el);

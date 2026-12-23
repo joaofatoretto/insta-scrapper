@@ -9,7 +9,7 @@ import {
   TAGGED_CACHE_MAX_AGE_MS, TAGGED_DEFAULT_FIELDS, TAGGED_DEFAULT_LIMIT, TAGGED_FIELDS, TAGGED_MAX_LIMIT, jobListResultSchema, jobResultSchema,
   postsListResultSchema, profileHandleFromInput, similarListResultSchema,
 } from '@insta/shared';
-import type { JobView, PostsListResult, RpcResponse, SimilarAccount, SimilarDepth, SimilarListResult } from '@insta/shared';
+import type { JobView, Liker, PostsListResult, RpcResponse, SimilarAccount, SimilarDepth, SimilarListResult } from '@insta/shared';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { DaemonError } from './client';
 import type { DaemonClient } from './client';
@@ -59,7 +59,7 @@ export interface Listed {
   ageMs: number | null;
 }
 interface Plan<L extends Listed> {
-  type: 'similar' | 'tagged' | 'comments' | 'audience' | 'likers';
+  type: 'similar' | 'tagged' | 'comments' | 'audience' | 'likers' | 'followers' | 'following';
   params: Record<string, unknown>;
   refresh: boolean;
   offset: number;
@@ -89,7 +89,7 @@ export async function run<L extends Listed>(client: DaemonClient, p: Plan<L>): P
   if (p.jobId !== null) {
     const got = await listed(p.jobId);
     if ('error' in got) return got;
-    if (!sameParams(got.list.job.params, p.params)) return { error: badRequest('job_id é de outro pedido: repita os parâmetros da resposta que o trouxe.') };
+    if (got.list.job.type !== p.type || !sameParams(got.list.job.params, p.params)) return { error: badRequest('job_id é de outro pedido: repita os parâmetros da resposta que o trouxe.') };
     return { list: got.list, job: got.list.job, source: got.list.job.status === 'done' ? 'cache' : 'partial', reused: false };
   }
   const r = await client.rpc(Method.job_list, { status: [...ACTIVE_STATUSES, 'done'], fields: ['status', 'progress', 'params', 'summary'], limit: COMPACT.maxLimit });
@@ -174,6 +174,22 @@ export function commonHints(r: Ran<Listed>, tool: string, page: 'perfil' | 'post
     );
   }
   return h;
+}
+
+/** Uma pessoa de uma lista (quem curtiu, seguidores, seguindo), com os textos cortados; o que o banco não sabe não sai. */
+export function personOut(p: Omit<Liker, 'id'>): { o: Record<string, unknown>; cut: number } {
+  let cut = 0;
+  const text = (s: string | null) => {
+    if (s === null) return null;
+    const c = cutText(s);
+    if (c.cut) cut++;
+    return c.text;
+  };
+  const o: Record<string, unknown> = { username: text(p.username), fullName: text(p.fullName) };
+  if (p.isVerified === true) o.isVerified = true;
+  if (p.isPrivate !== null) o.isPrivate = p.isPrivate;
+  if (p.followers !== null) o.followers = p.followers;
+  return { o, cut };
 }
 
 /** provisional: a ordem da lista ainda muda (ranking de um job em andamento): sem nextOffset. O corpo comum: a lista cabe no teto de caracteres, com truncated (textos cortados e a próxima página) e as dicas. */
