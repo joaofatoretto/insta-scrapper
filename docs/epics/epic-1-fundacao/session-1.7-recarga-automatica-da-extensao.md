@@ -1,9 +1,10 @@
 ---
-status: review
+status: done
 priority: P2
 estimate: S
 depends_on: [session-1.6]
 assignee: claude
+done_at: 2026-12-19T16:23:56-03:00
 ---
 # Sessão 1.7 — Recarga automática da extensão
 

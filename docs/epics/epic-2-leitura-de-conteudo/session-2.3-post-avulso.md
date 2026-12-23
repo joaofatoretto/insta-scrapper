@@ -1,9 +1,10 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: S
 depends_on: [session-2.2]
 assignee: claude
+done_at: 2026-12-19T16:23:59-03:00
 ---
 # Sessão 2.3 — Post avulso
 

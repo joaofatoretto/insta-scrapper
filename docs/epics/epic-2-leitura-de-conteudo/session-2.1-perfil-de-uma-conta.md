@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: S
 depends_on: [session-1.5, session-1.6]
+done_at: 2026-12-19T16:23:58-03:00
 ---
 # Sessão 2.1 — Perfil de uma conta
 

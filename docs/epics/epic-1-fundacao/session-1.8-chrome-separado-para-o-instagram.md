@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P2
 estimate: S
 assignee: claude
+done_at: 2026-12-19T16:23:57-03:00
 ---
 # Sessão 1.8 — Chrome separado para o Instagram
 

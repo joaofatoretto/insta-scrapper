@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: M
 depends_on: [session-2.1]
+done_at: 2026-12-19T16:23:59-03:00
 ---
 # Sessão 2.2 — Posts de uma conta
 

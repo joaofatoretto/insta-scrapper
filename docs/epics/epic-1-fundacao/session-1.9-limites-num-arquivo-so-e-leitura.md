@@ -1,9 +1,10 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: S
 depends_on: [session-1.4]
 assignee: claude
+done_at: 2026-12-19T16:23:58-03:00
 ---
 # Sessão 1.9 — Limites num arquivo só e leitura mais rápida
 
