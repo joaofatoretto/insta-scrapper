@@ -19,7 +19,7 @@ Situação em 23/12/2026: primeira do épico na nova ordem (decisão do usuário
 - [x] **T1 — Sugeridas.** Captura as contas sugeridas do perfil; profundidade 1 ou 2 com teto.
 - [x] **T2 — Marcações.** Aba de marcados do perfil com limite.
 - [x] **T3 — Tools.** similar_accounts e get_tagged, gravando no banco.
-- [ ] **T4 — Descoberta do /viral.** O fetch.py local ganha um modo de sugeridas e o vf-scout usa as sugeridas dos criadores que se destacaram como candidatas, antes do prescreen.
+- [x] **T4 — Descoberta do /viral.** O fetch.py local ganha um modo de sugeridas e o vf-scout usa as sugeridas dos criadores que se destacaram como candidatas, antes do prescreen.
 
 ## Detalhes
 ### T1 — Sugeridas
@@ -97,3 +97,13 @@ Nada depende de mudança nova no insta-scrapper. No video-script mudariam:
 - Ao vivo, com daemon e servidor MCP recém-compilados, num criador público de uns 100 mil seguidores que ainda não tinha sido lido por estas tools: `similar_accounts` trouxe 78 contas (parada `end`) e a repetição veio do banco; `get_tagged` com `limit` 12 trouxe 12 posts de 6 donos (parada `limit`); `depth` 2 sem `limit` deu `BAD_REQUEST`. Custo: 2 `page_view`, nenhuma rolagem, disjuntor fechado.
 - Todas as arestas `suggested` e `tagged` do banco têm o job de origem.
 - Varredura do que entra no commit contra o banco local (handles, nomes, ids, shortcodes, contas do usuário, caminhos): nada real.
+
+### 2026-12-23 — Claude (coordenador)
+
+**T4 aprovada pelo usuário em 23/12/2026, feita e validada ao vivo. Sessão aceita inteira.**
+
+- **O que mudou no video-script (só os quatro arquivos aprovados):** `scripts/fetch.py` ganhou o modo `ig-similar --accounts a,b,c [--limit 100]`, só na fonte local: um job `similar` de profundidade 1 por conta-semente, `runs/R/similar.json` gravado depois de cada uma (`accounts` = candidatas, primeiro as sugeridas por mais sementes; `left_out` = privadas, sementes e as que já estão na run, com o motivo), sem exportar posts nem tocar em `reels.txt`. `.claude/agents/vf-scout.md` ganhou o passo antes do prescreen, com 5 a 8 contas que se destacaram e o aviso de dado não confiável. `.claude/skills/viral/SKILL.md` e `CLAUDE.md` citam o modo.
+- **Desvio da proposta:** `--depth 2` ficou de fora; várias sementes na profundidade 1 cobrem a necessidade por menos `page_view`.
+- **Testes do subcoordenador, sem Instagram:** daemon falso em outra porta (repetidas, privadas, já na run, `--limit`, `NO_SUGGESTIONS`, `SUGGESTIONS_UNAVAILABLE`, conta inexistente, disjuntor aberto, daemon parado, retomada depois de `--max-wait`) e o código real do daemon com a aba simulada. Os outros modos ig-* saíram iguais aos de antes.
+- **Revisão do coordenador:** li o diff inteiro. `py_compile` ok; `--source apify` recusa com código 1 e nada gasto. Ao vivo, com 2 criadores públicos: 37 e 32 sugeridas, 67 candidatas, 2 sugeridas pelas duas sementes, 2 `page_view` e nenhuma rolagem. A segunda chamada reaproveitou as duas leituras. O sha256 de `data/apify-spend.jsonl` não mudou, disjuntor fechado, e a run de teste foi apagada.
+- **Não atualizado:** `share/viral-formats/` do video-script tem cópias antigas de `fetch.py` e `vf-scout.md`, sem este modo. Ficou fora da aprovação.
