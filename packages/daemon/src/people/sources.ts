@@ -8,7 +8,7 @@ import { LIKERS } from '../jobs/likers';
 import { SIMILAR } from '../jobs/similar';
 import type { JobRecord } from '../jobs/types';
 
-/** Uma pessoa da lista: o id, o handle como está no banco, ou os dois (de um handle dado, o id só se ele já foi visto). */
+/** Uma pessoa da lista: o id, o handle como está no banco, ou os dois (de um handle dado, o id só se o banco sabe de quem ele é). */
 export interface PersonRef {
   id: string | null;
   handle: string | null;
@@ -51,6 +51,23 @@ function distinct(people: readonly PersonRef[]): PersonRef[] {
   return people.filter((p) => p.id === null || (!seen.has(p.id) && seen.add(p.id)));
 }
 
+/**
+ * De quem é este handle, pelo que o banco sabe: de quem o tem agora; sem ninguém, de quem a última consulta dele achou (a pessoa trocou de
+ * handle depois). Mais de uma pessoa com ele (um deles é velho): a da consulta, se ela é a notícia mais nova; senão null, nunca um palpite.
+ */
+function idOfHandle(store: Store, handle: string): string | null {
+  const lookup = store.profileLookups([handle])[0];
+  const holders = store.usersByUsername(handle);
+  if (holders.length === 0) return lookup?.user_id ?? null;
+  if (holders.length === 1) {
+    // Uma consulta mais nova achou outra pessoa: a linha de quem o tem no banco é velha.
+    const moved = lookup !== undefined && lookup.user_id !== null && lookup.user_id !== holders[0]!.id && lookup.read_at > holders[0]!.updated_at;
+    return moved ? null : holders[0]!.id;
+  }
+  const read = lookup === undefined ? undefined : holders.find((u) => u.id === lookup.user_id);
+  return read !== undefined && holders.every((u) => u === read || u.updated_at < lookup!.read_at) ? read.id : null;
+}
+
 export function resolvePeople(store: Store, source: PeopleSource, weights: AudienceWeights = AUDIENCE_WEIGHTS): { origin: PeopleOrigin; people: PersonRef[] } | { error: RpcResponse } {
   if ('jobId' in source) {
     const job = store.getJob(source.jobId);
@@ -64,9 +81,8 @@ export function resolvePeople(store: Store, source: PeopleSource, weights: Audie
     if (!store.getPeopleList(source.listId)) return { error: rpcErr(ErrorCode.NOT_FOUND, 'Lista não encontrada.') };
     return { origin: { kind: 'list', id: source.listId, jobType: null, jobStatus: null }, people: store.peopleListItems(source.listId).map((x) => byId(store)(x.user_id)) };
   }
-  const lookups = new Map(store.profileLookups(source.handles).map((l) => [l.handle, l.user_id]));
   return {
     origin: { kind: 'handles', id: null, jobType: null, jobStatus: null },
-    people: distinct(source.handles.map((handle) => ({ id: lookups.get(handle) ?? store.usersByUsername(handle)[0]?.id ?? null, handle }))),
+    people: distinct(source.handles.map((handle) => ({ id: idOfHandle(store, handle), handle }))),
   };
 }

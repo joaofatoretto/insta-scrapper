@@ -1,7 +1,7 @@
 // Leads (sessão 5.1): uma pessoa do Instagram por lead, com origens, listas, etiquetas, notas e o funil com histórico. Só o banco. Cada
 // mudança conta como atividade (leads.updated_at), de onde a retenção (retention.ts) decide quem é frio. Notas e motivos são textos do
 // usuário e nunca vão para log.
-import { ErrorCode, LEAD_CONTACT_STATUSES, LEAD_NAME_MAX_CHARS, LEAD_NOTE_MAX_CHARS, LEAD_REASON_MAX_CHARS } from '@insta/shared';
+import { ErrorCode, LEAD_CONTACT_STATUSES, LEAD_NAME_MAX_CHARS, LEAD_NOTE_MAX_CHARS, LEAD_REASON_MAX_CHARS, leadName } from '@insta/shared';
 import type { LeadContactStatus, LeadInteraction, LeadStatus, SuppressionReason } from '@insta/shared';
 import { POST_ID_PATTERN, USER_ID_PATTERN } from '../db/store';
 import type { Store } from '../db/store';
@@ -54,12 +54,6 @@ export type LeadResult = { ok: true; changed: boolean } | { ok: false; code: typ
 
 const bad = (message: string): LeadResult => ({ ok: false, code: ErrorCode.BAD_REQUEST, message });
 const NOT_A_LEAD: LeadResult = { ok: false, code: ErrorCode.NOT_FOUND, message: 'Lead não encontrado.' };
-
-/** Nome de lista ou etiqueta: espaços aparados; null = vazio ou longo demais. */
-function cleanName(raw: string): string | null {
-  const s = raw.normalize('NFC').trim().replace(/\s+/g, ' ');
-  return s === '' || s.length > LEAD_NAME_MAX_CHARS ? null : s;
-}
 
 function targetOf(s: LeadSource): string | null {
   if (s.interaction === 'manual') return '';
@@ -135,6 +129,11 @@ export class Leads {
     });
   }
 
+  /** O status de agora; null = não é lead. */
+  status(userId: string): LeadStatus | null {
+    return this.#row(userId)?.status ?? null;
+  }
+
   /** A ficha inteira. */
   get(userId: string): Lead | null {
     const row = this.#row(userId);
@@ -189,11 +188,16 @@ export class Leads {
 
   /** O id da lista com este nome (sem diferença de maiúscula), criada se não existe; null = nome inválido. */
   list(name: string): number | null {
-    const clean = cleanName(name);
+    const clean = leadName(name);
     if (clean === null) return null;
     const key = clean.toLowerCase();
     this.#run('INSERT INTO lists (key, name, created_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING', key, clean, this.#store.now());
     return this.#all<{ id: number }>('SELECT id FROM lists WHERE key = ?', key)[0]!.id;
+  }
+
+  /** A lista com este nome, com o nome como foi criada; null = não existe. */
+  findList(name: string): { id: number; name: string } | null {
+    return this.#all<{ id: number; name: string }>('SELECT id, name FROM lists WHERE key = ?', (leadName(name) ?? '').toLowerCase())[0] ?? null;
   }
 
   addToList(userId: string, listId: number): LeadResult {
@@ -209,7 +213,7 @@ export class Leads {
 
   /** Etiqueta em minúsculas, sem repetir. */
   addTag(userId: string, tag: string): LeadResult {
-    const clean = cleanName(tag);
+    const clean = leadName(tag);
     if (clean === null) return bad('A etiqueta tem de 1 a ' + LEAD_NAME_MAX_CHARS + ' caracteres.');
     return this.#change(userId, () => ({
       ok: true, changed: this.#run('INSERT OR IGNORE INTO lead_tags (lead_id, tag, added_at) VALUES (?, ?, ?)', userId, clean.toLowerCase(), this.#store.now()) > 0,
@@ -217,7 +221,7 @@ export class Leads {
   }
 
   removeTag(userId: string, tag: string): LeadResult {
-    return this.#change(userId, () => ({ ok: true, changed: this.#run('DELETE FROM lead_tags WHERE lead_id = ? AND tag = ?', userId, (cleanName(tag) ?? '').toLowerCase()) > 0 }));
+    return this.#change(userId, () => ({ ok: true, changed: this.#run('DELETE FROM lead_tags WHERE lead_id = ? AND tag = ?', userId, (leadName(tag) ?? '').toLowerCase()) > 0 }));
   }
 
   addNote(userId: string, text: string): LeadResult {

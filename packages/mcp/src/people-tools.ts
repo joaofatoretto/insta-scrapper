@@ -27,21 +27,27 @@ export interface SourceArgs {
   list_id?: string | undefined;
 }
 
-/** A origem pedida (exatamente uma), ou a mensagem do que está errado. */
-function sourceOf(args: SourceArgs): PeopleSource | string {
-  const given = (['job_id', 'handles', 'list_id'] as const).filter((k) => args[k] !== undefined);
-  if (given.length !== 1) return 'diga de onde vêm as pessoas com um destes: job_id, handles ou list_id.';
-  if (args.job_id !== undefined) return JOB_ID_PATTERN.test(args.job_id) ? { jobId: args.job_id } : 'job_id é o id de um job (uuid).';
-  if (args.list_id !== undefined) return JOB_ID_PATTERN.test(args.list_id) ? { listId: args.list_id } : 'list_id é o listId de uma resposta de filter_users (uuid).';
-  const list = typeof args.handles === 'string' ? [args.handles] : args.handles!;
+/** Handles ou URLs de perfil dados pelo usuário, ou a mensagem do que está errado. */
+export function handlesOf(given: string | string[]): string[] | string {
+  const list = typeof given === 'string' ? [given] : given;
   if (list.length < 1 || list.length > PEOPLE_MAX_HANDLES) return 'handles é uma lista de 1 a ' + PEOPLE_MAX_HANDLES + '.';
   const parsed = list.map((h) => profileHandleFromInput(h));
   const wrong = parsed.flatMap((h, i) => (h === null ? [i + 1] : []));
   if (wrong.length > 0) return 'handles inválidos nas posições ' + wrong.slice(0, 10).join(', ') + ': use "@handle", "handle" ou a URL do perfil.';
-  return { handles: parsed as string[] };
+  return parsed as string[];
 }
 
-function personOut(p: Person, fields: readonly PeopleField[]): { o: Record<string, unknown>; cut: number } {
+/** A origem pedida (exatamente uma), ou a mensagem do que está errado. */
+export function sourceOf(args: SourceArgs): PeopleSource | string {
+  const given = (['job_id', 'handles', 'list_id'] as const).filter((k) => args[k] !== undefined);
+  if (given.length !== 1) return 'diga de onde vêm as pessoas com um destes: job_id, handles ou list_id.';
+  if (args.job_id !== undefined) return JOB_ID_PATTERN.test(args.job_id) ? { jobId: args.job_id } : 'job_id é o id de um job (uuid).';
+  if (args.list_id !== undefined) return JOB_ID_PATTERN.test(args.list_id) ? { listId: args.list_id } : 'list_id é o listId de uma resposta de filter_users (uuid).';
+  const handles = handlesOf(args.handles!);
+  return typeof handles === 'string' ? handles : { handles };
+}
+
+export function personOut(p: Person, fields: readonly PeopleField[]): { o: Record<string, unknown>; cut: number } {
   let cut = 0;
   const text = (s: string | null) => {
     if (s === null) return null;
@@ -62,14 +68,17 @@ function personOut(p: Person, fields: readonly PeopleField[]): { o: Record<strin
   return { o, cut };
 }
 
-const originOut = (o: PeopleOrigin): Record<string, unknown> => ({ kind: o.kind, ...(o.id !== null ? { id: o.id } : {}), ...(o.jobType !== null ? { jobType: o.jobType } : {}) });
-function originHint(o: PeopleOrigin): string[] {
+export const originOut = (o: PeopleOrigin): Record<string, unknown> => ({ kind: o.kind, ...(o.id !== null ? { id: o.id } : {}), ...(o.jobType !== null ? { jobType: o.jobType } : {}) });
+export function originHint(o: PeopleOrigin): string[] {
   if (o.jobStatus === null || o.jobStatus === 'done') return [];
   return ['O job de origem está ' + o.jobStatus + ': a lista tem só quem ele já leu, e a ordem ainda pode mudar.'];
 }
 
 /** O corpo com quantas pessoas couberem no teto de caracteres. */
-function answer(head: Record<string, unknown>, key: 'sample' | 'people', items: { o: Record<string, unknown>; cut: number }[], hints: string[], paged: { offset: number; total: number } | null): CallToolResult {
+export function answer(
+  head: Record<string, unknown>, key: 'sample' | 'people' | 'leads', items: { o: Record<string, unknown>; cut: number }[], hints: string[], paged: { offset: number; total: number } | null,
+  notice: string = PEOPLE_UNTRUSTED_NOTICE,
+): CallToolResult {
   return out(
     fitList(items.length, (n) => {
       const body: Record<string, unknown> = { ...head, [key]: items.slice(0, n).map((x) => x.o) };
@@ -81,7 +90,7 @@ function answer(head: Record<string, unknown>, key: 'sample' | 'people', items: 
         truncated[key] = { shown: n, of: paged.total, ...(next < paged.total ? { nextOffset: next } : {}) };
       }
       if (Object.keys(truncated).length > 0) body.truncated = truncated;
-      if (n > 0) body.untrusted = PEOPLE_UNTRUSTED_NOTICE;
+      if (n > 0) body.untrusted = notice;
       if (hints.length > 0) body.hints = hints;
       return body;
     }).text,

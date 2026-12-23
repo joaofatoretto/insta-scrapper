@@ -2,13 +2,16 @@
 // na biblioteca do video-script, pelo método video_script_export do daemon no ar (o token de ~/.config/insta/token). Saída
 // padrão: um resumo curto (só números, ids e códigos); --json: o resultado JSON do daemon no stdout (para o fetch.py do
 // video-script, sessão 3.3). "retention" (sessão 5.1) mostra quantos leads frios sairiam, e com --apply os apaga (leads_retention).
+// "export-leads" (sessão 5.2) grava uma lista de leads em CSV (leads_export).
 // Daemon fora do ar ou erro do daemon = mensagem no stderr e código 1; argumentos inválidos = uso e 2.
 import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import {
-  LEAD_RETENTION_DEFAULT_DAYS, Method, VIDEO_SCRIPT_EXPORT_TIMEOUT_MS, VIDEO_SCRIPT_MAX_POSTS, VIDEO_SCRIPT_MODES, leadsRetentionResultSchema, videoScriptExportParamsSchema, videoScriptExportResultSchema,
+  LEAD_RETENTION_DEFAULT_DAYS, LEAD_STATUSES, Method, VIDEO_SCRIPT_EXPORT_TIMEOUT_MS, VIDEO_SCRIPT_MAX_POSTS, VIDEO_SCRIPT_MODES, leadsExportParamsSchema, leadsExportResultSchema, leadsRetentionResultSchema, videoScriptExportParamsSchema, videoScriptExportResultSchema,
 } from '@insta/shared';
-import type { LeadsRetentionResult, VideoScriptExportParams, VideoScriptExportResult } from '@insta/shared';
+import type { LeadsExportParams, LeadsRetentionResult, VideoScriptExportParams, VideoScriptExportResult } from '@insta/shared';
 import { readToken, resolveConfigDir, resolvePort } from '@insta/shared/node';
 import { httpRpc } from './rpc-client';
 import type { Rpc } from './rpc-client';
@@ -17,6 +20,7 @@ import type { Rpc } from './rpc-client';
 export const EXPORT_TIMEOUT_MS = VIDEO_SCRIPT_EXPORT_TIMEOUT_MS;
 /** Apagar reescreve arquivos de resultado: folga para um banco grande. */
 const RETENTION_TIMEOUT_MS = 120_000;
+const LEADS_EXPORT_TIMEOUT_MS = 120_000;
 
 export const USAGE = [
   'Uso: pnpm -s insta export (--ids <a,b,...> | --handle <h> [--limit <n>] | --job <id> [--limit <n>]) [--run <R>] [--mode <M>] [--json]',
@@ -38,6 +42,11 @@ export const USAGE = [
   '',
   'Leads frios: sem atividade nem leitura há mais de leads.retentionDays dias (config.json, padrão ' + LEAD_RETENTION_DEFAULT_DAYS + '), fora os que estão em',
   'respondeu ou convertido. Sem --apply só conta; com --apply apaga os leads e os dados dessas pessoas, sem volta. A supressão fica.',
+  '',
+  'Uso: pnpm -s insta export-leads --list <nome> --out <arquivo.csv> [--status <s>]... [--tag <t>]... [--overwrite] [--json]',
+  '',
+  'Grava uma lista de leads em CSV, numa pasta que já existe e fora de qualquer repositório git. --status (' + LEAD_STATUSES.join(', ') + ')',
+  'e --tag exportam só parte da lista: repetidos, um dos status e todas as etiquetas. Um arquivo que já existe só é substituído com --overwrite.',
 ].join('\n');
 
 /** O relatório da retenção: só contagens. */
@@ -51,6 +60,32 @@ export function describeRetention(r: LeadsRetentionResult): string[] {
     'leads que ficam: ' + r.remaining,
     ...(r.applied || (r.leads === 0 && r.peopleLists === 0) ? [] : ['Para apagar: pnpm -s insta retention --apply']),
   ];
+}
+
+type LeadsParsed = { ok: true; params: LeadsExportParams; json: boolean } | { ok: false; reason: string };
+
+/** Os argumentos de "export-leads" → params do método. Um caminho relativo vale a partir de cwd. */
+export function parseExportLeadsArgs(args: readonly string[], cwd: string): LeadsParsed {
+  let v;
+  try {
+    v = parseArgs({
+      args: [...args],
+      options: {
+        list: { type: 'string' }, out: { type: 'string' }, status: { type: 'string', multiple: true }, tag: { type: 'string', multiple: true },
+        overwrite: { type: 'boolean' }, json: { type: 'boolean' },
+      },
+    }).values;
+  } catch {
+    return { ok: false, reason: 'argumentos inválidos' };
+  }
+  if (v.list === undefined || v.out === undefined) return { ok: false, reason: 'diga a lista (--list) e o arquivo (--out)' };
+  const r = leadsExportParamsSchema.safeParse({
+    // Um caminho do Windows vai como veio: o daemon o recusa e diz qual usar.
+    list: v.list, path: /^[a-z]:[\\/]/i.test(v.out) ? v.out : resolve(cwd, v.out), ...(v.status ? { statuses: v.status } : {}), ...(v.tag ? { tags: v.tag } : {}), ...(v.overwrite ? { overwrite: true } : {}),
+  });
+  if (r.success) return { ok: true, params: r.data, json: v.json === true };
+  const flag: Record<string, string> = { list: '--list', path: '--out', statuses: '--status', tags: '--tag' };
+  return { ok: false, reason: (flag[String(r.error.issues[0]?.path[0])] ?? 'argumento') + ' inválido' };
 }
 
 export interface InstaCliIo {
@@ -144,7 +179,7 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     io.out(USAGE);
     return 0;
   }
-  if (cmd !== 'export' && cmd !== 'retention') {
+  if (cmd !== 'export' && cmd !== 'retention' && cmd !== 'export-leads') {
     if (cmd !== undefined) io.err('insta: comando desconhecido: ' + cmd);
     io.err(USAGE);
     return 2;
@@ -162,6 +197,8 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     return httpRpc(resolvePort(env), token, timeoutMs);
   };
   if (cmd === 'retention') return retention(argv.slice(1), io, connect);
+  // O pnpm roda o script na raiz do projeto: INIT_CWD é a pasta de quem chamou.
+  if (cmd === 'export-leads') return exportLeads(argv.slice(1), io, connect, (deps.env ?? process.env).INIT_CWD ?? process.cwd());
   const parsed = parseExportArgs(argv.slice(1));
   if (!parsed.ok) {
     io.err('insta: ' + parsed.reason);
@@ -196,6 +233,29 @@ async function retention(args: readonly string[], io: InstaCliIo, connect: (time
     if (!result.success) throw new Error('o daemon respondeu fora do formato (versões diferentes? rode pnpm build e reinicie o daemon).');
     if (args.includes('--json')) io.out(JSON.stringify(result.data));
     else for (const l of describeRetention(result.data)) io.out(l);
+    return 0;
+  } catch (err) {
+    io.err('insta: ' + (err instanceof Error ? err.message : 'erro inesperado'));
+    return 1;
+  }
+}
+
+async function exportLeads(args: readonly string[], io: InstaCliIo, connect: (timeoutMs: number) => Rpc, cwd: string): Promise<number> {
+  const parsed = parseExportLeadsArgs(args, cwd);
+  if (!parsed.ok) {
+    io.err('insta: ' + parsed.reason);
+    io.err(USAGE);
+    return 2;
+  }
+  try {
+    const r = await connect(LEADS_EXPORT_TIMEOUT_MS)(Method.leads_export, parsed.params);
+    if (!r.ok) throw new Error(r.error.code + ': ' + r.error.message);
+    const result = leadsExportResultSchema.safeParse(r.result);
+    if (!result.success) throw new Error('o daemon respondeu fora do formato (versões diferentes? rode pnpm build e reinicie o daemon).');
+    const { path, leads, suppressed } = result.data;
+    if (parsed.json) io.out(JSON.stringify(result.data));
+    else if (path === null) io.out('nenhum lead com estes filtros nesta lista: nada foi gravado');
+    else io.out(leads + ' leads em ' + path + (suppressed > 0 ? ' (' + suppressed + ' na supressão, marcados na coluna suprimido: não podem receber DM)' : ''));
     return 0;
   } catch (err) {
     io.err('insta: ' + (err instanceof Error ? err.message : 'erro inesperado'));

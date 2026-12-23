@@ -47,7 +47,8 @@ function factsOf(u: UserRow | null): PersonFacts {
   };
 }
 
-function personOf(u: UserRow, score: Score | null): Person {
+/** Uma pessoa como as tools a mostram, com os dados de agora. */
+export function personOf(u: UserRow, score: Score | null): Person {
   const f = factsOf(u);
   return {
     username: u.username, fullName: f.fullName, biography: f.biography, followers: f.followers, following: n(u.following_count), posts: n(u.media_count),

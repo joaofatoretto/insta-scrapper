@@ -16,6 +16,9 @@ export { suppress, suppressionOf, unsuppress } from './leads/suppression';
 export type { PersonKey } from './leads/suppression';
 export { LeadsConfigError, loadLeadRetentionDays } from './leads/config';
 export { runRetention } from './leads/retention';
+export { originsOf } from './leads/origins';
+export { leadView, searchLeads } from './leads/search';
+export { ExportPathError, csvCell, exportTarget, leadsCsv, writeExport } from './leads/export';
 export type { ForwardOptions, MethodContext, MethodHandler } from './methods';
 export * from './governor/index';
 export {

@@ -203,7 +203,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
   // sessão 3.1: download_list.
   // Sessão 3.2: video_script_export.
   // Sessão 4.5: people_enrich, people_filter e people_list.
-  // Sessão 5.1: leads_retention.
+  // Sessão 5.1: leads_retention; sessão 5.2: leads_save, leads_list, leads_get, leads_update e leads_export.
   const methods = registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.

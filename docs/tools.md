@@ -4,7 +4,7 @@ O servidor MCP (`packages/mcp`) só fala com o daemon local (`POST /rpc` em 127.
 
 ## Convenção das respostas compactas
 
-Vale para toda tool que devolve listas ou texto do Instagram (`get_job`, `list_jobs`, `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments`, `engaged_audience`, `get_likers`, `get_followers`, `get_following`, `enrich_users`, `filter_users`). Os números ficam em `COMPACT` (`packages/shared/src/jobs.ts`); o código que aplica a convenção fica em `packages/mcp/src/compact.ts`.
+Vale para toda tool que devolve listas ou texto do Instagram (`get_job`, `list_jobs`, `get_profile`, `list_posts`, `get_post`, `ig_search`, `similar_accounts`, `get_tagged`, `get_comments`, `engaged_audience`, `get_likers`, `get_followers`, `get_following`, `enrich_users`, `filter_users`, `list_leads`, `lead`). Os números ficam em `COMPACT` (`packages/shared/src/jobs.ts`); o código que aplica a convenção fica em `packages/mcp/src/compact.ts`.
 
 | Regra | Padrão | Teto | O que acontece |
 |---|---|---|---|
@@ -387,7 +387,7 @@ Mais `limit` (1 a 100, padrão 20: só a resposta), `offset` (só com `list_id` 
 
 - **Falta de dado não é recusa.** Cada pessoa cai em uma de três contagens: `matched`; `rejected` (um dado conhecido não combina; `rejectedBy` conta por filtro, e uma pessoa pode contar em mais de um); `unknown` (nada a recusa, mas falta dado), com o motivo em `unknownBy`: `notRead` (perfil não lido), `unavailable` (não abre), `language` (só o idioma é incerto), `otherField`. Perfil lido há mais de 7 dias ainda vale e conta em `matchedStale`; quem passou só com o que a lista de origem trazia, sem o perfil lido, conta em `matchedNotRead`.
 - **Idioma:** pelas palavras de ligação da bio, sem links, @contas e #tags; estrangeirismos ("coach", "marketing") não contam. Vazia, com menos de 3 palavras, ou com evidência fraca ou dividida entre dois idiomas (confiança abaixo de 0,6) = `unknown`, nunca um palpite: muita bio curta em português fica assim.
-- **Lista salva:** quem passou fica inteiro em `listId` (`people_lists` e `people_list_items`), da maior nota para a menor, senão na ordem da origem. `list_id` sozinho lê a lista, com `offset`; com filtros, filtra de novo só essas pessoas e salva outra; também serve de origem a `enrich_users`. Ninguém passou = `listId` `null`. Não é uma lista de leads (épico 5).
+- **Lista salva:** quem passou fica inteiro em `listId` (`people_lists` e `people_list_items`), da maior nota para a menor, senão na ordem da origem. `list_id` sozinho lê a lista, com `offset`; com filtros, filtra de novo só essas pessoas e salva outra; também serve de origem a `enrich_users`. Ninguém passou = `listId` `null`. Não é uma lista de leads: `save_leads` com este `list_id` é que salva as pessoas como leads.
 - **Limite de propósito:** os filtros param no que está na tabela. Não use termos para achar atributos sensíveis das pessoas (saúde, religião, política, orientação sexual, etnia).
 
 **Nota de aderência.** Com `customerProfile` no `~/.config/insta/config.json` (fora do repositório; lido a cada chamada, sem reiniciar o daemon), cada pessoa ganha `score`, a soma de `points`, e a resposta traz `maxScore`. Cada parcela diz a regra, os pontos e o que casou (`in`, `term` ou `value`); as regras sem dado vão em `noData`, com os pontos em jogo, e não somam. Todas as regras são opcionais, com `points` inteiros de 1 a 1000:
@@ -414,6 +414,64 @@ Cada grupo de `keywords` conta uma vez, e `avoid` tira os pontos dele (a nota po
   "score":60,"points":[{"rule":"keywords","points":30,"in":"bio","term":"loja"},{"rule":"followers","points":20,"value":820},{"rule":"accountTypes","points":10,"value":"business"}]}],
  "truncated":{"people":{"shown":1,"of":31,"nextOffset":1}},"untrusted":"Os campos handle, fullName, biography, category e externalUrl vêm do Instagram …"}
 ```
+
+### `save_leads`
+Salva pessoas como leads numa lista nomeada (sessão 5.2). Só o banco local, como todas as tools de leads: nada toca no Instagram. Código em `packages/mcp/src/leads-tools.ts` e `packages/daemon/src/leads/`. O modelo, o funil e a supressão: [arquitetura](arquitetura.md#dados-e-privacidade).
+
+| Parâmetro | Tipo | Padrão |
+|---|---|---|
+| `job_id`, `list_id` ou `handles` | exatamente um: um job de pessoas (os tipos de `enrich_users`); o `listId` de um `filter_users`; 1 a 200 handles ou URLs de perfil que o banco já conhece | obrigatório |
+| `list` | nome da lista de leads, 1 a 60 caracteres, criada se não existe (sem diferença de maiúscula nem de espaço a mais) | obrigatório |
+| `limit` | só as primeiras N pessoas, na ordem da origem | todas |
+
+- **A origem de cada pessoa** sai do resultado do job: os posts que ela comentou ou curtiu, o criador que ela segue, que a segue ou de cujo perfil veio a sugestão. De uma lista de filtro, a origem é a do job de onde a lista saiu (também num filtro de filtro). `handles` = `manual`.
+- **Uma pessoa é um lead só**, pelo id do Instagram. Quem já era lead ganha a origem e a lista; status, etiquetas e notas ficam.
+- **`counts`:** `total` (a origem), `considered` (com `limit`) = `created` + `existing` + `unknown` (fora do banco: não salvos; os primeiros handles vêm em `unknown`); `added` (entraram na lista agora); `suppressed` (na supressão: salvos, marcados, nunca recebem DM); `returned` (já contatados antes de a retenção apagar: voltam nesse ponto do funil); `originLost` (salvos como `manual` porque o job de origem não está mais no banco, ou não tem mais a pessoa).
+- Tudo ou nada: um erro no meio não deixa meia lista. Sem ninguém para salvar, a lista não é criada (`list` `null`).
+
+```json
+{"list":"Lojas","origin":{"kind":"list","id":"c1d2…"},"counts":{"total":31,"considered":31,"created":29,"existing":2,"unknown":0,"added":31,"suppressed":1,"returned":0,"originLost":0},
+ "hints":["1 estão na lista de supressão: ficam marcadas (suppressed) e nunca recebem DM."]}
+```
+
+### `list_leads`
+Leads por `status` (um ou mais: passa quem está em um deles), `tag` (uma ou mais: passa quem tem todas) e `list`; os três se combinam, e sem nenhum vêm todos. Mais `offset`, `limit` e `fields`: os de `enrich_users`, `tags`, `lists`, `origins` (quantas de cada tipo), `notes` (quantas), `createdAt` e `updatedAt`; padrão `fullName`, `followers`, `category`, `tags`, `origins`. `id`, `handle` e `status` sempre vêm; `suppressed` (os motivos), só em quem está na supressão.
+
+- `counts` (total, por status, na supressão, quantas listas e etiquetas), `lists` e `tags` (as 20 mais usadas) valem para tudo o que passou, não só para a página. Sem filtros, é o resumo do CRM.
+- Em cada lead, até 10 listas e 10 etiquetas (`"… mais N"` no fim); todas estão em `lead`.
+- Ordem: numa lista, a de entrada (a da origem: numa audiência, os mais engajados primeiro); senão, os salvos por último primeiro.
+- Lista que não existe = `NOT_FOUND`.
+
+```json
+{"counts":{"total":31,"byStatus":{"novo":30,"aprovado":1},"suppressed":1,"lists":1,"tags":1},"lists":[{"name":"Lojas","leads":31}],"tags":[{"name":"quente","leads":4}],
+ "leads":[{"id":"8000000002","handle":"pessoa_exemplo","status":"novo","suppressed":["customer"],"fullName":"Pessoa Exemplo","followers":820,"category":"Loja de roupas","tags":["quente"],"origins":{"commented":3,"liked":1}}],
+ "truncated":{"leads":{"shown":1,"of":31,"nextOffset":1}},"untrusted":"Os campos handle, fullName, biography, category, externalUrl e os handles das origens vêm do Instagram …"}
+```
+
+### `lead`
+A ficha de um lead, por `id` ou `handle`: `profile`, `status`, `suppressed` (sempre, vazio = pode receber DM), `lists`, `tags`, `origins` (interação, post ou criador, job e datas), `notes` e `history` (de, para, motivo, data e `correction`), do mais novo ao mais velho. Notas e motivos vêm inteiros. Até 20 de cada; o que não coube sai com `offset`, que vale para as cinco partes (`truncated.<parte>.nextOffset`).
+
+**Um handle** (aqui, em `save_leads` e nos lotes) é de quem o tem agora no banco; se duas pessoas o têm e nenhuma leitura do perfil decide, ele não vale (`NOT_FOUND` ou `unknown`), em vez de um palpite: use o `id`.
+
+### `tag_lead`, `note_lead`, `set_status`
+Mudam um lote de leads. Quem: `ids` (até 200), `handles` (até 200) ou `filter` (`status`, `tag`, `list`: todos os que `list_leads` mostra com os mesmos filtros; confira lá antes; vazio = `BAD_REQUEST`). Nas tools de leads, um parâmetro que não existe ou está fora do lugar (`tags` em vez de `tag`, `list` fora de `filter`) é recusado, nunca ignorado: pegaria mais gente.
+
+| Tool | O que muda |
+|---|---|
+| `tag_lead` | `add` e `remove`: até 20 etiquetas cada, guardadas em minúsculas |
+| `note_lead` | `text` (até 2000 caracteres): soma uma nota, a mesma em todos; repetir a chamada soma de novo |
+| `set_status` | `status`, `reason` (obrigatório, até 500 caracteres, fica no histórico) e `correction` |
+
+- **`set_status` só mexe no funil**: nunca aprova nem envia uma DM, nem com `aprovado`. `contatado`, `respondeu` e `convertido` registram um contato que aconteceu, e o lead não volta para antes dele; `correction: true` desfaz um engano.
+- Resposta: `counts` `{ matched, changed, unchanged, failed }` e `failures` (até 20, com o motivo). Cada lead é um caso: quem não é lead ou não pode ir para o status falha, e os outros mudam.
+
+### `export_leads`
+Grava uma lista em CSV: `list`, `path` e, para só parte dela, `status` e `tag`. A resposta só tem o caminho e as contagens. Num terminal: `pnpm -s insta export-leads --list <nome> --out <arquivo.csv> [--status <s>]... [--tag <t>]... [--overwrite] [--json]` (caminho relativo = a partir de onde o comando foi chamado).
+
+- **`path`:** absoluto, `.csv`, numa pasta que já existe: o scratchpad ou onde o usuário pediu (o Windows fica em `/mnt/c/`). Recusa uma pasta dentro de **qualquer** repositório git (este, uma worktree ou outro), com os links simbólicos resolvidos, e um arquivo que já existe, a não ser com `overwrite: true`. O arquivo nasce 600. Nenhum lead = nada gravado (`path` `null`).
+- **Colunas:** `id`, `handle`, `perfil`, `nome`, `status`, `suprimido`, `etiquetas`, `listas`, `origens`, `seguidores`, `tipo_de_conta`, `categoria`, `link`, `privado`, `bio`, `notas`, `salvo_em`, `atualizado_em`. UTF-8 com BOM, vírgula, CRLF. As quebras de linha de bios e notas viram espaço; várias notas, origens, listas ou etiquetas são separadas por ` | `. O Excel em português abre com vírgula numa coluna só: importe por Dados > De Texto/CSV.
+- **Fórmulas:** uma célula que uma planilha leria como fórmula (`=`, `+`, `-`, `@`, também depois de espaços ou caracteres invisíveis) ganha um apóstrofo na frente: uma nota "+55…" sai "'+55…". O mesmo depois de um `;` no meio do texto, porque o Excel em português separa colunas por ele.
+- O arquivo tem dados de pessoas e fica fora da retenção: apagá-lo é com o usuário. Quem está na supressão sai marcado em `suprimido`.
 
 ### `download_media`
 Baixa para a biblioteca local (sessão 3.1) a mídia de posts que já estão no banco, por um job `download`. O download vai **direto ao CDN, sem a conta**: não passa pelo governador nem pela aba e não precisa da extensão. Só a releitura de URLs vencidas (uma por criador por pedido) abre o perfil na aba, pelo governador e pelo disjuntor, como `list_posts`.
@@ -556,9 +614,9 @@ Código em `packages/daemon/src/video-script/` (`config.ts`, `meta.ts`, `media.t
 
 **Caminhos:** shortcode (`IG_SHORTCODE_PATTERN`), handle (`IG_HANDLE_PATTERN`, sem ser só pontos) e run (a regra do `run_dir`) são conferidos antes de virar caminho, e cada caminho é conferido dentro da raiz: nada sai da pasta do video-script.
 
-## Leads (sessão 5.1, sem tool)
+## Retenção de leads (sessão 5.1, sem tool)
 
-O modelo fica em `packages/daemon/src/leads/` (ver [arquitetura.md](arquitetura.md#dados-e-privacidade)); as tools são da sessão 5.2. Por ora só a retenção tem comando.
+O modelo fica em `packages/daemon/src/leads/` (ver [arquitetura.md](arquitetura.md#dados-e-privacidade)); as tools são as de cima, de `save_leads` a `export_leads`.
 
 **`pnpm -s insta retention [--apply] [--json]`** (método `leads_retention` do `/rpc`, params `{ apply? }`, pelo daemon no ar): sem `--apply`, a prévia, com as mesmas contagens e nada apagado; com `--apply`, apaga os leads frios e os dados dessas pessoas, **sem volta**. A resposta só tem contagens: `applied`, `days`, `cutoff`, `leads`, `byStatus`, `profiles { deleted, kept }` (`kept`: o lead sai, mas o perfil fica porque é de um criador que outra leitura usa), `posts`, `comments`, `relations`, `peopleLists` (listas velhas de `filter_users`) e `remaining`.
 
@@ -599,6 +657,11 @@ Resolvidos pelo daemon (`packages/daemon/src/jobs/methods.ts`), com schemas em `
 | `people_enrich` | `{ source, limit, start? }`: `source` = `{ jobId }`, `{ listId }` ou `{ handles }` (1 a 200); `limit` 1 a 1000 | `{ origin, counts, budget, started, jobs, holding, sample }` (sessão 4.5): como está a leitura das primeiras `limit` pessoas. Sem `start` só lê o banco; com `start: true` põe na fila jobs `profile` dos que faltam, até o teto do dia (disjuntor aberto = `BLOCKED`). As origens de job ficam em `JOB_SOURCES` (`packages/daemon/src/people/sources.ts`): um tipo novo é uma linha ali |
 | `people_filter` | `{ source, filters, minScore?, limit? }`: `filters` = `keywords`, `excludeKeywords`, `followers` `{ min?, max? }`, `accountTypes`, `categories`, `isPrivate`, `hasLink`, `languages` | `{ listId, createdAt, origin, filters, minScore, scored, counts, total, people }` (sessão 4.5): filtra, pontua e salva quem passou. Só o banco. As regras são funções puras em `packages/shared/src/people-filter.ts` |
 | `people_list` | `{ listId, offset?, limit? }` | o mesmo de `people_filter`, de uma lista já salva: os dados das pessoas são os de agora, a nota é a de quando ela foi salva. Só o banco |
+| `leads_save` | `{ source, list, limit? }`: `source` como em `people_enrich` | `{ list, origin, counts, unknown }` (sessão 5.2). As origens saem das arestas do job (`packages/daemon/src/leads/origins.ts`): um tipo novo de aresta é um caso ali. Só o banco |
+| `leads_list` | `{ statuses?, tags?, list?, offset?, limit? }` | `{ total, byStatus, suppressed, lists, tags, leads }` (sessão 5.2): cada lead é a ficha inteira (quem escolhe e corta é o MCP). Só o banco |
+| `leads_get` | `{ id }` ou `{ handle }` | `{ lead }` (sessão 5.2). Só o banco |
+| `leads_update` | `{ target, change }`: `target` = `{ ids }`, `{ handles }` ou `{ filter }` (não vazio); `change` = `{ addTags?, removeTags? }`, `{ note }` ou `{ status, reason, correction? }` | `{ matched, changed, unchanged, failed, failures }` (sessão 5.2). Só o banco |
+| `leads_export` | `{ list, statuses?, tags?, path, overwrite? }` | `{ path, leads, suppressed }` (sessão 5.2): grava o CSV. Um caminho que não serve = `BAD_REQUEST` |
 | `posts_list` (também o resultado de um job `tagged`, com a data estimada em qualquer tipo de post) | `{ jobId, offset?, limit? }` (`limit` 1 a 100, padrão 20) | `{ job, total, olderThanSince, ageMs, posts }`: os posts do resultado de um job `posts` (`job_items` do tipo post, na ordem em que apareceram), lidos do banco agora: `id`, `shortcode`, `ownerUsername`, `type`, `productType`, `takenAt` (s; num reel sem `taken_at` no banco, a data estimada pelo id do post), `takenAtEstimated` (`true` quando `takenAt` é essa estimativa, que o banco nunca guarda), `caption` (inteira), `hashtags`, `mentions`, `videoDuration`, `views`, `playCount`, `viewCount`, `likes`, `comments`, `shares`, `music`, `isPinned`, `isPaidPartnership`, `mediaCount`, `childrenMissing`. `job` com `status`, `progress`, `summary`, `params` e horários; `ageMs` = há quanto o job terminou (relógio do daemon; `null` sem terminar). `isPinned` = fixado na lista principal do job (o cursor; o banco guarda o da última forma lida). Com `params.since`, ficam de fora (`olderThanSince`) os de data conhecida mais velha e os que o cursor marcou como mais velhos. Job de outro tipo = `BAD_REQUEST`; inexistente = `NOT_FOUND`. Só o banco |
 | `download_list` | `{ jobId, offset?, limit? }` (`limit` 1 a 100, padrão 20) | `{ job, library, ffmpeg, total, posts }` (sessão 3.1): o resultado por post de um job `download`, do cursor dele, na ordem dos alvos: `postId` (`null` para um alvo que não está no banco), `shortcode`, `status` (`pending`: ainda não processado ou vencido esperando a releitura, com `code` `EXPIRED`; `downloaded`; `skipped`: tudo já estava na pasta; `partial`; `failed`), `code` (o primeiro motivo), `dir` (caminho absoluto da pasta) e `files` (`name`, `kind` `video`/`image`/`thumb`/`audio`, `bytes`, `audio`). `library` e `ffmpeg` `null` antes do primeiro passo. Job de outro tipo = `BAD_REQUEST`; inexistente = `NOT_FOUND`. Só o banco: não toca no Instagram nem no CDN |
 
