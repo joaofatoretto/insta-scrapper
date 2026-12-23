@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ErrorCode, Method } from '@insta/shared';
+import { ErrorCode, Method, POSTS_MAX_SCROLLS } from '@insta/shared';
 import { parseUserTimeline } from '@insta/shared/ig';
 import {
   AuditLog, Breaker, JobQueue, JobRegistry, POSTS_PAGE_WAIT_MS, POSTS_STALL_WAIT_MS, Store, defaultMaxScrolls, openDatabase, postsJob, profileJob,
@@ -386,12 +386,12 @@ describe('job posts', () => {
     expect(s3.store.profileLookups([OWNER_HANDLE])[0]).toMatchObject({ code: ErrorCode.PRIVATE, user_id: OWNER_ID });
   });
 
-  it('params: handle válido em minúsculas, kind, limit 1..200, since, skipPinned, maxScrolls 1..150; extras recusados', () => {
+  it('params: handle válido em minúsculas, kind, limit 1..200, since, skipPinned, maxScrolls 1..400; extras recusados', () => {
     const s = setup(new FakeIgTab());
     for (const bad of [
       { handle: '@conta', kind: 'all', limit: 1 }, { handle: 'explore', kind: 'all', limit: 1 }, { handle: 'conta', kind: 'stories', limit: 1 },
       { handle: 'conta', kind: 'all', limit: 0 }, { handle: 'conta', kind: 'all', limit: 201 }, { handle: 'conta', kind: 'all', limit: 1.5 },
-      { handle: 'conta', kind: 'all', limit: 1, since: -1 }, { handle: 'conta', kind: 'all', limit: 1, maxScrolls: 151 },
+      { handle: 'conta', kind: 'all', limit: 1, since: -1 }, { handle: 'conta', kind: 'all', limit: 1, maxScrolls: 401 },
       { handle: 'conta', kind: 'all', limit: 1, skipPinned: 'sim' }, { handle: 'conta', kind: 'all', limit: 1, extra: 1 }, { kind: 'all', limit: 1 },
     ]) {
       expect(s.q.start('posts', bad), JSON.stringify(bad)).toMatchObject({ ok: false, code: ErrorCode.BAD_REQUEST });
@@ -457,7 +457,8 @@ describe('job posts: leitura mais rápida (sessão 2.9)', () => {
     expect(profileMaxScrolls('reels', 30, 100, 0)).toBe(12 + 16 + 6);
     expect(profileMaxScrolls('reels', 30, null, 10)).toBe(34);
     expect(profileMaxScrolls('reels', 30, 100, null)).toBe(34);
-    expect(profileMaxScrolls('reels', 200, 2_000, 100)).toBe(150);
+    expect(profileMaxScrolls('reels', 200, 2_000, 100)).toBe(354);
+    expect(profileMaxScrolls('reels', 200, 2_000, 100)).toBeLessThanOrEqual(POSTS_MAX_SCROLLS);
     expect(profileMaxScrolls('posts', 30, 240, 30)).toBe(defaultMaxScrolls('posts', 30));
     expect(profileMaxScrolls('all', 30, 240, 30)).toBe(defaultMaxScrolls('all', 30));
   });

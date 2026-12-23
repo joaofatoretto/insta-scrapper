@@ -115,8 +115,12 @@ export const LOCAL_HARD_CAPS: Readonly<Record<Classes, Readonly<HardCap>>> = {
   dm_reply: { perHour: 30, perDay: 160 },
 };
 
-/** Teto do maxScrolls de um job 'posts' (list_posts): 200 posts com kind all precisam de umas 80 rolagens. */
-export const POSTS_MAX_SCROLLS = 150;
+/**
+ * Teto do maxScrolls de um job 'posts' (list_posts): 200 posts com kind all precisam de umas 80 rolagens; 200 reels (kind reels)
+ * numa conta cheia de carrosséis (razão 8 no profileMaxScrolls) pedem 80 da aba Reels mais 268 da grade mais 6 = 354 (sessão 3.4,
+ * runs grandes; antes 150). O complemento para sozinho quando passa dos reels esperados, então o teto alto só vale onde precisa.
+ */
+export const POSTS_MAX_SCROLLS = 400;
 
 /**
  * Teto do maxScrolls de um job 'search' (ig_search, sessão 2.4): a página de resultados traz 24 mídias por rolagem (2 passos
