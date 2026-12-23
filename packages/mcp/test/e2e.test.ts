@@ -161,7 +161,7 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
   it('o servidor MCP expõe as tools ig_status, ig_limits e as de job', async () => {
     const r = await rig({ connectExtension: false });
     const { tools } = await r.mcp.listTools();
-    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'download_media', 'export_to_video_script']);
+    expect(tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'download_media', 'export_to_video_script']);
   });
 
   it('aba aberta, logada e visível: conectado + logado + URL + visível', async () => {
@@ -207,7 +207,7 @@ describe('ig_status de ponta a ponta (MCP -> daemon -> WebSocket -> extensão)',
 
   it('o MCP não expõe o reset do disjuntor: nenhuma tool de reset e nenhum uso de breaker_reset no código', async () => {
     const r = await rig({ connectExtension: false });
-    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'download_media', 'export_to_video_script']);
+    expect((await r.mcp.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'download_media', 'export_to_video_script']);
     const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
     for (const f of readdirSync(src)) expect(readFileSync(join(src, f), 'utf8')).not.toMatch(/breaker_reset|local_guard_reset|BREAKER_RESET/);
   });

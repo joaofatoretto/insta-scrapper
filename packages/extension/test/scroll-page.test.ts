@@ -6,10 +6,11 @@ import { SCROLL_MAX_TIMEOUT_MS, SCROLL_STEP_MAX_PX, SCROLL_STEP_MIN_PX } from '@
 import { PAUSE_AFTER_SCROLL_STEPS, PAUSE_BETWEEN_SCROLL_STEPS } from '../src/pause';
 import type { DelaySpec } from '../src/pause';
 import {
-  SCROLL_BOTTOM_MARGIN_PX, SCROLL_MIN_STEP_ROOM_MS, SCROLL_REPLY_RESERVE_MS, atBottom, createScroller, domScrollPage, parseScrollRequest,
-  performScroll, stepPx,
+  SCROLL_BOTTOM_MARGIN_PX, SCROLL_MIN_STEP_ROOM_MS, SCROLL_REPLY_RESERVE_MS, atBottom, createScroller, domCommentsPage, domScrollPage,
+  parseScrollRequest, performScroll, scrollerOf, stepPx,
 } from '../src/scroll-page';
 import type { ScrollPage } from '../src/scroll-page';
+import { C1, C2, postPage } from './comments-dom';
 
 interface FakeOpts {
   docHeight?: number;
@@ -228,5 +229,93 @@ describe('domScrollPage', () => {
     expect(typeof page.viewportHeight()).toBe('number');
     expect(typeof page.documentHeight()).toBe('number');
     expect(typeof page.visible()).toBe('boolean');
+  });
+});
+
+describe('a lista de comentários de um post (sessão 4.1)', () => {
+  it('createScroller: com comments rola a lista, não o documento', async () => {
+    const doc = fakePage();
+    const list = fakePage();
+    const scroll = createScroller(doc.page, () => list.page);
+    expect(await scroll({ steps: 1, budgetMs: 5_000, comments: true })).toMatchObject({ steps: 1 });
+    expect(list.scrolls()).toHaveLength(1);
+    expect(doc.scrolls()).toEqual([]);
+    await scroll({ steps: 1, budgetMs: 5_000 });
+    expect(doc.scrolls()).toHaveLength(1);
+  });
+
+  it('createScroller: sem lista na tela responde NO_LIST sem rolar, e a aba fica livre', async () => {
+    const doc = fakePage();
+    const scroll = createScroller(doc.page, () => null);
+    expect(await scroll({ steps: 1, budgetMs: 5_000, comments: true })).toEqual({ error: 'NO_LIST' });
+    expect(doc.scrolls()).toEqual([]);
+    expect(await scroll({ steps: 1, budgetMs: 5_000 })).toMatchObject({ steps: 1 });
+  });
+
+  it('parseScrollRequest: comments só como true', () => {
+    expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, comments: true })).toEqual({ steps: 1, budgetMs: 9_000, comments: true });
+    for (const comments of [false, 'true', 1, null]) {
+      expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, comments }), String(comments)).toBeNull();
+    }
+  });
+
+  /** jsdom não faz layout: as alturas entram por defineProperty. */
+  function sized(el: Element, scrollHeight: number, clientHeight: number): void {
+    Object.defineProperty(el, 'scrollHeight', { value: scrollHeight, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true });
+  }
+  function post(body: string) {
+    const dom = new JSDOM('<!doctype html><html><body>' + body + '</body></html>', { url: 'https://www.instagram.com/p/EXEMPLO01/' });
+    const win = dom.window as unknown as Window & typeof globalThis;
+    const byId = (id: string) => win.document.getElementById(id)!;
+    return { win, byId };
+  }
+  const PAGE = '<div id="fora" style="overflow-y: auto"><div id="perto" style="overflow-y: scroll"><div id="sem-barra" style="overflow-y: hidden">' +
+    postPage([{ id: C1 }, { id: C2 }]) + '</div></div></div>';
+
+  it('scrollerOf: o ancestral mais próximo que rola (conteúdo maior e overflow-y auto ou scroll)', () => {
+    const { win, byId } = post(PAGE);
+    for (const id of ['fora', 'perto', 'sem-barra']) sized(byId(id), 3_000, 600);
+    // Tem barra, mas o conteúdo cabe: não conta.
+    byId('lista').setAttribute('style', 'overflow-y: auto');
+    sized(byId('lista'), 600, 600);
+    expect(scrollerOf(win, byId('item-' + C1))?.id).toBe('perto');
+    sized(byId('perto'), 600, 600);
+    expect(scrollerOf(win, byId('item-' + C1))?.id).toBe('fora');
+    sized(byId('fora'), 600, 600);
+    expect(scrollerOf(win, byId('item-' + C1))).toBeNull();
+  });
+
+  it('scrollerOf: nunca o documento nem o body', () => {
+    const { win, byId } = post(postPage([{ id: C1 }]));
+    win.document.body.setAttribute('style', 'overflow-y: auto');
+    win.document.documentElement.setAttribute('style', 'overflow-y: auto');
+    sized(win.document.body, 3_000, 600);
+    sized(win.document.documentElement, 3_000, 600);
+    expect(scrollerOf(win, byId('item-' + C1))).toBeNull();
+  });
+
+  it('domCommentsPage: mede e rola o contêiner da lista, não a janela', () => {
+    const { win, byId } = post(PAGE);
+    const el = byId('perto');
+    sized(el, 3_000, 600);
+    el.scrollTop = 120;
+    const calls: unknown[] = [];
+    Object.assign(el, { scrollBy: (o: unknown) => void calls.push(o) });
+    win.scrollBy = (() => void calls.push('janela')) as typeof win.scrollBy;
+    const page = domCommentsPage(win)!;
+    expect([page.viewportHeight(), page.documentHeight()]).toEqual([600, 3_000]);
+    expect(page.scrollY()).toBe(el.scrollTop);
+    page.scrollBy(820);
+    expect(calls).toEqual([{ top: 820, left: 0, behavior: 'smooth' }]);
+  });
+
+  it('domCommentsPage: sem contêiner com barra, o documento; sem comentário na tela, null', () => {
+    const { win } = post(postPage([{ id: C1 }]));
+    const calls: unknown[] = [];
+    win.scrollBy = ((o: unknown) => void calls.push(o)) as typeof win.scrollBy;
+    domCommentsPage(win)!.scrollBy(700);
+    expect(calls).toEqual([{ top: 700, left: 0, behavior: 'smooth' }]);
+    expect(domCommentsPage(post('<main><p>sem comentários</p></main>').win)).toBeNull();
   });
 });

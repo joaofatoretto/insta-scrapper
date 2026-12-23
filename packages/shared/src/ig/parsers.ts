@@ -5,7 +5,7 @@ import {
   type PostSpec, type UserSpec, FRIENDSHIP_FULL, USER_BASE, readComment, readGraphqlComment, readPost, readUser, readUserItem,
 } from './entities';
 import type {
-  ChildCommentPage, Comment, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, TopSearchHashtag, TopSearchUser, User,
+  ChildCommentPage, Comment, CommentReplies, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, TopSearchHashtag, TopSearchUser, User,
 } from './models';
 import { parseApproxCount } from './approx';
 
@@ -256,9 +256,10 @@ export function parseComments(json: unknown): ParseResult<Page<Comment>> {
 }
 
 /**
- * PolarisPostCommentsContainerQuery (embutido no HTML de /p/<sc>/ numa carga do zero, sessão 2.3) → data.comments_media:
- * a primeira página de comentários (comments_connection, 15 observados; edges[].cursor null) e o id da mídia
- * (comments_media.id: 'POLARIS_<pk>', visto ao vivo em 2026-12-19). Cursor: page_info.end_cursor (a forma da paginação não foi observada).
+ * PolarisPostCommentsContainerQuery (embutido no HTML de /p/<sc>/ numa carga do zero, sessão 2.3) e PolarisPostCommentsPaginationQuery
+ * (pela rede, ao rolar a lista, sessão 4.1) → data.comments_media: uma página de comentários (comments_connection, 15 na primeira e
+ * 10 nas seguintes; edges[].cursor null) e o id da mídia (comments_media.id: 'POLARIS_<pk>', visto ao vivo em 2026-12-19), que diz
+ * de qual post são. Cursor: page_info.end_cursor (after).
  */
 export function parseCommentsMedia(json: unknown): ParseResult<CommentsMedia> {
   return safe((r) => {
@@ -272,6 +273,25 @@ export function parseCommentsMedia(json: unknown): ParseResult<CommentsMedia> {
     if (c.edges === null) return null;
     const items = mapItems(c.edges, join(cp, 'edges'), (e, p) => readGraphqlComment(r, r.obj(r.item(e, p), 'node', p, 'req'), join(p, 'node')));
     return { mediaId, items, nextCursor: c.nextCursor, hasMore: c.hasMore };
+  });
+}
+
+/**
+ * PolarisPostChildCommentsQuery (abrir as respostas de um comentário em /p/<sc>/, sessão 4.1) → data.fetch__XIGComment: o id do
+ * comentário de primeiro nível e child_comments_connection (13 respostas numa página só, visto; a paginação não foi vista).
+ */
+export function parseCommentReplies(json: unknown): ParseResult<CommentReplies> {
+  return safe((r) => {
+    const { node, path } = gqlRoot(r, json, 'fetch__XIGComment');
+    if (node === null) return null;
+    const commentId = r.id(node, 'id', path, 'req');
+    const conn = r.obj(node, 'child_comments_connection', path, 'req');
+    if (conn === null) return null;
+    const cp = join(path, 'child_comments_connection');
+    const c = connection(r, conn, cp);
+    if (c.edges === null) return null;
+    const items = mapItems(c.edges, join(cp, 'edges'), (e, p) => readGraphqlComment(r, r.obj(r.item(e, p), 'node', p, 'req'), join(p, 'node'), true));
+    return { commentId, items, nextCursor: c.nextCursor, hasMore: c.hasMore };
   });
 }
 

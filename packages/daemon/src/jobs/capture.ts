@@ -17,6 +17,8 @@ const MAX_SCAN_BATCHES = 20;
 export interface CaptureAt {
   pageId: string;
   afterSeq: number;
+  /** A aba já estava lá (navigateTo): nada novo vai chegar, só o que o buffer ainda guarda. */
+  already?: true;
 }
 
 /** Marca o fim do buffer, navega e devolve o cursor da captura para ler só o que chegar depois. */
@@ -190,14 +192,15 @@ async function bufferEnd(ctx: StepContext): Promise<{ pageId: string; nextSeq: n
 /**
  * Navega e devolve a página e o cursor de onde procurar: carga nova (location) = desde o começo do buffer da página nova;
  * pela SPA (click) = só o que chegou depois da marca; 'already' = a página inteira (o post já foi baixado antes).
- * TIMEOUT do navigate (ex.: um redirecionamento que a extensão não reconhece como chegada) = procura na página atual.
+ * opts.load: sempre uma carga nova (sessão 4.1). TIMEOUT do navigate (ex.: um redirecionamento que a extensão não reconhece como chegada) = procura na página atual.
  */
-export async function navigateTo(ctx: StepContext, url: string): Promise<CaptureAt> {
+export async function navigateTo(ctx: StepContext, url: string, opts: { load?: true } = {}): Promise<CaptureAt> {
   const mark = await bufferEnd(ctx);
   try {
-    const nav = navigateResultSchema.safeParse(await ctx.call('navigate', { url }));
+    const nav = navigateResultSchema.safeParse(await ctx.call('navigate', { url, ...opts }));
     if (!nav.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
-    if (nav.data.method === 'already' || nav.data.pageId !== mark.pageId) return { pageId: nav.data.pageId, afterSeq: 0 };
+    if (nav.data.method === 'already') return { pageId: nav.data.pageId, afterSeq: 0, already: true };
+    if (nav.data.pageId !== mark.pageId) return { pageId: nav.data.pageId, afterSeq: 0 };
     return { pageId: nav.data.pageId, afterSeq: mark.nextSeq };
   } catch (err) {
     if (!(err instanceof JobInterrupt && err.code === ErrorCode.TIMEOUT)) throw err;

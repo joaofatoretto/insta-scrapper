@@ -543,7 +543,8 @@ export class JobQueue {
         this.#store.recordProfileLookup({ handle: l.handle, userId, code: l.code, jobId: id, readBy });
       }
       // Post avulso (sessão 2.3): comentários e consultas de post, só de posts que foram gravados (vêm nos itens).
-      for (const c of r.comments ?? []) if (this.#store.getPost(c.postId) !== null) this.#store.upsertComment(c.postId, c.comment, readBy);
+      const comments = (r.comments ?? []).flatMap((c) => (this.#store.getPost(c.postId) !== null ? (this.#store.upsertComment(c.postId, c.comment, readBy) ?? []) : []));
+      this.#store.addJobComments(id, comments);
       for (const l of r.postLookups ?? []) {
         const postId = l.postId !== null && this.#store.getPost(l.postId) !== null ? l.postId : null;
         this.#store.recordPostLookup({ shortcode: l.shortcode, postId, code: l.code, commentsRead: l.commentsRead, jobId: id, readBy });

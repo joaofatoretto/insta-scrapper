@@ -100,7 +100,7 @@ const START: Cursor = {
 const COMMENTS_MEDIA_ID = /^(?:POLARIS_)?([0-9]{1,32})(?:_[0-9]{1,32})?$/;
 
 /** A mídia de comments_media.id (ou do caminho do REST) é este post? Compara pelo pk. */
-function sameMedia(mediaId: string | null, post: Post): boolean {
+function sameMedia(mediaId: string | null, post: Pick<Post, 'id' | 'pk'>): boolean {
   if (mediaId === null) return false;
   const m = COMMENTS_MEDIA_ID.exec(mediaId);
   const pk = post.pk ?? (post.id !== null ? post.id.split('_')[0]! : null);
@@ -117,17 +117,17 @@ function restCommentsMedia(url: string): string | null {
   }
 }
 
-/** A primeira página de comentários deste post numa entrada do buffer (embutida, GraphQL ou REST), ou null. */
-export function commentsInEntry(e: NetEntry, post: Post): { items: Comment[]; warnings: number } | null {
+/** Uma página de comentários deste post numa entrada do buffer (embutida, GraphQL ou REST), ou null. hasMore null = não diz. */
+export function commentsInEntry(e: NetEntry, post: Pick<Post, 'id' | 'pk'>): { items: Comment[]; warnings: number; hasMore: boolean | null } | null {
   const p = parseNetEntry(e);
   if (!p) return null;
   if (p.kind === 'commentsMedia') {
     const v = p.result.value;
-    return v !== null && sameMedia(v.mediaId, post) ? { items: v.items, warnings: p.result.warnings.length } : null;
+    return v !== null && sameMedia(v.mediaId, post) ? { items: v.items, warnings: p.result.warnings.length, hasMore: v.hasMore } : null;
   }
   if (p.kind === 'comments') {
     const v = p.result.value;
-    return v !== null && sameMedia(restCommentsMedia(e.url), post) ? { items: v.items, warnings: p.result.warnings.length } : null;
+    return v !== null && sameMedia(restCommentsMedia(e.url), post) ? { items: v.items, warnings: p.result.warnings.length, hasMore: v.hasMore } : null;
   }
   return null;
 }
@@ -175,8 +175,14 @@ function oneOf(
 
 /** Leitura pela tela: navega para /p/<sc>/ e procura no buffer da página (sessão 2.3). */
 async function readScreen(ctx: StepContext, shortcode: string): Promise<One> {
-  const at: CaptureAt = await navigateTo(ctx, 'https://www.instagram.com/p/' + shortcode + '/');
-  const found = await findPost(ctx, at, shortcode);
+  const url = 'https://www.instagram.com/p/' + shortcode + '/';
+  let at: CaptureAt = await navigateTo(ctx, url);
+  let found = at.already === true ? await findInPage(ctx, at, (e) => postInEntry(e, shortcode), 0) : await findPost(ctx, at, shortcode);
+  // A aba já estava no post, mas o buffer não o tem mais (uma leitura longa de comentários o empurrou para fora): carrega de novo.
+  if (found === null && at.already === true) {
+    at = await navigateTo(ctx, url, { load: true });
+    found = await findPost(ctx, at, shortcode);
+  }
   const post = found?.post ?? null;
   if (found === null || post === null || post.id === null || !POST_ID_PATTERN.test(post.id)) {
     const code = await missingCode(ctx, ErrorCode.POST_UNAVAILABLE);

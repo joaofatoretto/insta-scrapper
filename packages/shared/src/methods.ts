@@ -6,6 +6,7 @@ import {
   SEARCH_TARGET_NEAR_MAX_LEVELS, SEARCH_TARGET_ROLES, SEARCH_ROW_TAGS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
+  IG_COMMENT_ID_PATTERN, REPLIES_MAX_TIMEOUT_MS,
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
 } from './constants';
 import { ACTION_CLASSES } from './actions';
@@ -32,6 +33,11 @@ export const Method = {
   navigate: 'navigate',
   /** Rola a página da aba do Instagram como pessoa (passos de roda), para a lista baixar a próxima página (sem tool MCP). */
   scroll: 'scroll',
+  /**
+   * Abre as respostas de um comentário do post aberto na aba (sessão 4.1): acha o comentário pelo link permanente dele, rola até o
+   * botão "Ver N respostas" e clica nele, e só nele (nunca curtir, responder, seguir ou um link). Um list_scroll. Sem tool MCP.
+   */
+  replies_open: 'replies_open',
   /**
    * Digita um texto na caixa de busca da aba do Instagram como pessoa (clique, foco e uma tecla por vez), sem Enter e sem
    * abrir resultado; a página busca sozinha a cada tecla (sem tool MCP; sessão 2.4).
@@ -89,6 +95,9 @@ export const Method = {
   // Contas parecidas (sessão 4.4), resolvido pelo daemon só sobre o banco.
   /** As contas do resultado de um job 'similar', com a origem de cada uma (tool similar_accounts). */
   similar_list: 'similar_list',
+  // Comentários (sessão 4.1), resolvido pelo daemon só sobre o banco.
+  /** Os comentários ou as pessoas do resultado de um job 'comments' ou 'audience' (tools get_comments e engaged_audience). */
+  comments_list: 'comments_list',
   // Download de mídia (sessão 3.1), resolvido pelo daemon só sobre o banco (o cursor do job): não toca no Instagram nem no CDN.
   /** O resultado por post de um job 'download': status, código, pasta e arquivos (tool download_media). */
   download_list: 'download_list',
@@ -316,6 +325,11 @@ export const navigateParamsSchema = z
     url: navigateUrlSchema,
     /** Prazo total; padrão NAVIGATE_DEFAULT_TIMEOUT_MS. */
     timeoutMs: z.number().int().min(1).max(NAVIGATE_MAX_TIMEOUT_MS).optional(),
+    /**
+     * true (sessão 4.1): sempre uma carga nova da página, como digitar o endereço: nunca clica num link da SPA e recarrega se a aba já
+     * está lá. Um post aberto assim traz os comentários numa forma só (lista com rolagem), nunca no modal.
+     */
+    load: z.literal(true).optional(),
   })
   .strict();
 export type NavigateParams = z.infer<typeof navigateParamsSchema>;
@@ -365,6 +379,30 @@ export const scrollResultSchema = z.object({
   ms: z.number().int().nonnegative(),
 });
 export type ScrollResult = z.infer<typeof scrollResultSchema>;
+
+// replies_open (sessão 4.1) -----------------------------------------------------------------------------------------
+
+export const repliesOpenParamsSchema = z
+  .object({
+    /** O post aberto na aba (/p/<shortcode>/): outra página = WRONG_PAGE. */
+    shortcode: z.string().max(64).regex(IG_SHORTCODE_PATTERN),
+    /** O comentário de primeiro nível cujas respostas abrir. */
+    commentId: z.string().regex(IG_COMMENT_ID_PATTERN),
+    /** Prazo total; padrão REPLIES_DEFAULT_TIMEOUT_MS. */
+    timeoutMs: z.number().int().min(1).max(REPLIES_MAX_TIMEOUT_MS).optional(),
+  })
+  .strict();
+export type RepliesOpenParams = z.infer<typeof repliesOpenParamsSchema>;
+
+export const repliesOpenResultSchema = z.object({
+  /** Página onde clicou (cursor da captura para as respostas). */
+  pageId: pageIdSchema,
+  /** A aba estava visível. */
+  visible: z.boolean(),
+  /** Tudo, com a escolha da aba e as pausas. */
+  ms: z.number().int().nonnegative(),
+});
+export type RepliesOpenResult = z.infer<typeof repliesOpenResultSchema>;
 
 // search_type (sessão 2.4) -----------------------------------------------------------------------------------------
 

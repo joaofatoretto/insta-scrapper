@@ -141,6 +141,31 @@ export interface CommentRow {
   read_by: string | null;
 }
 
+/** Um comentário do resultado de um job (sessão 4.1): o post dele e se quem publicou o post o escreveu. */
+export interface JobCommentRow extends CommentRow {
+  username: string | null;
+  shortcode: string | null;
+  by_creator: number;
+}
+
+/** Uma pessoa que comentou nos posts de um job (sessão 4.1). */
+export interface CommenterRow {
+  id: string;
+  username: string | null;
+  full_name: string | null;
+  is_verified: number | null;
+  is_private: number | null;
+  follower_count: number | null;
+  posts: number;
+  comments: number;
+  likes: number;
+  last_at: number | null;
+}
+
+/** SQL: o comentário c é de quem publicou o post p (o dono ou um coautor). */
+const BY_CREATOR = `(c.user_id IS NOT NULL AND (c.user_id IS p.owner_id
+  OR EXISTS (SELECT 1 FROM json_each(COALESCE(p.coauthor_ids, '[]')) x WHERE x.value = c.user_id)))`;
+
 /** Uma busca (sessão 2.4). id = o id do job que a fez. */
 export interface SearchRow {
   id: string;
@@ -718,6 +743,54 @@ export class Store {
        ORDER BY created_at IS NULL, created_at DESC, id DESC LIMIT ` + n,
       postId,
     );
+  }
+
+  /** Acrescenta comentários (já gravados) ao resultado de um job, na ordem; um repetido fica onde estava (sessão 4.1). */
+  addJobComments(jobId: string, commentIds: readonly string[]): void {
+    if (commentIds.length === 0) return;
+    let seq = this.#get<{ m: number | null }>('SELECT MAX(seq) AS m FROM job_comments WHERE job_id = ?', jobId)?.m ?? 0;
+    const stmt = this.#db.sql.prepare('INSERT INTO job_comments (job_id, comment_id, seq) VALUES (?, ?, ?) ON CONFLICT DO NOTHING');
+    for (const id of commentIds) stmt.run(jobId, id, ++seq);
+  }
+
+  /** Os comentários do resultado de um job, na ordem lida, com o autor, o shortcode e se quem publicou o post os escreveu. */
+  jobComments(jobId: string, opts: { offset?: number; limit: number }): JobCommentRow[] {
+    const n = Math.max(1, Math.min(1_000, Math.floor(opts.limit)));
+    return this.#all<JobCommentRow>(
+      `SELECT c.*, u.username AS username, p.shortcode AS shortcode, ${BY_CREATOR} AS by_creator
+       FROM job_comments j JOIN comments c ON c.id = j.comment_id JOIN posts p ON p.id = c.post_id LEFT JOIN users u ON u.id = c.user_id
+       WHERE j.job_id = ? ORDER BY j.seq LIMIT ` + n + ' OFFSET ' + Math.max(0, Math.floor(opts.offset ?? 0)),
+      jobId,
+    );
+  }
+
+  /**
+   * As pessoas distintas que comentaram no resultado de um job (sem quem publicou cada post, nem exclude: a conta do job
+   * 'audience'), da mais engajada para a menos: mais posts, mais comentários, mais curtidas neles, a mais antiga no resultado.
+   */
+  jobCommenters(jobId: string, opts: { offset?: number; limit: number; exclude?: string | null }): CommenterRow[] {
+    const n = Math.max(1, Math.min(1_000, Math.floor(opts.limit)));
+    return this.#all<CommenterRow>(
+      `SELECT c.user_id AS id, u.username AS username, u.full_name AS full_name, u.is_verified AS is_verified, u.is_private AS is_private,
+         u.follower_count AS follower_count, COUNT(DISTINCT c.post_id) AS posts, COUNT(*) AS comments, SUM(MAX(COALESCE(c.like_count, 0), 0)) AS likes,
+         MAX(c.created_at) AS last_at, MIN(j.seq) AS first_seq
+       FROM job_comments j JOIN comments c ON c.id = j.comment_id JOIN posts p ON p.id = c.post_id JOIN users u ON u.id = c.user_id
+       WHERE j.job_id = ? AND c.user_id IS NOT ? AND NOT ${BY_CREATOR}
+       GROUP BY c.user_id ORDER BY posts DESC, comments DESC, likes DESC, first_seq LIMIT ` + n + ' OFFSET ' + Math.max(0, Math.floor(opts.offset ?? 0)),
+      jobId, opts.exclude ?? null,
+    );
+  }
+
+  /** Totais do resultado: primeiro nível, respostas, escritos por quem publicou, e pessoas distintas (as de jobCommenters). */
+  jobCommentTotals(jobId: string, exclude: string | null = null): { comments: number; replies: number; byCreator: number; commenters: number } {
+    const r = this.#get<{ comments: number | null; replies: number | null; by_creator: number | null; commenters: number }>(
+      `SELECT SUM(parent_id IS NULL) AS comments, SUM(parent_id IS NOT NULL) AS replies, SUM(by_creator) AS by_creator,
+         COUNT(DISTINCT CASE WHEN NOT by_creator AND user_id IS NOT ? THEN user_id END) AS commenters
+       FROM (SELECT c.parent_id, c.user_id, ${BY_CREATOR} AS by_creator
+         FROM job_comments j JOIN comments c ON c.id = j.comment_id JOIN posts p ON p.id = c.post_id WHERE j.job_id = ?)`,
+      exclude, jobId,
+    );
+    return { comments: r?.comments ?? 0, replies: r?.replies ?? 0, byCreator: r?.by_creator ?? 0, commenters: r?.commenters ?? 0 };
   }
 
   /**

@@ -122,6 +122,7 @@ export const LABELS = {
   commentBox: L(['Adicione um comentário...'], ['Add a comment...', 'Add a comment…', 'Adicione um comentário…']),
   commentSubmit: L(['Postar'], ['Post']),
   loadMoreComments: L(['Carregar mais comentários'], ['Load more comments']),
+  // Contado ("Ver 3 respostas", "Ver 1 resposta"): quem compara é isRepliesLabel; aqui só o texto sem número.
   viewReplies: L(['Ver respostas'], ['View replies', 'View all replies']),
   // busca
   searchInput: L(['Entrada da pesquisa'], ['Search input']),
@@ -265,6 +266,12 @@ export interface Control {
 const CLICKABLE = '[role="button"], button, a[href], [role="link"]';
 
 const ROLE_BUTTON = '[role="button"], button';
+
+/**
+ * Link permanente de um comentário (a data dele): /p/<shortcode>/c/<id>/ (visto ao vivo em 2026-12-23, um por comentário de
+ * primeiro nível). Diz de que post e de que comentário é cada item da lista.
+ */
+export const COMMENT_LINK = 'a[href^="/p/"][href*="/c/"]';
 
 /** Onde o item "ver todos os resultados" pode estar (sessão 2.7, hipótese): links, botões, itens de lista e texto. */
 export const SEARCH_SEE_ALL_CANDIDATES = 'a[href], [role="link"], [role="button"], button, [role="option"], [role="menuitem"], span, div';
@@ -911,3 +918,61 @@ export function findQueryText(root: RootLike, query: string): { exact: ElementLi
 
 /** Blocos de JSON embutido no HTML da carga (sessão 1.6): o content script lê o textContent, sem mudar nada. */
 export const EMBEDDED_JSON_SCRIPTS = 'script[type="application/json"]';
+
+// Respostas de um comentário (sessão 4.1) ------------------------------------------------------------------------------
+
+/** Shortcode de /p/<shortcode>/ (a página do post, sem mais nada no caminho), ou null. */
+export function openPostOf(pathname: string): string | null {
+  return /^\/p\/([A-Za-z0-9_-]+)\/?$/.exec(pathname)?.[1] ?? null;
+}
+
+/** De que post e de que comentário de primeiro nível é um link permanente (/p/<shortcode>/c/<id>/...), ou null. */
+export function parseCommentHref(href: string | null): { shortcode: string; commentId: string } | null {
+  const m = href === null ? null : /^\/p\/([A-Za-z0-9_-]{1,64})\/c\/([0-9]{1,32})(?:\/|$)/.exec(href);
+  return m === null ? null : { shortcode: m[1]!, commentId: m[2]! };
+}
+
+/**
+ * Texto de um botão que abre respostas, com ou sem o número: "Ver 1 resposta" e "Visualizar todas as 13 respostas…" (vistos),
+ * "Ver respostas (3)", "Ver mais respostas" e o inglês (hipóteses). O texto inteiro: "Ocultar respostas", "Responder",
+ * "Curtir" e "Ver tradução" nunca casam.
+ */
+const REPLIES_LABEL = /^(?:(?:ver|visualizar) (?:mais |todas as |todas )?(?:[0-9][0-9.,]* )?(?:mais )?respostas?|view (?:all |more )?(?:[0-9][0-9.,]* )?(?:more )?(?:reply|replies))(?: \([0-9.,]+\))?(?: ?\.\.\.)?$/;
+/** Um bloco de texto maior que isto não é o botão (nem é juntado inteiro). */
+const REPLIES_LABEL_MAX_CHARS = 60;
+
+export function isRepliesLabel(text: string): boolean {
+  return REPLIES_LABEL.test(normalizeText(text));
+}
+
+/** O que nunca pode estar dentro do botão de respostas: ícones (o curtir é um svg), links, campos e outros botões. */
+const REPLIES_FORBIDDEN_INSIDE = 'svg, img, a, button, input, textarea, [role="button"], [role="link"]';
+/** Fora da lista de comentários: a subida a partir do link permanente nunca passa daqui. */
+const COMMENT_ITEM_LIMIT = 'body, main, [role="main"], [role="dialog"], article, form';
+
+/**
+ * O botão "Ver N respostas" do comentário, ou null (o comentário não está na tela, ou não tem o botão). Parte do link permanente
+ * dele neste post e sobe só enquanto o bloco tem links permanentes desse comentário e de nenhum outro; dentro do bloco, o botão é
+ * o [role=button] com o texto inteiro de isRepliesLabel, sem nada clicável nem ícone dentro e fora de links.
+ */
+export function findRepliesButton(root: RootLike, shortcode: string, commentId: string): ElementLike | null {
+  const own = (a: ElementLike): boolean => {
+    const ref = parseCommentHref(a.getAttribute('href'));
+    return ref !== null && ref.shortcode === shortcode && ref.commentId === commentId;
+  };
+  const link = Array.from(root.querySelectorAll(COMMENT_LINK)).find(own);
+  if (link === undefined) return null;
+  let item: ElementLike = link;
+  for (let p = link.parentElement; p !== null; p = p.parentElement) {
+    if (p.closest(COMMENT_ITEM_LIMIT) === p || !Array.from(p.querySelectorAll(COMMENT_LINK)).every(own)) break;
+    item = p;
+  }
+  for (const el of Array.from(item.querySelectorAll(CONTROLS.commentsRepliesToggle.css))) {
+    const text = visibleTextUpTo(el, REPLIES_LABEL_MAX_CHARS);
+    if (text === null || !isRepliesLabel(text)) continue;
+    if (el.closest('a[href], [role="link"]') !== null || el.querySelector(REPLIES_FORBIDDEN_INSIDE) !== null) continue;
+    if (el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('disabled')) continue;
+    return el;
+  }
+  return null;
+}

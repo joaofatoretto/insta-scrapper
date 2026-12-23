@@ -4,7 +4,7 @@ import {
   ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_MAX_PACING_MS, breakerResetParamsSchema, detectBlockInResponse,
   detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
   navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
-  scrollParamsSchema, scrollResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
+  scrollParamsSchema, scrollResultSchema, REPLIES_DEFAULT_TIMEOUT_MS, REPLIES_TARGET, repliesOpenParamsSchema, repliesOpenResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
   SEARCH_TYPE_MAX_PACING_MS, searchTypeParamsSchema, searchTypeResultSchema, SEARCH_OPEN_DAEMON_MARGIN_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
   SEARCH_OPEN_MAX_PACING_MS, SEARCH_RESULTS_TARGET, searchOpenParamsSchema, searchOpenResultSchema, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
@@ -237,6 +237,32 @@ const scroll: MethodHandler = async (params, ctx) => {
 };
 
 /**
+ * replies_open (sessão 4.1): conta um list_scroll no governador, como o scroll (abrir as respostas é fazer a lista baixar mais), e
+ * encaminha. O alvo registrado é só 'comment_replies': o post e o comentário nunca vão para log nem auditoria. Uma extensão
+ * anterior à 4.1 responde UNKNOWN_METHOD.
+ */
+const repliesOpen: MethodHandler = async (params, ctx) => {
+  const p = parseParams(repliesOpenParamsSchema, params);
+  if (!p.ok) return p.error;
+  if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
+  const grant = await ctx.governor.acquire('list_scroll', {
+    target: REPLIES_TARGET,
+    maxWaitMs: SCROLL_MAX_PACING_MS,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
+  });
+  if (!grant.ok) return denialResponse(grant);
+  const timeoutMs = (p.data.timeoutMs ?? REPLIES_DEFAULT_TIMEOUT_MS) + SCROLL_DAEMON_MARGIN_MS;
+  let res: RpcResponse | undefined;
+  try {
+    res = await forwardToExtension(Method.replies_open, { resultSchema: repliesOpenResultSchema, timeoutMs })(p.data, ctx);
+    return res;
+  } finally {
+    ctx.governor.complete(grant, res ? outcomeOf(res) : ErrorCode.INTERNAL);
+  }
+};
+
+/**
  * search_type: conta um page_view no governador (espera a pausa humana até SEARCH_TYPE_MAX_PACING_MS; recusa = o erro do
  * governador, sem chegar à extensão) e encaminha com prazo maior que o da digitação (timeoutMs + SEARCH_TYPE_DAEMON_MARGIN_MS).
  * O alvo registrado é só 'search_box': o texto digitado nunca vai para log nem auditoria. Uma extensão anterior à 2.4
@@ -461,6 +487,8 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     .register(Method.navigate, navigate)
     // Rolagem humana (sessão 2.2): sem tool MCP; quem usa é o job de posts.
     .register(Method.scroll, scroll)
+    // Respostas de um comentário (sessão 4.1): sem tool MCP; quem usa é o job de comentários.
+    .register(Method.replies_open, repliesOpen)
     // Digitação na busca (sessão 2.4): sem tool MCP; quem usa é o job de busca.
     .register(Method.search_type, searchType)
     // Da caixa à página de resultados (sessão 2.7): sem tool MCP; quem usa é o job de busca.

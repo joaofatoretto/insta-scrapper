@@ -33,12 +33,20 @@ export { SIMILAR, SUGGESTED_Q, SUGGESTED_WAIT_MS, similarJob, similarParamsSchem
 export type { SimilarParams } from './similar';
 export { TAGGED, TAGGED_MAX_REOPENS, TAGGED_TAB, defaultTaggedScrolls, taggedJob, taggedParamsSchema } from './tagged';
 export type { TaggedParams } from './tagged';
+export {
+  COMMENTS, COMMENTS_MAX_REOPENS, COMMENTS_NEXT_Q, REPLIES_MAX_PAGES, REPLIES_Q, commentsJob, commentsParamsSchema, commentsReadOf, defaultCommentScrolls,
+} from './comments';
+export type { CommentsParams } from './comments';
+export { AUDIENCE, audienceJob, audienceParamsSchema, audienceReadOf } from './audience';
+export type { AudienceParams } from './audience';
 export { DOWNLOAD, createDownloadJob, downloadEntries, downloadParamsSchema } from './download';
 export { resolvePostTargets } from './targets';
 export type { PostTarget, PostTargetParams, TargetRead } from './targets';
 export type { DownloadJobOptions, DownloadParams } from './download';
 
 import { JobRegistry } from './registry';
+import { audienceJob } from './audience';
+import { commentsJob } from './comments';
 import { mediaProbeJob } from './media-probe';
 import { postJob } from './post';
 import { postsJob } from './posts';
@@ -52,11 +60,12 @@ import type { DownloadJobOptions } from './download';
 
 /**
  * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post), search (ig_search), similar
- * (similar_accounts), tagged (get_tagged), os de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
+ * (similar_accounts), tagged (get_tagged), comments (get_comments), audience (engaged_audience), os de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
  * (download_media, sessão 3.1).
  */
 export function builtinJobRegistry(opts: { download?: DownloadJobOptions } = {}): JobRegistry {
   const r = new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(searchJob).register(similarJob).register(taggedJob)
+    .register(commentsJob).register(audienceJob)
     .register(profileProbeJob).register(mediaProbeJob);
   if (opts.download) r.register(createDownloadJob(opts.download));
   return r;

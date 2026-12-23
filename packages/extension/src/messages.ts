@@ -26,6 +26,8 @@ export const NET_WAIT = 'insta:netWait';
 export const NAV_GO = 'insta:navigate';
 /** service worker -> content script: rolar a página como pessoa (passos de roda, sessão 2.2). */
 export const SCROLL_GO = 'insta:scroll';
+/** service worker -> content script: abrir as respostas de um comentário do post aberto (sessão 4.1). */
+export const REPLIES_GO = 'insta:replies';
 /** service worker -> content script: digitar um texto na caixa de busca como pessoa (sessão 2.4). */
 export const SEARCH_TYPE_GO = 'insta:searchType';
 /**

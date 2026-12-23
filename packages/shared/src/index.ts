@@ -17,5 +17,6 @@ export * from './posts';
 export * from './post';
 export * from './search';
 export * from './discover';
+export * from './comments';
 export * from './media';
 export * from './video-script';

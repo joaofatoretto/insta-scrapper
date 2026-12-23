@@ -344,8 +344,28 @@ const parecidasEMarcacoes: Migration = {
   },
 };
 
+/**
+ * Comentários (sessão 4.1): job_comments, os comentários e respostas que cada job leu, na ordem (seq). É o resultado de um job
+ * 'comments' ou 'audience' (as pessoas saem de comments.user_id); as linhas de comments são do post, de qualquer leitura.
+ */
+const comentariosDeJobs: Migration = {
+  version: 10,
+  name: 'comentários de jobs',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE job_comments (
+        job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+        comment_id TEXT NOT NULL REFERENCES comments (id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        PRIMARY KEY (job_id, comment_id)
+      ) STRICT;
+      CREATE INDEX job_comments_seq ON job_comments (job_id, seq);
+    `);
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs,
 ];
 
 /** Última versão que este código conhece. */

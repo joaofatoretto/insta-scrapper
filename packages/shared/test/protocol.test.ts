@@ -6,6 +6,7 @@ import {
   searchTypeResultSchema, searchOpenParamsSchema, searchOpenResultSchema, SEARCH_OPEN_ARRIVE_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
   SEARCH_OPEN_MAX_TIMEOUT_MS, SEARCH_RESULTS_TARGET, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
   rpcErr, rpcOk, rpcRequestSchema, rpcResponseSchema,
+  COMPACT, IG_COMMENT_ID_PATTERN, REPLIES_MAX_TIMEOUT_MS, commentsListParamsSchema, navigateParamsSchema, repliesOpenParamsSchema, repliesOpenResultSchema,
 } from '../src/index';
 
 describe('constantes', () => {
@@ -136,7 +137,8 @@ describe('métodos', () => {
   });
   it('scroll: alvo é o tipo de lista (nunca URL), 1 a 3 passos, prazo até 30 s; resultado com pageId e números', () => {
     expect(Method.scroll).toBe('scroll');
-    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results', 'profile_tagged']);
+    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments']);
+    expect(scrollParamsSchema.parse({ target: 'post_comments' })).toEqual({ target: 'post_comments' });
     expect(scrollParamsSchema.parse({ target: 'search_results' })).toEqual({ target: 'search_results' });
     expect(scrollParamsSchema.parse({ target: 'profile_grid' })).toEqual({ target: 'profile_grid' });
     expect(scrollParamsSchema.safeParse({ target: 'profile_reels', steps: 3, timeoutMs: 30_000 }).success).toBe(true);
@@ -230,6 +232,50 @@ describe('métodos', () => {
       { ...ok, diag: { ...diag, queryRow: undefined } },
     ]) {
       expect(searchOpenResultSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('replies_open (sessão 4.1): shortcode do post e id numérico do comentário, prazo até 30 s; resultado só com pageId e números', () => {
+    expect(Method.replies_open).toBe('replies_open');
+    expect(isMethodName('replies_open')).toBe(true);
+    expect(isErrorCode('NO_REPLIES')).toBe(true);
+    const ok = { shortcode: 'EXEMPLO01', commentId: '7000000101' };
+    expect(repliesOpenParamsSchema.parse(ok)).toEqual(ok);
+    expect(repliesOpenParamsSchema.safeParse({ ...ok, timeoutMs: REPLIES_MAX_TIMEOUT_MS }).success).toBe(true);
+    expect(IG_COMMENT_ID_PATTERN.test('1'.repeat(32))).toBe(true);
+    for (const bad of [
+      {}, { shortcode: 'EXEMPLO01' }, { commentId: '7000000101' }, { ...ok, shortcode: '' }, { ...ok, shortcode: 'EXEMPLO01/c' },
+      { ...ok, shortcode: 'https://www.instagram.com/p/EXEMPLO01/' }, { ...ok, shortcode: 'a'.repeat(65) }, { ...ok, commentId: '' },
+      { ...ok, commentId: 'abc' }, { ...ok, commentId: '70000001a1' }, { ...ok, commentId: '1'.repeat(33) }, { ...ok, commentId: 7000000101 },
+      { ...ok, timeoutMs: 0 }, { ...ok, timeoutMs: REPLIES_MAX_TIMEOUT_MS + 1 }, { ...ok, extra: 1 },
+    ]) {
+      expect(repliesOpenParamsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    const out = { pageId: 'a'.repeat(32), visible: true, ms: 1_200 };
+    expect(repliesOpenResultSchema.parse({ ...out, extra: 'x' })).toEqual(out);
+    for (const bad of [{ ...out, pageId: 'x' }, { ...out, visible: 'sim' }, { ...out, ms: -1 }]) {
+      expect(repliesOpenResultSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+  it('navigate com load (sessão 4.1): só o literal true', () => {
+    const url = 'https://www.instagram.com/p/EXEMPLO01/';
+    expect(navigateParamsSchema.parse({ url, load: true })).toEqual({ url, load: true });
+    expect(navigateParamsSchema.parse({ url })).toEqual({ url });
+    for (const load of [false, 'true', 1, null]) {
+      expect(navigateParamsSchema.safeParse({ url, load }).success, String(load)).toBe(false);
+    }
+  });
+  it('comments_list (sessão 4.1): jobId, a lista pedida e a paginação', () => {
+    expect(Method.comments_list).toBe('comments_list');
+    expect(isMethodName('comments_list')).toBe(true);
+    const jobId = '00000000-0000-4000-8000-000000000001';
+    for (const list of ['comments', 'commenters']) expect(commentsListParamsSchema.parse({ jobId, list })).toEqual({ jobId, list });
+    expect(commentsListParamsSchema.safeParse({ jobId, list: 'comments', offset: 0, limit: COMPACT.maxLimit }).success).toBe(true);
+    for (const bad of [
+      {}, { jobId }, { list: 'comments' }, { jobId: 'x', list: 'comments' }, { jobId, list: 'replies' }, { jobId, list: 'comments', offset: -1 },
+      { jobId, list: 'comments', offset: 1_000_001 }, { jobId, list: 'comments', offset: 1.5 }, { jobId, list: 'comments', limit: 0 },
+      { jobId, list: 'comments', limit: COMPACT.maxLimit + 1 }, { jobId, list: 'comments', extra: 1 },
+    ]) {
+      expect(commentsListParamsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
   it('reload_extension', () => {

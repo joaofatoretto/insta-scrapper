@@ -46,6 +46,8 @@ export interface ProfileRead {
   lookup: ProfileLookup;
   posts: number;
   warnings: number;
+  /** Há mais páginas da grade depois da lida; null = nenhuma página, ou ela não diz. */
+  hasMore: boolean | null;
   /** A visita (para ler o que mais veio com ela: as contas sugeridas do job 'similar', sessão 4.4). */
   visit: ProfileVisit;
 }
@@ -54,10 +56,10 @@ export interface ProfileRead {
 export async function readProfile(ctx: StepContext, handle: string): Promise<ProfileRead> {
   const visit = await visitProfile(ctx, handle, PROFILE_QUERY_WAIT_MS);
   const { at, user } = visit;
-  if (user === null) return { items: [], lookup: { handle, userId: null, code: await missingCode(ctx) }, posts: 0, warnings: 0, visit };
+  if (user === null) return { items: [], lookup: { handle, userId: null, code: await missingCode(ctx) }, posts: 0, warnings: 0, hasMore: null, visit };
   const userId = user.id!;
   if (closedTo(user)) {
-    return { items: [{ kind: 'user', user }], lookup: { handle, userId, code: ErrorCode.PRIVATE }, posts: 0, warnings: visit.warnings, visit };
+    return { items: [{ kind: 'user', user }], lookup: { handle, userId, code: ErrorCode.PRIVATE }, posts: 0, warnings: visit.warnings, hasMore: null, visit };
   }
   const ownedBy = (posts: Post[] | null) => pageOf(posts, userId);
   let tl = postsOf(await waitFor(ctx, 'PolarisProfilePostsQuery', at, PROFILE_POSTS_WAIT_MS), 'timeline');
@@ -70,6 +72,7 @@ export async function readProfile(ctx: StepContext, handle: string): Promise<Pro
     lookup: { handle, userId, code: null },
     posts: posts.length,
     warnings: visit.warnings + (posts.length > 0 ? tl.warnings : 0),
+    hasMore: ownedBy(tl.posts) ? tl.hasMore : null,
     visit,
   };
 }

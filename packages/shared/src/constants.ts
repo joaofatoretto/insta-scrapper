@@ -176,9 +176,10 @@ export const NAVIGATE_MAX_PACING_MS = 20_000;
  * Listas que o método scroll rola (o alvo que o governador registra num list_scroll: o tipo de lista, nunca a URL):
  * profile_grid = a grade de publicações do perfil (/<handle>/); profile_reels = a aba Reels (/<handle>/reels/);
  * search_results = a página de resultados por palavra ou hashtag (/explore/search/keyword/?q=..., sessão 2.4);
- * profile_tagged = a aba de marcados do perfil (/<handle>/tagged/, sessão 4.4).
+ * profile_tagged = a aba de marcados do perfil (/<handle>/tagged/, sessão 4.4); post_comments = a lista de comentários de um post
+ * aberto (/p/<shortcode>/, sessão 4.1): rola o contêiner da lista, não o documento.
  */
-export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results', 'profile_tagged'] as const;
+export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments'] as const;
 export type ScrollTarget = (typeof SCROLL_TARGETS)[number];
 /** Passos de rolagem num pedido scroll (cada um de SCROLL_STEP_MIN_PX a SCROLL_STEP_MAX_PX), padrão 1. */
 export const SCROLL_MAX_STEPS = 3;
@@ -195,6 +196,15 @@ export const SCROLL_DAEMON_MARGIN_MS = 10_000;
  * waiting e volta sozinho).
  */
 export const SCROLL_MAX_PACING_MS = 20_000;
+
+// Respostas de um comentário (sessão 4.1) ---------------------------------------------------------------------------
+/** Id de comentário do Instagram (pk): só dígitos. */
+export const IG_COMMENT_ID_PATTERN = /^[0-9]{1,32}$/;
+/** Alvo que a auditoria registra num replies_open (list_scroll): só o tipo de controle, nunca o post nem o comentário. */
+export const REPLIES_TARGET = 'comment_replies';
+/** replies_open: prazo padrão e teto (escolha da aba, rolagem até o botão, pausas e o clique). */
+export const REPLIES_DEFAULT_TIMEOUT_MS = 15_000;
+export const REPLIES_MAX_TIMEOUT_MS = 30_000;
 
 // Digitação na caixa de busca (sessão 2.4) ----------------------------------------------------------------------------
 /** Texto máximo de uma busca digitada (caracteres, já sem os espaços das pontas). */

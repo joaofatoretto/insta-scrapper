@@ -2,19 +2,20 @@
 // segurança, uma rolagem por vez por aba, conta um list_scroll na guarda local e pede ao content script os passos de roda
 // com o prazo restante. Nunca loga a URL: só passos e pixels.
 import {
-  ErrorCode, PAGE_ID_PATTERN, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_STEPS, detectBlockInUrl, pageRouteOf, scrollParamsSchema,
+  ErrorCode, PAGE_ID_PATTERN, REPLIES_DEFAULT_TIMEOUT_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_STEPS, detectBlockInUrl, pageRouteOf,
+  repliesOpenParamsSchema, scrollParamsSchema,
 } from '@insta/shared';
-import type { BlockCode, BlockSource, ScrollResult, ScrollTarget } from '@insta/shared';
+import type { BlockCode, BlockSource, RepliesOpenResult, ScrollResult, ScrollTarget } from '@insta/shared';
 import type { LocalGuard } from './local-guard';
-import { SCROLL_GO } from './messages';
+import { REPLIES_GO, SCROLL_GO } from './messages';
+import { openPostOf } from './selectors';
 import { IG_STATUS_BUDGET_MS, frontmost, selectIgTab, withTimeout } from './tabs';
 import type { BrowserApi } from './tabs';
 
-export type ScrollOutcome =
-  | { ok: true; result: ScrollResult }
-  | { ok: false; error: { code: string; message: string; retryAt?: number } };
+type ScrollFailure = { ok: false; error: { code: string; message: string; retryAt?: number } };
+export type ScrollOutcome = { ok: true; result: ScrollResult } | ScrollFailure;
 
-const fail = (code: string, message: string, retryAt?: number): ScrollOutcome => ({
+const fail = (code: string, message: string, retryAt?: number): ScrollFailure => ({
   ok: false,
   error: { code, message, ...(retryAt !== undefined ? { retryAt } : {}) },
 });
@@ -55,12 +56,13 @@ export function parseScrollAnswer(raw: unknown): PageAnswer | null {
 /**
  * A aba está na lista que o alvo rola: profile_grid = a grade do perfil (/<handle>/, sem aba depois do handle);
  * profile_reels = a aba Reels (/<handle>/reels/); search_results = a página de resultados por palavra ou hashtag
- * (/explore/search/keyword/, com qualquer query); profile_tagged = a aba de marcados (/<handle>/tagged/). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
+ * (/explore/search/keyword/, com qualquer query); profile_tagged = a aba de marcados (/<handle>/tagged/); post_comments = um post
+ * aberto (/p/<shortcode>/). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
  */
 export function onScrollTarget(url: string | undefined, target: ScrollTarget): boolean {
   if (url === undefined) return false;
   const route = pageRouteOf(url);
-  if (route !== (target === 'search_results' ? 'search' : 'profile')) return false;
+  if (route !== (target === 'search_results' ? 'search' : target === 'post_comments' ? 'post' : 'profile')) return false;
   let segs: string[];
   try {
     segs = new URL(url).pathname.split('/').filter((s) => s !== '').map((s) => s.toLowerCase());
@@ -68,20 +70,37 @@ export function onScrollTarget(url: string | undefined, target: ScrollTarget): b
     return false;
   }
   if (target === 'search_results') return segs.length === 3 && segs[1] === 'search' && segs[2] === 'keyword';
+  if (target === 'post_comments') return segs.length === 2 && segs[0] === 'p';
   if (target === 'profile_grid') return segs.length === 1;
   return segs.length === 2 && segs[1] === (target === 'profile_tagged' ? 'tagged' : 'reels');
 }
 
-/** scroll { target, steps?, timeoutMs? } -> { pageId, moved, atBottom, visible, steps, ms }. */
-export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<ScrollOutcome> {
-  const p = scrollParamsSchema.safeParse(params ?? {});
-  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results ou profile_tagged, steps 1 a 3).');
+/** Um gesto numa lista da aba (rolar, abrir respostas): o que muda entre os métodos. */
+interface ListGesture<A> {
+  timeoutMs: number;
+  /** A aba está na página em que o gesto vale. */
+  onPage(url: string | undefined): boolean;
+  wrongPage: string;
+  timeout: string;
+  /** Pedido ao content script com o prazo que ele tem. */
+  message(budgetMs: number): unknown;
+  /** Recusas do content script além de TIMEOUT e BUSY. */
+  refusals: Readonly<Record<string, { code: string; message: string }>>;
+  parse(raw: unknown): A | null;
+}
+
+/**
+ * Escolhe a aba, recusa num desafio, deslogada ou noutra página, conta um list_scroll na guarda local, manda o pedido ao content
+ * script e confere o desafio de novo. Um gesto por vez por aba.
+ */
+async function listGesture<A extends { visible: boolean }>(
+  api: BrowserApi, g: ListGesture<A>, opts: ScrollTabOptions,
+): Promise<{ ok: true; answer: A; visible: boolean; ms: number } | ScrollFailure> {
   const now = opts.now ?? Date.now;
-  const timeoutMs = p.data.timeoutMs ?? SCROLL_DEFAULT_TIMEOUT_MS;
   const start = now();
-  const deadline = start + timeoutMs;
+  const deadline = start + g.timeoutMs;
   const left = () => deadline - now();
-  const sel = await selectIgTab(api, { budgetMs: Math.min(IG_STATUS_BUDGET_MS, timeoutMs), now });
+  const sel = await selectIgTab(api, { budgetMs: Math.min(IG_STATUS_BUDGET_MS, g.timeoutMs), now });
   if (!sel.ok) return sel;
   const tabId = sel.tab.tab.id;
   // A aba já está num desafio de segurança: é sinal de bloqueio. Não rola (nem conta), avisa e para.
@@ -91,9 +110,7 @@ export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTa
   }
   if (!sel.status.loggedIn) return fail(ErrorCode.NOT_LOGGED_IN, 'A aba do Instagram está deslogada; nada foi rolado.');
   // Página errada (um post aberto, outra aba do perfil, outra rota): não rola nem conta na guarda; quem pediu abre a lista de novo.
-  if (!onScrollTarget(sel.tab.tab.url, p.data.target)) {
-    return fail(ErrorCode.WRONG_PAGE, 'A aba do Instagram não está na lista pedida (' + p.data.target + '); nada foi rolado.');
-  }
+  if (!g.onPage(sel.tab.tab.url)) return fail(ErrorCode.WRONG_PAGE, g.wrongPage);
   if (busyTabs.has(tabId)) return fail(ErrorCode.BUSY, 'Já há uma rolagem em andamento nesta aba.');
   busyTabs.add(tabId);
   try {
@@ -107,14 +124,14 @@ export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTa
       }
       if (!d.ok) return fail(d.code === 'BLOCKED' ? ErrorCode.BLOCKED : ErrorCode.LOCAL_CAP, d.message, d.retryAt);
     }
-    const timeout = () => fail(ErrorCode.TIMEOUT, 'A rolagem não coube no prazo.');
+    const timeout = () => fail(ErrorCode.TIMEOUT, g.timeout);
     // O content script recebe o prazo que resta menos a folga da resposta: encolhe as pausas e, sem espaço para um passo,
     // responde TIMEOUT sem rolar.
     const budgetMs = Math.floor(left() - SCROLL_REPLY_MARGIN_MS);
     if (budgetMs < 1) return timeout();
     let raw: unknown;
     try {
-      raw = await withTimeout(api.sendMessage(tabId, { type: SCROLL_GO, steps: p.data.steps ?? 1, budgetMs }), Math.max(1, left()));
+      raw = await withTimeout(api.sendMessage(tabId, g.message(budgetMs)), Math.max(1, left()));
     } catch (err) {
       if (err instanceof Error && err.message === 'timeout') return timeout();
       return fail(ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, 'O content script da aba do Instagram parou de responder; recarregue a página.');
@@ -122,7 +139,9 @@ export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTa
     const refusal = typeof raw === 'object' && raw !== null ? (raw as { error?: unknown }).error : undefined;
     if (refusal === 'TIMEOUT') return timeout();
     if (refusal === 'BUSY') return fail(ErrorCode.BUSY, 'Já há uma rolagem em andamento nesta aba.');
-    const ans = parseScrollAnswer(raw);
+    const refused = typeof refusal === 'string' && Object.hasOwn(g.refusals, refusal) ? g.refusals[refusal] : undefined;
+    if (refused !== undefined) return fail(refused.code, refused.message);
+    const ans = g.parse(raw);
     if (!ans) return fail(ErrorCode.INVALID_RESPONSE, 'O content script respondeu fora do formato.');
     // Depois de rolar: a aba caiu num desafio de segurança? Sinal de bloqueio; para aqui.
     let tab;
@@ -135,13 +154,64 @@ export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTa
       opts.onSignal?.('CHALLENGE_URL', 'url');
       return fail(ErrorCode.BLOCKED, 'A aba caiu num desafio de segurança do Instagram: disjuntor aberto, nenhuma ação até o prazo.');
     }
-    const visible = frontmost(sel.tab) && ans.visible;
-    api.log?.('scroll: ' + ans.steps + ' passos, ' + ans.moved + ' px' + (ans.atBottom ? ', fim do documento' : ''));
-    return {
-      ok: true,
-      result: { pageId: ans.pageId, moved: ans.moved, atBottom: ans.atBottom, visible, steps: ans.steps, ms: Math.max(0, now() - start) },
-    };
+    return { ok: true, answer: ans, visible: frontmost(sel.tab) && ans.visible, ms: Math.max(0, now() - start) };
   } finally {
     busyTabs.delete(tabId);
   }
+}
+
+/** scroll { target, steps?, timeoutMs? } -> { pageId, moved, atBottom, visible, steps, ms }. */
+export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<ScrollOutcome> {
+  const p = scrollParamsSchema.safeParse(params ?? {});
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results, profile_tagged ou post_comments, steps 1 a 3).');
+  const { target, steps } = p.data;
+  const r = await listGesture(api, {
+    timeoutMs: p.data.timeoutMs ?? SCROLL_DEFAULT_TIMEOUT_MS,
+    onPage: (url) => onScrollTarget(url, target),
+    wrongPage: 'A aba do Instagram não está na lista pedida (' + target + '); nada foi rolado.',
+    timeout: 'A rolagem não coube no prazo.',
+    message: (budgetMs) => ({ type: SCROLL_GO, steps: steps ?? 1, budgetMs, ...(target === 'post_comments' ? { comments: true } : {}) }),
+    refusals: { NO_LIST: { code: ErrorCode.WRONG_PAGE, message: 'O post aberto não mostra uma lista de comentários; nada foi rolado.' } },
+    parse: parseScrollAnswer,
+  }, opts);
+  if (!r.ok) return r;
+  const ans = r.answer;
+  api.log?.('scroll: ' + ans.steps + ' passos, ' + ans.moved + ' px' + (ans.atBottom ? ', fim da lista' : ''));
+  return { ok: true, result: { pageId: ans.pageId, moved: ans.moved, atBottom: ans.atBottom, visible: r.visible, steps: ans.steps, ms: r.ms } };
+}
+
+export type RepliesOutcome = { ok: true; result: RepliesOpenResult } | ScrollFailure;
+
+/** Resposta do content script a REPLIES_GO, validada (só estes campos), ou null. */
+export function parseRepliesAnswer(raw: unknown): { pageId: string; visible: boolean } | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { pageId, visible } = raw as Record<string, unknown>;
+  if (typeof pageId !== 'string' || !PAGE_ID_PATTERN.test(pageId) || typeof visible !== 'boolean') return null;
+  return { pageId, visible };
+}
+
+/**
+ * replies_open { shortcode, commentId, timeoutMs? } -> { pageId, visible, ms } (sessão 4.1): abre as respostas de um comentário do
+ * post aberto na aba. Conta um list_scroll, como uma rolagem.
+ */
+export async function repliesTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<RepliesOutcome> {
+  const p = repliesOpenParamsSchema.safeParse(params ?? {});
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (shortcode do post e commentId).');
+  const { shortcode, commentId } = p.data;
+  const wrongPage = 'A aba do Instagram não está no post pedido; nada foi clicado.';
+  const r = await listGesture(api, {
+    timeoutMs: p.data.timeoutMs ?? REPLIES_DEFAULT_TIMEOUT_MS,
+    onPage: (url) => url !== undefined && onScrollTarget(url, 'post_comments') && openPostOf(new URL(url).pathname) === shortcode,
+    wrongPage,
+    timeout: 'Abrir as respostas não coube no prazo.',
+    message: (budgetMs) => ({ type: REPLIES_GO, shortcode, commentId, budgetMs }),
+    refusals: {
+      WRONG_PAGE: { code: ErrorCode.WRONG_PAGE, message: wrongPage },
+      NO_REPLIES: { code: ErrorCode.NO_REPLIES, message: 'O comentário não está na tela ou não tem respostas a abrir; nada foi clicado.' },
+    },
+    parse: parseRepliesAnswer,
+  }, opts);
+  if (!r.ok) return r;
+  api.log?.('replies_open: respostas abertas');
+  return { ok: true, result: { pageId: r.answer.pageId, visible: r.visible, ms: r.ms } };
 }

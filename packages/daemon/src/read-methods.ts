@@ -4,14 +4,16 @@
 import {
   COMPACT, ErrorCode, Method, downloadListParamsSchema, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
   normalizeSearchQuery, postGetParamsSchema, postsListParamsSchema, profileGetParamsSchema, rpcErr, rpcOk, searchGetParamsSchema, searchListParamsSchema,
-  similarListParamsSchema,
+  commentsListParamsSchema, similarListParamsSchema,
 } from '@insta/shared';
 import type {
-  DownloadListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
+  CommentItem, Commenter, CommentsListResult, DownloadListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
   SearchView, SimilarAccount, SimilarListResult,
 } from '@insta/shared';
 import type { PostRow, SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
+import { AUDIENCE, audienceReadOf } from './jobs/audience';
+import { COMMENTS, commentsReadOf } from './jobs/comments';
 import { DOWNLOAD, downloadEntries } from './jobs/download';
 import { POSTS, resultMarks } from './jobs/posts';
 import { SEARCH } from './jobs/search';
@@ -309,6 +311,45 @@ const similarList: MethodHandler = (params, ctx) => {
   return rpcOk(result);
 };
 
+// Comentários (sessão 4.1) ------------------------------------------------------------------------------------------------
+
+/**
+ * comments_list: o resultado de um job 'comments' ou 'audience' (job_comments), lido do banco agora: os comentários na ordem lida ou
+ * as pessoas distintas que comentaram (sem quem publicou cada post nem a conta do job 'audience'), da mais engajada para a menos,
+ * com os totais e a parada de cada post (do cursor). Só o banco: nunca toca no Instagram. Job de outro tipo = BAD_REQUEST.
+ */
+const commentsList: MethodHandler = (params, ctx) => {
+  const p = parseParams(commentsListParamsSchema, params);
+  if (!p.ok) return p.error;
+  const job = ctx.store.getJob(p.data.jobId);
+  if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
+  if (job.type !== COMMENTS && job.type !== AUDIENCE) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo comments nem audience.');
+  const audience = job.type === AUDIENCE ? audienceReadOf(job.cursor) : null;
+  const read = job.type === COMMENTS ? commentsReadOf(job.cursor) : null;
+  const exclude = audience?.userId ?? null;
+  const totals = ctx.store.jobCommentTotals(job.id, exclude);
+  const page = { offset: p.data.offset ?? 0, limit: p.data.limit ?? COMPACT.defaultLimit };
+  const people = p.data.list === 'commenters';
+  const comments: CommentItem[] = people ? [] : ctx.store.jobComments(job.id, page).map((r) => ({
+    id: r.id, post: r.shortcode, parentId: r.parent_id, userId: r.user_id, username: r.username, text: r.text, createdAt: r.created_at, likes: n(r.like_count),
+    replies: r.parent_id === null ? n(r.child_comment_count) : null, byCreator: r.by_creator !== 0,
+  }));
+  const commenters: Commenter[] = !people ? [] : ctx.store.jobCommenters(job.id, { ...page, exclude }).map((r) => ({
+    id: r.id, username: r.username, fullName: r.full_name, isVerified: b(r.is_verified), isPrivate: b(r.is_private), followers: n(r.follower_count),
+    posts: r.posts, comments: r.comments, likes: r.likes, lastAt: r.last_at,
+  }));
+  const result: CommentsListResult = {
+    job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
+    ageMs: job.finishedAt === null ? null : Math.max(0, ctx.store.now() - job.finishedAt),
+    totals,
+    posts: audience?.posts ?? (read === null ? [] : [{ shortcode: read.sc, shown: read.shown, collected: read.ids.length, repliesShown: read.repliesShown, replies: read.replies, stop: read.stop, code: read.code }]),
+    total: people ? totals.commenters : totals.comments + totals.replies,
+    comments,
+    commenters,
+  };
+  return rpcOk(result);
+};
+
 // Download de mídia (sessão 3.1) ---------------------------------------------------------------------------------------
 
 /**
@@ -343,5 +384,6 @@ export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
     .register(Method.search_get, searchGet)
     .register(Method.search_list, searchList)
     .register(Method.similar_list, similarList)
+    .register(Method.comments_list, commentsList)
     .register(Method.download_list, downloadList);
 }

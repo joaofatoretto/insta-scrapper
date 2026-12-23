@@ -96,7 +96,7 @@ export async function navigateTab(api: BrowserApi, params: unknown, opts: Naviga
       }
       if (!d.ok) return fail(d.code === 'BLOCKED' ? ErrorCode.BLOCKED : ErrorCode.LOCAL_CAP, d.message, d.retryAt);
     }
-    return await navigateIn(api, tabId, sel.tab.tab.url, navigableUrl(p.data.url)!, start, start + timeoutMs, opts);
+    return await navigateIn(api, tabId, sel.tab.tab.url, navigableUrl(p.data.url)!, p.data.load === true, start, start + timeoutMs, opts);
   } finally {
     busyTabs.delete(tabId);
   }
@@ -107,6 +107,7 @@ async function navigateIn(
   tabId: number,
   startUrl: string,
   url: string,
+  load: boolean,
   start: number,
   deadline: number,
   opts: NavigateOptions,
@@ -123,7 +124,7 @@ async function navigateIn(
       ? timeout()
       : fail(ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, 'O content script da aba do Instagram não respondeu; recarregue a página.');
   }
-  if (sameDestination(startUrl, url)) {
+  if (!load && sameDestination(startUrl, url)) {
     return { ok: true, result: { method: 'already', ms: 0, totalMs: Math.max(0, now() - start), pageId: before.pageId } };
   }
 
@@ -146,7 +147,7 @@ async function navigateIn(
       return fail(ErrorCode.CONTENT_SCRIPT_UNAVAILABLE, 'O content script da aba do Instagram parou de responder; recarregue a página.');
     }
   };
-  const first = await act();
+  const first = await act(load ? 'location' : undefined);
   if (typeof first !== 'string') return first;
   let method = first;
   let actionAt = now();

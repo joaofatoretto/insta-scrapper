@@ -326,15 +326,16 @@ function readChildPaging(r: Reader, o: Obj, path: string): ChildPaging {
   };
 }
 
-/** Usuário de um comentário na forma GraphQL (comments_media): sem full_name nem is_private. */
+/** Usuário de um comentário na forma GraphQL (comments_media e respostas): sem full_name nem is_private. */
 const COMMENT_GQL_USER: UserSpec = { id: 'req', username: 'req', is_verified: 'req', profile_pic_url: 'req' };
 
 /**
- * Comentário de primeiro nível na forma GraphQL (comments_media.comments_connection.edges[].node, embutido em /p/<sc>/):
- * pk, text, created_at, comment_like_count, child_comment_count, parent_comment_id (null) e user. Não traz a paginação das
- * respostas nem as prévias (childPaging null, replies vazio).
+ * Comentário na forma GraphQL: de primeiro nível (comments_media.comments_connection.edges[].node, embutido em /p/<sc>/ e nas
+ * páginas seguintes) ou resposta (child: true, fetch__XIGComment.child_comments_connection.edges[].node: child_comment_count null e
+ * parent_comment_id preenchido). pk, text, created_at, comment_like_count, child_comment_count, parent_comment_id e user. Não traz a
+ * paginação das respostas nem as prévias (childPaging null, replies vazio).
  */
-export function readGraphqlComment(r: Reader, v: unknown, path: string): Comment | null {
+export function readGraphqlComment(r: Reader, v: unknown, path: string, child = false): Comment | null {
   const o = r.item(v, path);
   if (o === null) return null;
   return {
@@ -342,10 +343,10 @@ export function readGraphqlComment(r: Reader, v: unknown, path: string): Comment
     text: r.str(o, 'text', path, 'req'),
     createdAt: r.num(o, 'created_at', path, 'req'),
     likeCount: r.num(o, 'comment_like_count', path, 'req'),
-    childCommentCount: r.num(o, 'child_comment_count', path, 'req'),
+    childCommentCount: child ? null : r.num(o, 'child_comment_count', path, 'req'),
     childPaging: null,
     replies: [],
-    parentId: r.id(o, 'parent_comment_id', path, 'nullable'),
+    parentId: r.id(o, 'parent_comment_id', path, child ? 'req' : 'nullable'),
     user: readUser(r, r.obj(o, 'user', path, 'req'), join(path, 'user'), COMMENT_GQL_USER),
   };
 }

@@ -450,7 +450,7 @@ async function pending(ctx: StepContext, s: ListState, name: string, owned: (e: 
  * (um list_scroll pelo governador) e a espera pela página seguinte. Atualiza s (afterSeq, empty, scrolls, wrongPage).
  */
 export async function scrollList(
-  ctx: StepContext, s: ListState, spec: TabSpec, owned: (e: NetEntry) => boolean, maxScrolls: number,
+  ctx: StepContext, s: ListState, spec: Pick<TabSpec, 'next' | 'target' | 'steps'>, owned: (e: NetEntry) => boolean, maxScrolls: number,
 ): Promise<ScrollOutcome> {
   const page = (e: NetEntry): ScrollOutcome => {
     s.afterSeq = Math.max(s.afterSeq, e.seq);

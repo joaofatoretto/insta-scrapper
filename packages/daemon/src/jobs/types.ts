@@ -89,7 +89,10 @@ export interface StepResult {
    * read_by = a conta do job. O post precisa vir também nos itens (é gravado antes).
    */
   postLookups?: PostLookup[];
-  /** Comentários lidos neste passo (sessão 2.3), de posts que vêm nos itens: gravados em comments na mesma transação. */
+  /**
+   * Comentários lidos neste passo (sessão 2.3), de posts que vêm nos itens ou já estão no banco: gravados em comments na mesma
+   * transação e, desde a sessão 4.1, também em job_comments (o resultado do job, na ordem).
+   */
   comments?: PostComment[];
   /**
    * A busca deste passo (sessão 2.4, job 'search'): a linha de searches (id = o job) e os resultados novos, gravados na mesma
@@ -130,7 +133,7 @@ export interface ProfileLookup {
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
 export const JOB_RPC_METHODS: readonly string[] = [
-  'navigate', 'scroll', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
+  'navigate', 'scroll', 'replies_open', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
   // Chamada direta (sessão 2.6): o método do daemon pergunta direct_status sozinho antes de pedir a licença.
   'direct_call',
   // Da caixa à página de resultados (sessão 2.7): o job 'search' de hashtag e palavra.

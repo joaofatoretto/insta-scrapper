@@ -1,7 +1,7 @@
 // O único lugar do projeto que conhece o formato das respostas do Instagram (docs/endpoints.md).
 // Sem APIs do Node: roda no navegador também. Saídas carregam conteúdo do Instagram (dado não confiável); avisos, nunca.
 export type {
-  BioLink, ChildCommentPage, ChildPaging, Comment, CommentsMedia, FriendshipPage, FriendshipStatus, HashtagHeader, Location, Media, MediaKind, Music, Page,
+  BioLink, ChildCommentPage, ChildPaging, Comment, CommentReplies, CommentsMedia, FriendshipPage, FriendshipStatus, HashtagHeader, Location, Media, MediaKind, Music, Page,
   Post, TopSearch, TopSearchHashtag, TopSearchUser, User,
 } from './models';
 export { parseApproxCount } from './approx';
@@ -12,7 +12,7 @@ export type { PostType } from './post-view';
 export { childrenMissing, postTypeOf, viewsOf } from './post-view';
 export { IG_ID_EPOCH_MS, takenAtFromPostId } from './post-id';
 export {
-  FOLLOW_COUNT_SNIPPET, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch,
+  FOLLOW_COUNT_SNIPPET, parseChildComments, parseClipsFeed, parseCommentReplies, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch,
   parseLikers, parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from './parsers';
 export type { IgKind, IgParsed, IgResults } from './registry';

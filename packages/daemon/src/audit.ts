@@ -6,7 +6,7 @@
 // uma ação nem derruba o daemon: vira uma linha de log sem conteúdo e o trabalho segue.
 import { appendFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { ACTION_CLASSES, BLOCK_CODES, BLOCK_SOURCES, DIRECT_CALL_KINDS, ErrorCode, PAGE_ROUTES, SCROLL_TARGETS, SEARCH_BOX_TARGET } from '@insta/shared';
+import { ACTION_CLASSES, BLOCK_CODES, BLOCK_SOURCES, DIRECT_CALL_KINDS, ErrorCode, PAGE_ROUTES, REPLIES_TARGET, SCROLL_TARGETS, SEARCH_BOX_TARGET } from '@insta/shared';
 import type { ActionClass, BlockCode, BlockSource, ErrorCodeValue } from '@insta/shared';
 import { z } from 'zod';
 import { systemClock } from './governor/clock';
@@ -48,7 +48,7 @@ export type AuditEvent = (typeof AUDIT_EVENTS)[number];
  * sessão 2.6; nunca o shortcode nem o id). Qualquer outra coisa vira null.
  */
 export const AUDIT_TARGET_PATTERN = new RegExp(
-  '^(?:[0-9]{1,32}|' + [...PAGE_ROUTES, ...SCROLL_TARGETS, SEARCH_BOX_TARGET, ...DIRECT_CALL_KINDS].join('|') + ')$',
+  '^(?:[0-9]{1,32}|' + [...PAGE_ROUTES, ...SCROLL_TARGETS, REPLIES_TARGET, SEARCH_BOX_TARGET, ...DIRECT_CALL_KINDS].join('|') + ')$',
 );
 
 const KNOWN_CODES: ReadonlySet<string> = new Set<string>([...Object.values(ErrorCode), ...BLOCK_CODES]);

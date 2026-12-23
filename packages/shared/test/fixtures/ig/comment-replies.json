@@ -1,0 +1,90 @@
+{
+  "data": {
+    "fetch__XIGComment": {
+      "id": "7000000101",
+      "child_comments_connection": {
+        "edges": [
+          {
+            "node": {
+              "pk": "7000000201",
+              "id": "7000000201",
+              "text": "Resposta inventada 1",
+              "created_at": 1765000501,
+              "comment_like_count": 0,
+              "child_comment_count": null,
+              "parent_comment_id": "7000000101",
+              "user": {
+                "pk": "2000000021",
+                "id": "2000000021",
+                "username": "conta_exemplo_pessoa21",
+                "is_verified": false,
+                "is_unpublished": false,
+                "profile_pic_url": "https://cdn.example/resposta1.jpg",
+                "fbid_v2": "9000000401"
+              },
+              "has_liked_comment": false,
+              "is_pinned": null,
+              "is_covered": false,
+              "is_edited": false,
+              "giphy_media_info": null,
+              "media_comment_info": null,
+              "fallback_user_info": null,
+              "restricted_status": null,
+              "has_translation": null,
+              "is_liked_by_media_owner": null,
+              "can_viewer_unhide": false,
+              "__typename": "XDTCommentDict"
+            },
+            "cursor": null
+          },
+          {
+            "node": {
+              "pk": "7000000202",
+              "id": "7000000202",
+              "text": "Resposta inventada 2",
+              "created_at": 1765000502,
+              "comment_like_count": 1,
+              "child_comment_count": null,
+              "parent_comment_id": "7000000101",
+              "user": {
+                "pk": "2000000022",
+                "id": "2000000022",
+                "username": "conta_exemplo_pessoa22",
+                "is_verified": false,
+                "is_unpublished": false,
+                "profile_pic_url": "https://cdn.example/resposta2.jpg",
+                "fbid_v2": "9000000402"
+              },
+              "has_liked_comment": false,
+              "is_pinned": null,
+              "is_covered": false,
+              "is_edited": false,
+              "giphy_media_info": null,
+              "media_comment_info": null,
+              "fallback_user_info": null,
+              "restricted_status": null,
+              "has_translation": null,
+              "is_liked_by_media_owner": null,
+              "can_viewer_unhide": false,
+              "__typename": "XDTCommentDict"
+            },
+            "cursor": null
+          }
+        ],
+        "page_info": {
+          "end_cursor": null,
+          "has_next_page": false,
+          "has_previous_page": false,
+          "start_cursor": null
+        }
+      }
+    }
+  },
+  "extensions": {
+    "is_final": true,
+    "server_metadata": {
+      "request_start_time_ms": 1,
+      "time_at_flush_ms": 2
+    }
+  }
+}

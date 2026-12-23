@@ -108,7 +108,7 @@ describe('log de auditoria (T5)', () => {
     dirs.push(dir);
     const clock = new FakeClock();
     const audit = new AuditLog({ dataDir: dir, timeZone: 'UTC', clock });
-    const bad = ['https://www.instagram.com/perfil_inventado/', 'perfil_inventado', '@perfil_inventado', 'olá, tudo bem?', '/p/ABC/', '12 34', '', 'profile_grid_x', 'search_box_x'];
+    const bad = ['https://www.instagram.com/perfil_inventado/', 'perfil_inventado', '@perfil_inventado', 'olá, tudo bem?', '/p/ABC/', '12 34', '', 'profile_grid_x', 'search_box_x', 'comment_replies_x'];
     for (const t of bad) {
       expect(sanitizeTarget(t)).toBeNull();
       expect(audit.write({ event: 'action_granted', class: 'like', target: t })).toBe(true);
@@ -118,9 +118,11 @@ describe('log de auditoria (T5)', () => {
     audit.write({ event: 'action_granted', class: 'list_scroll', target: 'profile_reels' });
     audit.write({ event: 'action_granted', class: 'list_scroll', target: 'search_results' });
     audit.write({ event: 'action_granted', class: 'list_scroll', target: 'profile_tagged' });
+    audit.write({ event: 'action_granted', class: 'list_scroll', target: 'post_comments' });
+    audit.write({ event: 'action_granted', class: 'list_scroll', target: 'comment_replies' });
     audit.write({ event: 'action_granted', class: 'page_view', target: 'search_box' });
     const got = lines(dir, localDate(clock.now(), 'UTC')).map((l) => l.target);
-    expect(got).toEqual([...bad.map(() => null), '17841400000000001', 'reel', 'profile_reels', 'search_results', 'profile_tagged', 'search_box']);
+    expect(got).toEqual([...bad.map(() => null), '17841400000000001', 'reel', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'comment_replies', 'search_box']);
     expect(readFileSync(auditPath(dir, localDate(clock.now(), 'UTC')), 'utf8')).not.toMatch(/perfil_inventado|olá|ABC/);
   });
 

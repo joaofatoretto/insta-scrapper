@@ -35,6 +35,8 @@ import {
   visibleText,
   type ControlName,
 } from '../src/selectors';
+import { findRepliesButton, isRepliesLabel, openPostOf, parseCommentHref } from '../src/selectors';
+import { C1, C2, C3, OTHER_SC, SC, commentItem, postPage, repliesButton } from './comments-dom';
 import { classifySearchHref, findQueryText, findSearchSeeAll, queryTextMatch, searchPageClass, searchRoleOf, searchTextKey } from '../src/selectors';
 
 // Telas inventadas no formato observado em 2026-12-18 (docs/dom-map.md): só estrutura e rótulos de interface, nenhum dado real.
@@ -495,5 +497,79 @@ describe('da caixa aos resultados (sessão 2.7)', () => {
     const found = findQueryText(doc, '#tag_falsa');
     expect(found.exact.map((e) => e.id)).toEqual(['s1']);
     expect(found.contains.map((e) => e.id)).toEqual(['s1', 's2']);
+  });
+});
+
+describe('respostas de um comentário (sessão 4.1)', () => {
+  const found = (html: string, commentId: string, shortcode = SC) => findRepliesButton(dom(html), shortcode, commentId) as Element | null;
+
+  it('isRepliesLabel: os rótulos vistos, com ou sem número; nunca ocultar, responder, curtir, traduzir ou seguir', () => {
+    for (const ok of ['Ver 1 resposta', 'Visualizar todas as 13 respostas…', 'Ver respostas (3)', '  Ver   3 respostas ']) {
+      expect(isRepliesLabel(ok), ok).toBe(true);
+    }
+    for (const no of [
+      'Ocultar todas as respostas', 'Ocultar respostas', 'Responder', 'Curtir', 'Ver tradução', 'Seguir', 'Ver respostas de fulano',
+      'Ver 3 respostas de conta_exemplo', 'respostas', '3 respostas', '', '   ',
+    ]) {
+      expect(isRepliesLabel(no), no).toBe(false);
+    }
+  });
+
+  it('parseCommentHref e openPostOf: só o link permanente e só /p/<shortcode>/', () => {
+    expect(parseCommentHref('/p/EXEMPLO01/c/7000000101/')).toEqual({ shortcode: 'EXEMPLO01', commentId: '7000000101' });
+    for (const bad of [null, '/p/EXEMPLO01/', '/p/EXEMPLO01/c/abc/', '/reel/EXEMPLO01/c/7000000101/', 'https://example.com/p/EXEMPLO01/c/1/', '/p/EXEMPLO01/c/7000000101x']) {
+      expect(parseCommentHref(bad), String(bad)).toBeNull();
+    }
+    expect(openPostOf('/p/EXEMPLO01/')).toBe('EXEMPLO01');
+    expect(openPostOf('/p/EXEMPLO01')).toBe('EXEMPLO01');
+    for (const bad of ['/', '/conta_exemplo/', '/reel/EXEMPLO01/', '/p/EXEMPLO01/c/7000000101/', '/conta_exemplo/p/EXEMPLO01/']) {
+      expect(openPostOf(bad), bad).toBeNull();
+    }
+  });
+
+  it('findRepliesButton: o botão do comentário pedido, nunca o de outro', () => {
+    const html = postPage([{ id: C1 }, { id: C2, replies: 'Visualizar todas as 13 respostas…' }, { id: C3, replies: null }]);
+    expect(found(html, C1)?.id).toBe('respostas-' + C1);
+    expect(found(html, C2)?.id).toBe('respostas-' + C2);
+    // Sem botão próprio: não pega o dos vizinhos.
+    expect(found(html, C3)).toBeNull();
+    const first = postPage([{ id: C1, replies: null }, { id: C2 }]);
+    expect(found(first, C1)).toBeNull();
+  });
+
+  it('findRepliesButton: comentário fora da tela ou de outro post = null', () => {
+    const html = postPage([{ id: C1 }, { id: C2 }]);
+    expect(found(html, C3)).toBeNull();
+    expect(found(html, C1, OTHER_SC)).toBeNull();
+    expect(found('<main></main>', C1)).toBeNull();
+  });
+
+  it('findRepliesButton: recusa "Ocultar", ícone ou link dentro, botão dentro de link e botão desabilitado', () => {
+    const cases: [string, string][] = [
+      ['ocultar', repliesButton(C1, 'Ocultar todas as respostas')],
+      ['com svg dentro', '<div role="button"><svg aria-label="Curtir"></svg><span>Ver 1 resposta</span></div>'],
+      ['com link dentro', '<div role="button"><a href="/conta_exemplo/"><span>Ver 1 resposta</span></a></div>'],
+      ['dentro de link', '<a href="/conta_exemplo/">' + repliesButton(C1, 'Ver 1 resposta') + '</a>'],
+      ['dentro de role=link', '<div role="link">' + repliesButton(C1, 'Ver 1 resposta') + '</div>'],
+      ['aria-disabled', repliesButton(C1, 'Ver 1 resposta', ' aria-disabled="true"')],
+      ['disabled', '<button disabled>Ver 1 resposta</button>'],
+      ['span solto, sem botão', '<span>Ver 1 resposta</span>'],
+    ];
+    for (const [name, repliesHtml] of cases) {
+      expect(found(postPage([{ id: C1, repliesHtml }, { id: C2 }]), C1), name).toBeNull();
+    }
+  });
+
+  it('findRepliesButton: um comentário que escreve "Ver 3 respostas" num span nunca é devolvido', () => {
+    const text = 'Ver 3 respostas';
+    expect(found(postPage([{ id: C1, text, replies: null }, { id: C2 }]), C1)).toBeNull();
+    expect(found(postPage([{ id: C1, text }, { id: C2 }]), C1)?.id).toBe('respostas-' + C1);
+  });
+
+  it('findRepliesButton: com um comentário só na lista, a busca não sai do main', () => {
+    const outside = repliesButton('fora', 'Ver 1 resposta');
+    const html = '<div>' + postPage([{ id: C1, replies: null }]) + outside + '</div>';
+    expect(found(html, C1)).toBeNull();
+    expect(found('<div>' + outside + '<main>' + commentItem({ id: C1 }) + '</main></div>', C1)?.id).toBe('respostas-' + C1);
   });
 });

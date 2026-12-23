@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { NetEntry } from '../src/index';
 import {
-  IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia,
+  IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseCommentReplies, parseComments, parseCommentsMedia,
   parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseSuggestedUsers,
   parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from '../src/ig/index';
@@ -47,6 +47,7 @@ const CASES: [string, string, (j: unknown) => ParseResult<unknown>][] = [
   ['parseUserTagged', 'user-tagged', parseUserTagged],
   // A fixture é o data embutido (como embedded-post): o parser recebe { data }.
   ['parseCommentsMedia', 'comments-media', (j) => parseCommentsMedia({ data: j })],
+  ['parseCommentReplies', 'comment-replies', parseCommentReplies],
 ];
 
 describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos', () => {
@@ -312,6 +313,58 @@ describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos'
       value: { nextCursor: null, hasMore: true, cursorParam: null },
       warnings: [{ path: 'next_max_child_cursor', expected: 'string', got: 'missing' }],
     });
+  });
+});
+
+describe('respostas de um comentário e páginas seguintes da lista (sessão 4.1)', () => {
+  const net = (friendlyName: string | undefined, body: unknown) => ({
+    url: 'https://www.instagram.com/graphql/query', body: JSON.stringify(body), ...(friendlyName ? { friendlyName } : {}),
+  });
+
+  it('parseCommentReplies: o comentário pai, as respostas com o pai e sem contagem de respostas; última página sem cursor', () => {
+    const r = parseCommentReplies(fx('comment-replies'));
+    expect(r.warnings).toEqual([]);
+    const v = r.value!;
+    expect(v).toMatchObject({ commentId: '7000000101', nextCursor: null, hasMore: false });
+    expect(v.items.map((c) => [c.id, c.parentId, c.childCommentCount, c.childPaging, c.replies, c.likeCount, c.user?.username])).toEqual([
+      ['7000000201', '7000000101', null, null, [], 0, 'conta_exemplo_pessoa21'],
+      ['7000000202', '7000000101', null, null, [], 1, 'conta_exemplo_pessoa22'],
+    ]);
+    expect(v.items[0]).toMatchObject({ text: 'Resposta inventada 1', createdAt: 1765000501, user: { id: '2000000021', isVerified: false, fullName: null, isPrivate: null } });
+  });
+
+  it('parseCommentReplies: com mais páginas, o end_cursor é o próximo cursor', () => {
+    const j = fx('comment-replies');
+    Object.assign(j.data.fetch__XIGComment.child_comments_connection.page_info, { has_next_page: true, end_cursor: 'cursor_inventado_respostas' });
+    expect(parseCommentReplies(j)).toMatchObject({ value: { nextCursor: 'cursor_inventado_respostas', hasMore: true }, warnings: [] });
+  });
+
+  it('parseCommentReplies: resposta sem parent_comment_id gera aviso', () => {
+    const j = fx('comment-replies');
+    j.data.fetch__XIGComment.child_comments_connection.edges[0].node.parent_comment_id = null;
+    const r = parseCommentReplies(j);
+    expect(r.value!.items[0]!.parentId).toBeNull();
+    expect(r.warnings.map((w) => w.path)).toEqual(['data.fetch__XIGComment.child_comments_connection.edges[0].node.parent_comment_id']);
+  });
+
+  it('parseCommentReplies: raiz desconhecida = value null e aviso', () => {
+    const r = parseCommentReplies({ data: { fetch__RaizInventada: {} } });
+    expect(r.value).toBeNull();
+    expect(r.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('parseNetEntry pelo friendly name: respostas (commentReplies) e a página seguinte da lista (commentsMedia)', () => {
+    const replies = parseNetEntry(net('PolarisPostChildCommentsQuery', fx('comment-replies')));
+    expect(replies?.kind).toBe('commentReplies');
+    expect(replies?.result).toMatchObject({ value: { commentId: '7000000101' }, warnings: [] });
+    const page = parseNetEntry(net('PolarisPostCommentsPaginationQuery', { data: fx('comments-media') }));
+    expect(page?.kind).toBe('commentsMedia');
+    expect(page?.result).toMatchObject({
+      value: { mediaId: 'POLARIS_3000000000000000005', nextCursor: 'cursor_inventado_comentarios_1', hasMore: true },
+      warnings: [],
+    });
+    expect(IG_FRIENDLY_NAMES.PolarisPostChildCommentsQuery).toBe('commentReplies');
+    expect(IG_FRIENDLY_NAMES.PolarisPostCommentsPaginationQuery).toBe('commentsMedia');
   });
 });
 

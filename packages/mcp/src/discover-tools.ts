@@ -22,11 +22,11 @@ const out = (text: string, isError = false): CallToolResult => ({ content: [{ ty
 function failure(code: string, message: string, hint: string | undefined = HINTS[code]): CallToolResult {
   return out(code + ': ' + message + (hint ? ' ' + hint : ''), true);
 }
-const badRequest = (message: string) => out(ErrorCode.BAD_REQUEST + ': ' + message, true);
+export const badRequest = (message: string) => out(ErrorCode.BAD_REQUEST + ': ' + message, true);
 const invalid = () => failure(ErrorCode.INVALID_RESPONSE, 'O daemon respondeu fora do formato.');
-const iso = (t: number | null | undefined) => (typeof t === 'number' ? new Date(t).toISOString() : null);
+export const iso = (t: number | null | undefined) => (typeof t === 'number' ? new Date(t).toISOString() : null);
 
-async function guard(fn: () => Promise<CallToolResult>): Promise<CallToolResult> {
+export async function guard(fn: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {
     return await fn();
   } catch (err) {
@@ -40,10 +40,11 @@ async function guard(fn: () => Promise<CallToolResult>): Promise<CallToolResult>
 const ACTIVE_STATUSES = ['queued', 'running', 'waiting', 'paused'] as const;
 /** Paradas e códigos que não são um resultado (o orçamento acabou, a lista não carregou, o perfil não abriu): nunca valem como cache. */
 const TRANSIENT_STOPS: readonly unknown[] = ['budget', 'stalled'];
-const TRANSIENT_CODES: readonly unknown[] = [ErrorCode.PROFILE_UNAVAILABLE, ErrorCode.SUGGESTIONS_UNAVAILABLE];
+const TRANSIENT_CODES: readonly unknown[] = [ErrorCode.PROFILE_UNAVAILABLE, ErrorCode.POST_UNAVAILABLE, ErrorCode.SUGGESTIONS_UNAVAILABLE];
 
+/** failed (job audience): posts que não abriram ou pararam de carregar: outra leitura pode trazê-los. */
 export function cacheableDiscovery(summary: Record<string, unknown> | null | undefined): boolean {
-  return summary !== null && summary !== undefined && !TRANSIENT_STOPS.includes(summary['stop']) && !TRANSIENT_CODES.includes(summary['code']);
+  return summary !== null && summary !== undefined && !((num(summary, 'failed') ?? 0) > 0) && !TRANSIENT_STOPS.includes(summary['stop']) && !TRANSIENT_CODES.includes(summary['code']);
 }
 
 /** Os mesmos params, chave por chave (o que o daemon gravou; um a mais, como maxScrolls pelo /rpc, é outro pedido). */
@@ -53,12 +54,12 @@ function sameParams(given: unknown, want: Record<string, unknown>): boolean {
   return Object.keys(g).length === Object.keys(want).length && Object.keys(want).every((k) => g[k] === want[k]);
 }
 
-interface Listed {
+export interface Listed {
   job: JobView;
   ageMs: number | null;
 }
 interface Plan<L extends Listed> {
-  type: 'similar' | 'tagged';
+  type: 'similar' | 'tagged' | 'comments' | 'audience';
   params: Record<string, unknown>;
   refresh: boolean;
   offset: number;
@@ -71,14 +72,14 @@ interface Plan<L extends Listed> {
   list(jobId: string): Promise<RpcResponse>;
   parse(result: unknown): L | null;
 }
-interface Ran<L> {
+export interface Ran<L> {
   list: L;
   job: JobView;
   source: 'read' | 'cache' | 'partial';
   reused: boolean;
 }
 
-async function run<L extends Listed>(client: DaemonClient, p: Plan<L>): Promise<Ran<L> | { error: CallToolResult }> {
+export async function run<L extends Listed>(client: DaemonClient, p: Plan<L>): Promise<Ran<L> | { error: CallToolResult }> {
   const listed = async (id: string): Promise<{ list: L } | { error: CallToolResult }> => {
     const r = await p.list(id);
     if (!r.ok) return { error: failure(r.error.code, r.error.message) };
@@ -141,8 +142,8 @@ function jobOut(r: Ran<Listed>): Record<string, unknown> {
   return o;
 }
 
-/** Dicas comuns: o job em andamento, o perfil que não abriu e o orçamento. */
-function commonHints(r: Ran<Listed>, tool: string): string[] {
+/** Dicas comuns: o job em andamento, o perfil (ou post) que não abriu e o orçamento. */
+export function commonHints(r: Ran<Listed>, tool: string, page: 'perfil' | 'post' = 'perfil'): string[] {
   const h: string[] = [];
   const { job } = r;
   const summary = job.summary ?? null;
@@ -160,8 +161,11 @@ function commonHints(r: Ran<Listed>, tool: string): string[] {
   }
   const stop = summary?.['stop'];
   const code = typeof summary?.['code'] === 'string' ? (summary['code'] as string) : null;
-  if (stop === 'not_found') h.push('NOT_FOUND: o Instagram mostrou "Esta página não está disponível" (o perfil não existe, ou o handle mudou).');
-  if (stop === 'unavailable') h.push('PROFILE_UNAVAILABLE: ' + HINTS[ErrorCode.PROFILE_UNAVAILABLE]);
+  if (stop === 'not_found') {
+    h.push('NOT_FOUND: o Instagram mostrou "Esta página não está disponível" (' + (page === 'post' ? 'o post não existe ou foi apagado' : 'o perfil não existe, ou o handle mudou') + ').');
+  }
+  const unavailable = page === 'post' ? ErrorCode.POST_UNAVAILABLE : ErrorCode.PROFILE_UNAVAILABLE;
+  if (stop === 'unavailable') h.push(unavailable + ': ' + (HINTS[unavailable] ?? 'chame de novo daqui a pouco.'));
   if (stop === 'budget') {
     const retryAt = typeof summary?.['retryAt'] === 'number' ? ' e volta em ' + iso(summary['retryAt'] as number) : '';
     h.push(
@@ -172,10 +176,10 @@ function commonHints(r: Ran<Listed>, tool: string): string[] {
   return h;
 }
 
-/** O corpo comum: a lista cabe no teto de caracteres, com truncated (textos cortados e a próxima página) e as dicas. */
-function answer(
-  r: Ran<Listed & { total: number }>, head: Record<string, unknown>, key: 'accounts' | 'posts', items: { o: Record<string, unknown>; cut: number }[],
-  offset: number, notice: string, hints: string[],
+/** provisional: a ordem da lista ainda muda (ranking de um job em andamento): sem nextOffset. O corpo comum: a lista cabe no teto de caracteres, com truncated (textos cortados e a próxima página) e as dicas. */
+export function answer(
+  r: Ran<Listed & { total: number }>, head: Record<string, unknown>, key: 'accounts' | 'posts' | 'comments' | 'commenters' | 'people', items: { o: Record<string, unknown>; cut: number }[],
+  offset: number, notice: string, hints: string[], opts: { provisional?: boolean } = {},
 ): CallToolResult {
   const { total } = r.list;
   const build = (n: number) => {
@@ -184,7 +188,7 @@ function answer(
     const truncated: Record<string, unknown> = {};
     const texts = shown.reduce((s, x) => s + x.cut, 0);
     if (texts > 0) truncated.texts = texts;
-    if (offset > 0 || offset + n < total) truncated[key] = { shown: n, of: total, ...(offset + n < total ? { nextOffset: offset + n } : {}) };
+    if (offset > 0 || offset + n < total) truncated[key] = { shown: n, of: total, ...(offset + n < total && opts.provisional !== true ? { nextOffset: offset + n } : {}) };
     if (Object.keys(truncated).length > 0) body.truncated = truncated;
     if (n > 0) body.untrusted = notice;
     if (hints.length > 0) body.hints = hints;
@@ -193,7 +197,7 @@ function answer(
   return out(fitList(items.length, build).text);
 }
 
-const num = (s: Record<string, unknown> | null | undefined, k: string): number | undefined => (typeof s?.[k] === 'number' ? (s[k] as number) : undefined);
+export const num = (s: Record<string, unknown> | null | undefined, k: string): number | undefined => (typeof s?.[k] === 'number' ? (s[k] as number) : undefined);
 function countsOf(summary: Record<string, unknown> | null | undefined, keys: readonly string[], collected: number): Record<string, number> {
   const counts: Record<string, number> = { collected };
   for (const k of keys) {
@@ -205,7 +209,7 @@ function countsOf(summary: Record<string, unknown> | null | undefined, keys: rea
 
 // Entradas comuns -------------------------------------------------------------------------------------------------------
 
-interface CommonArgs {
+export interface CommonArgs {
   handle: string;
   job_id?: string | undefined;
   offset?: number | undefined;
@@ -219,11 +223,17 @@ interface Common {
   refresh: boolean;
   waitMs: number;
 }
-const isInt = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+export const isInt = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 
-function checkCommon(args: CommonArgs, maxOffset: number): Common | string {
+export function checkCommon(args: CommonArgs, maxOffset: number): Common | string {
   const handle = typeof args.handle === 'string' ? profileHandleFromInput(args.handle) : null;
   if (handle === null) return 'handle inválido: use "@handle", "handle" ou a URL do perfil (https://www.instagram.com/<handle>/).';
+  const paging = checkPaging(args, maxOffset);
+  return typeof paging === 'string' ? paging : { handle, ...paging };
+}
+
+/** offset, job_id, refresh e wait_s, comuns às tools que seguem um job. */
+export function checkPaging(args: Omit<CommonArgs, 'handle'>, maxOffset: number): Omit<Common, 'handle'> | string {
   const offset = args.offset ?? 0;
   if (!isInt(offset, 0, maxOffset)) return 'offset precisa ser um inteiro de 0 a ' + maxOffset + '.';
   if (args.refresh !== undefined && typeof args.refresh !== 'boolean') return 'refresh é true ou false.';
@@ -231,7 +241,7 @@ function checkCommon(args: CommonArgs, maxOffset: number): Common | string {
   if (args.job_id !== undefined && args.refresh === true) return 'job_id lê um resultado gravado: tire refresh.';
   const w = args.wait_s ?? DISCOVER_WAIT_DEFAULT_S;
   if (typeof w !== 'number' || !(w >= 0 && w <= DISCOVER_WAIT_MAX_S)) return 'wait_s vai de 0 a ' + DISCOVER_WAIT_MAX_S + ' segundos.';
-  return { handle, jobId: args.job_id ?? null, offset, refresh: args.refresh === true, waitMs: Math.round(w * 1_000) };
+  return { jobId: args.job_id ?? null, offset, refresh: args.refresh === true, waitMs: Math.round(w * 1_000) };
 }
 
 // similar_accounts ------------------------------------------------------------------------------------------------------

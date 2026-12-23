@@ -2,9 +2,9 @@
 import { endpointOf } from '../endpoint';
 import { parseCapturedBody } from '../shape';
 import type { NetEntry } from '../methods';
-import type { ChildCommentPage, Comment, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, User } from './models';
+import type { ChildCommentPage, Comment, CommentReplies, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, User } from './models';
 import {
-  parseChildComments, parseClipsFeed, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers,
+  parseChildComments, parseClipsFeed, parseCommentReplies, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers,
   parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from './parsers';
 import { IG_DATA_KEYS } from './embedded';
@@ -28,6 +28,7 @@ export interface IgResults {
   comments: Page<Comment>;
   childComments: ChildCommentPage;
   commentsMedia: CommentsMedia;
+  commentReplies: CommentReplies;
   hashtagHeader: HashtagHeader;
   tagged: Page<Post>;
   suggested: Page<User>;
@@ -52,6 +53,7 @@ const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } =
   comments: parseComments,
   childComments: parseChildComments,
   commentsMedia: parseCommentsMedia,
+  commentReplies: parseCommentReplies,
   hashtagHeader: parseHashtagHeader,
   tagged: parseUserTagged,
   suggested: parseSuggestedUsers,
@@ -73,6 +75,10 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   PolarisPostLikedByListDialogQuery: 'likers',
   // Embutida em /p/<sc>/ (sessão 2.3); pela rede, a mesma forma se vier (não observado: a SPA usa o REST de comentários).
   PolarisPostCommentsContainerQuery: 'commentsMedia',
+  // Páginas seguintes ao rolar a lista de comentários do post (sessão 4.1).
+  PolarisPostCommentsPaginationQuery: 'commentsMedia',
+  // Respostas de um comentário, ao clicar em "Ver N respostas" (sessão 4.1).
+  PolarisPostChildCommentsQuery: 'commentReplies',
   // Cabeçalho da página de resultados de uma hashtag (sessão 2.4): só diz se a tag existe (fetch__XDTTagInfo null ou { id }).
   PolarisHashtagHeaderActionButtonsQuery: 'hashtagHeader',
   // Aba de marcados e contas sugeridas do perfil (sessão 4.4).

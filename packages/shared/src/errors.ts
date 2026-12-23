@@ -44,9 +44,12 @@ export const ErrorCode = {
   TAB_HIDDEN: 'TAB_HIDDEN',
   /**
    * scroll: a aba não está na lista pedida (/<handle>/ para profile_grid, /<handle>/reels/ para profile_reels,
-   * /explore/search/keyword/ para search_results, /<handle>/tagged/ para profile_tagged): nada rolado.
+   * /explore/search/keyword/ para search_results, /<handle>/tagged/ para profile_tagged, /p/<shortcode>/ com comentários na tela para post_comments): nada rolado.
    */
   WRONG_PAGE: 'WRONG_PAGE',
+  // Comentários (sessão 4.1)
+  /** replies_open: o comentário não está na tela do post, ou não tem um botão "Ver respostas" para abrir: nada clicado. */
+  NO_REPLIES: 'NO_REPLIES',
   // Busca (sessão 2.4)
   /** search_type: nenhuma caixa de busca visível na página; nada foi clicado nem digitado (abra /explore/ e tente de novo). */
   NO_SEARCH_BOX: 'NO_SEARCH_BOX',

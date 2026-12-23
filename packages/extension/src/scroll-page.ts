@@ -5,6 +5,7 @@
 import { SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_STEP_MAX_PX, SCROLL_STEP_MIN_PX } from '@insta/shared/constants';
 import { PAUSE_AFTER_SCROLL_STEPS, PAUSE_BETWEEN_SCROLL_STEPS, randomDelay, sleep } from './pause';
 import type { DelaySpec } from './pause';
+import { COMMENT_LINK } from './selectors';
 
 export interface ScrollPage {
   /** Posição vertical do documento (window.scrollY). */
@@ -45,9 +46,12 @@ export interface ScrollAnswer {
   steps: number;
 }
 
-/** Recusa sem agir: prazo curto demais para um passo, ou outra rolagem em andamento nesta aba. */
+/**
+ * Recusa sem agir: prazo curto demais para um passo, outra rolagem em andamento nesta aba, ou (comments) nenhuma lista de
+ * comentários na tela.
+ */
 export interface ScrollRefusal {
-  error: 'TIMEOUT' | 'BUSY';
+  error: 'TIMEOUT' | 'BUSY' | 'NO_LIST';
 }
 
 export interface ScrollOptions {
@@ -55,6 +59,8 @@ export interface ScrollOptions {
   steps: number;
   /** Prazo (ms a partir de agora): as pausas encolhem para caber; sem espaço para o primeiro passo = TIMEOUT sem rolar. */
   budgetMs: number;
+  /** Rola a lista de comentários do post aberto (sessão 4.1) em vez do documento. */
+  comments?: boolean;
 }
 
 /** Tamanho de um passo: inteiro entre SCROLL_STEP_MIN_PX e SCROLL_STEP_MAX_PX. */
@@ -111,11 +117,16 @@ export async function performScroll(page: ScrollPage, opts: ScrollOptions): Prom
   return { moved: Math.round(page.scrollY() - startY), atBottom: atBottom(page), visible: page.visible(), steps: done };
 }
 
-/** Rolador da aba com trava: uma segunda rolagem enquanto outra não terminou responde BUSY sem agir. */
-export function createScroller(page: ScrollPage): (opts: ScrollOptions) => Promise<ScrollAnswer | ScrollRefusal> {
+/**
+ * Rolador da aba com trava: uma segunda rolagem enquanto outra não terminou responde BUSY sem agir. comments: a lista de
+ * comentários do post aberto, achada na hora (null = nenhuma na tela).
+ */
+export function createScroller(document: ScrollPage, comments: () => ScrollPage | null = () => null): (opts: ScrollOptions) => Promise<ScrollAnswer | ScrollRefusal> {
   let busy = false;
   return async (opts) => {
     if (busy) return { error: 'BUSY' };
+    const page = opts.comments === true ? comments() : document;
+    if (page === null) return { error: 'NO_LIST' };
     busy = true;
     try {
       return await performScroll(page, opts);
@@ -125,13 +136,14 @@ export function createScroller(page: ScrollPage): (opts: ScrollOptions) => Promi
   };
 }
 
-/** Pedido SCROLL_GO do service worker: { steps, budgetMs }. null se fora do formato. */
+/** Pedido SCROLL_GO do service worker: { steps, budgetMs, comments? }. null se fora do formato. */
 export function parseScrollRequest(raw: unknown): ScrollOptions | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { steps, budgetMs } = raw as { steps?: unknown; budgetMs?: unknown };
+  const { steps, budgetMs, comments } = raw as { steps?: unknown; budgetMs?: unknown; comments?: unknown };
   if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 1 || steps > SCROLL_MAX_STEPS) return null;
   if (typeof budgetMs !== 'number' || !Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > SCROLL_MAX_TIMEOUT_MS) return null;
-  return { steps, budgetMs };
+  if (comments !== undefined && comments !== true) return null;
+  return { steps, budgetMs, ...(comments === true ? { comments } : {}) };
 }
 
 /** ScrollPage sobre o documento de verdade (a página do perfil rola o documento). */
@@ -148,4 +160,32 @@ export function domScrollPage(win: Window & typeof globalThis): ScrollPage {
     random: () => Math.random(),
     now: () => Date.now(),
   };
+}
+
+/**
+ * ScrollPage sobre a lista de comentários do post aberto (sessão 4.1): o contêiner com barra de rolagem própria em volta dos
+ * comentários (findCommentsList) ou, num layout em que ela não tem uma, o documento. null = nenhum comentário na tela.
+ */
+export function domCommentsPage(win: Window & typeof globalThis): ScrollPage | null {
+  const doc = win.document;
+  const first = doc.querySelector(COMMENT_LINK);
+  if (first === null) return null;
+  const el = scrollerOf(win, first);
+  if (el === null) return domScrollPage(win);
+  return {
+    ...domScrollPage(win),
+    scrollY: () => el.scrollTop,
+    viewportHeight: () => el.clientHeight,
+    documentHeight: () => el.scrollHeight,
+    scrollBy: (top) => el.scrollBy({ top, left: 0, behavior: 'smooth' }),
+  };
+}
+
+/** O ancestral mais próximo que rola (conteúdo maior que ele e overflow-y auto ou scroll), sem contar o documento; null = nenhum. */
+export function scrollerOf(win: Window & typeof globalThis, el: Element): Element | null {
+  const root = win.document.scrollingElement ?? win.document.documentElement;
+  for (let p = el.parentElement; p !== null && p !== root && p !== win.document.body; p = p.parentElement) {
+    if (p.scrollHeight > p.clientHeight && /^(?:auto|scroll)$/.test(win.getComputedStyle(p).overflowY)) return p;
+  }
+  return null;
 }

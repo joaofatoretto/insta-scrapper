@@ -206,6 +206,31 @@ describe('navigate no service worker', () => {
   });
 });
 
+describe('navigate com load: carga nova da página (sessão 4.1)', () => {
+  const POST = IG + '/p/EXEMPLO01/';
+
+  it('com um link visível para o destino, vai por location mesmo assim: página nova', async () => {
+    const b = new FakeNav({ hasLink: true });
+    const out = await navigateTab(b, { url: POST, load: true }, fast);
+    expect(out).toMatchObject({ ok: true, result: { method: 'location', pageId: PAGE_B } });
+    expect(navTypes(b)).toEqual([{ type: NAV_GO, url: POST, budgetMs: expect.any(Number), mode: 'location' }]);
+  });
+
+  it('já no destino: recarrega (não responde "already") e espera o content script novo', async () => {
+    const b = new FakeNav();
+    b.tab.url = POST;
+    const out = await navigateTab(b, { url: POST, load: true }, fast);
+    expect(out).toMatchObject({ ok: true, result: { method: 'location', pageId: PAGE_B } });
+    expect(b.acted).toBe(1);
+  });
+
+  it('já no destino e a página nova nunca carrega: TIMEOUT, sem dar a antiga como chegada', async () => {
+    const b = new FakeNav({ neverLoads: true });
+    b.tab.url = POST;
+    expect(await navigateTab(b, { url: POST, load: true, timeoutMs: 1_200 }, fast)).toMatchObject({ ok: false, error: { code: 'TIMEOUT' } });
+  });
+});
+
 describe('navigate com a guarda local (rede de segurança)', () => {
   function storage(): GuardStorage {
     const data: Record<string, unknown> = {};

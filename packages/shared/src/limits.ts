@@ -137,3 +137,14 @@ export const TAGGED_MAX_SCROLLS = 60;
  */
 export const SIMILAR_MAX_ACCOUNTS = 500;
 export const SIMILAR_MAX_PROFILES = 20;
+
+/**
+ * Tetos dos jobs de comentários (sessão 4.1). get_comments: comentários de primeiro nível por post (10 por página, uma rolagem ou
+ * duas cada), rolagens e comentários com as respostas abertas (um list_scroll por página de respostas, até REPLIES_MAX_PAGES do job 'comments'). engaged_audience: posts por conta (um page_view
+ * cada) e comentários por post.
+ */
+export const COMMENTS_MAX_LIMIT = 1_000;
+export const COMMENTS_MAX_SCROLLS = 250;
+export const COMMENTS_MAX_THREADS = 100;
+export const AUDIENCE_MAX_POSTS = 30;
+export const AUDIENCE_MAX_PER_POST = 500;

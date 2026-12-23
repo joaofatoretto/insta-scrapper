@@ -1239,7 +1239,7 @@ describe('fila: passos que não usam a aba (usesTab)', () => {
           await ctx.call(m, {});
           seen.push(m + ':ok');
         }
-        for (const m of ['navigate', 'scroll', 'net_responses', 'net_wait', 'search_type', 'search_open', 'direct_call', 'ig_status']) {
+        for (const m of ['navigate', 'scroll', 'replies_open', 'net_responses', 'net_wait', 'search_type', 'search_open', 'direct_call', 'ig_status']) {
           try {
             await ctx.call(m, {});
             seen.push(m + ':ok');
@@ -1257,7 +1257,7 @@ describe('fila: passos que não usam a aba (usesTab)', () => {
     await until(statusIs(s.q, job.id, 'failed'));
     expect(s.q.get(job.id)!.errorCode).toBe(ErrorCode.FORBIDDEN);
     expect(seen).toEqual([
-      'limits:ok', 'ping:ok', 'navigate:FORBIDDEN', 'scroll:FORBIDDEN', 'net_responses:FORBIDDEN', 'net_wait:FORBIDDEN', 'search_type:FORBIDDEN',
+      'limits:ok', 'ping:ok', 'navigate:FORBIDDEN', 'scroll:FORBIDDEN', 'replies_open:FORBIDDEN', 'net_responses:FORBIDDEN', 'net_wait:FORBIDDEN', 'search_type:FORBIDDEN',
       'search_open:FORBIDDEN', 'direct_call:FORBIDDEN', 'ig_status:FORBIDDEN',
     ]);
     expect(s.dispatched).toEqual(['limits', 'ping']);

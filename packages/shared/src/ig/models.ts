@@ -199,6 +199,14 @@ export interface CommentsMedia extends Page<Comment> {
   mediaId: string | null;
 }
 
+/**
+ * Respostas de um comentário na forma GraphQL (PolarisPostChildCommentsQuery, sessão 4.1): commentId = o comentário de primeiro
+ * nível de que são. nextCursor: after da próxima página.
+ */
+export interface CommentReplies extends Page<Comment> {
+  commentId: string | null;
+}
+
 /** Respostas de /child_comments/: cursorParam diz em que parâmetro mandar nextCursor (max_id ou min_id). */
 export interface ChildCommentPage extends Page<Comment> {
   cursorParam: 'max_id' | 'min_id' | null;
