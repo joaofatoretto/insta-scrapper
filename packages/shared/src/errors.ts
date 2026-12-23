@@ -50,6 +50,11 @@ export const ErrorCode = {
   // Comentários (sessão 4.1)
   /** replies_open: o comentário não está na tela do post, ou não tem um botão "Ver respostas" para abrir: nada clicado. */
   NO_REPLIES: 'NO_REPLIES',
+  // Curtidas (sessão 4.2)
+  /** likes_open: a página do post não tem um controle reconhecido que abra a lista de quem curtiu: nada clicado. */
+  NO_LIKES: 'NO_LIKES',
+  /** likes_open: depois do clique o coração do post mudou de estado. Não deveria acontecer: o job para e o usuário confere o post. */
+  LIKE_CHANGED: 'LIKE_CHANGED',
   // Busca (sessão 2.4)
   /** search_type: nenhuma caixa de busca visível na página; nada foi clicado nem digitado (abra /explore/ e tente de novo). */
   NO_SEARCH_BOX: 'NO_SEARCH_BOX',

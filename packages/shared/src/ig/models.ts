@@ -207,6 +207,14 @@ export interface CommentReplies extends Page<Comment> {
   commentId: string | null;
 }
 
+/**
+ * Quem curtiu um post (PolarisPostLikedByListDialogQuery): mediaId = o id da mídia ('<pk>_<dono>'), que diz de qual post é a lista. Uma
+ * página só, sem cursor (nextCursor e hasMore null): até 100 contas (visto ao vivo em 2026-12-23).
+ */
+export interface Likers extends Page<User> {
+  mediaId: string | null;
+}
+
 /** Respostas de /child_comments/: cursorParam diz em que parâmetro mandar nextCursor (max_id ou min_id). */
 export interface ChildCommentPage extends Page<Comment> {
   cursorParam: 'max_id' | 'min_id' | null;

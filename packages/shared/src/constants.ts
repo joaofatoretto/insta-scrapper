@@ -177,9 +177,10 @@ export const NAVIGATE_MAX_PACING_MS = 20_000;
  * profile_grid = a grade de publicações do perfil (/<handle>/); profile_reels = a aba Reels (/<handle>/reels/);
  * search_results = a página de resultados por palavra ou hashtag (/explore/search/keyword/?q=..., sessão 2.4);
  * profile_tagged = a aba de marcados do perfil (/<handle>/tagged/, sessão 4.4); post_comments = a lista de comentários de um post
- * aberto (/p/<shortcode>/, sessão 4.1): rola o contêiner da lista, não o documento.
+ * aberto (/p/<shortcode>/, sessão 4.1): rola o contêiner da lista, não o documento; post_likers = o diálogo de quem curtiu o post aberto
+ * (sessão 4.2, depois de likes_open).
  */
-export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments'] as const;
+export const SCROLL_TARGETS = ['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'post_likers'] as const;
 export type ScrollTarget = (typeof SCROLL_TARGETS)[number];
 /** Passos de rolagem num pedido scroll (cada um de SCROLL_STEP_MIN_PX a SCROLL_STEP_MAX_PX), padrão 1. */
 export const SCROLL_MAX_STEPS = 3;
@@ -205,6 +206,13 @@ export const REPLIES_TARGET = 'comment_replies';
 /** replies_open: prazo padrão e teto (escolha da aba, rolagem até o botão, pausas e o clique). */
 export const REPLIES_DEFAULT_TIMEOUT_MS = 15_000;
 export const REPLIES_MAX_TIMEOUT_MS = 30_000;
+
+// Lista de quem curtiu um post (sessão 4.2) ---------------------------------------------------------------------------
+/** Alvo que a auditoria registra num likes_open (list_scroll): só o tipo de controle, nunca o post. */
+export const LIKES_TARGET = 'likes_list';
+/** likes_open: prazo padrão e teto (escolha da aba, rolagem até o controle, pausas, o clique e a conferência do coração). */
+export const LIKES_DEFAULT_TIMEOUT_MS = 15_000;
+export const LIKES_MAX_TIMEOUT_MS = 30_000;
 
 // Digitação na caixa de busca (sessão 2.4) ----------------------------------------------------------------------------
 /** Texto máximo de uma busca digitada (caracteres, já sem os espaços das pontas). */

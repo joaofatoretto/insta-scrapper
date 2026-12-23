@@ -2,6 +2,7 @@ import { resolveConfigDir, resolveDataDir, resolveExtensionId, resolvePort, toke
 import { createDaemon } from './daemon';
 import { GovernorConfigError, loadGovernorConfig } from './governor/config';
 import type { GovernorConfig } from './governor/config';
+import { AudienceConfigError } from './people/audience-weights';
 import { StateFileError } from './state-file';
 import { DatabaseError } from './db/errors';
 import { LibraryConfigError, resolveLibraryDir } from './media/library';
@@ -55,6 +56,7 @@ try {
   daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say, download: { libraryDir }, videoScript: { dir: videoScriptDir } });
 } catch (err) {
   if (err instanceof StateFileError) say('estado inválido: ' + err.message);
+  else if (err instanceof AudienceConfigError) say(err.message);
   else if (err instanceof DatabaseError) say('banco inválido: ' + err.message);
   else say('não foi possível preparar o token em ' + configDir + ' ou os dados em ' + dataDir + ': ' + ((err as NodeJS.ErrnoException).code ?? 'erro'));
   process.exit(1);

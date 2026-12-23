@@ -28,6 +28,8 @@ export const NAV_GO = 'insta:navigate';
 export const SCROLL_GO = 'insta:scroll';
 /** service worker -> content script: abrir as respostas de um comentário do post aberto (sessão 4.1). */
 export const REPLIES_GO = 'insta:replies';
+/** service worker -> content script: abrir a lista de quem curtiu o post aberto (sessão 4.2). */
+export const LIKES_GO = 'insta:likes';
 /** service worker -> content script: digitar um texto na caixa de busca como pessoa (sessão 2.4). */
 export const SEARCH_TYPE_GO = 'insta:searchType';
 /**

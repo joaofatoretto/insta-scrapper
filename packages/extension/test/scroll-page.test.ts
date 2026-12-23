@@ -6,11 +6,12 @@ import { SCROLL_MAX_TIMEOUT_MS, SCROLL_STEP_MAX_PX, SCROLL_STEP_MIN_PX } from '@
 import { PAUSE_AFTER_SCROLL_STEPS, PAUSE_BETWEEN_SCROLL_STEPS } from '../src/pause';
 import type { DelaySpec } from '../src/pause';
 import {
-  SCROLL_BOTTOM_MARGIN_PX, SCROLL_MIN_STEP_ROOM_MS, SCROLL_REPLY_RESERVE_MS, atBottom, createScroller, domCommentsPage, domScrollPage,
+  SCROLL_BOTTOM_MARGIN_PX, SCROLL_MIN_STEP_ROOM_MS, SCROLL_REPLY_RESERVE_MS, atBottom, createScroller, domCommentsPage, domLikersPage, domScrollPage,
   parseScrollRequest, performScroll, scrollerOf, stepPx,
 } from '../src/scroll-page';
 import type { ScrollPage } from '../src/scroll-page';
 import { C1, C2, postPage } from './comments-dom';
+import { likersDialog, likesPage } from './likes-dom';
 
 interface FakeOpts {
   docHeight?: number;
@@ -236,8 +237,8 @@ describe('a lista de comentários de um post (sessão 4.1)', () => {
   it('createScroller: com comments rola a lista, não o documento', async () => {
     const doc = fakePage();
     const list = fakePage();
-    const scroll = createScroller(doc.page, () => list.page);
-    expect(await scroll({ steps: 1, budgetMs: 5_000, comments: true })).toMatchObject({ steps: 1 });
+    const scroll = createScroller(doc.page, { comments: () => list.page });
+    expect(await scroll({ steps: 1, budgetMs: 5_000, list: 'comments' })).toMatchObject({ steps: 1 });
     expect(list.scrolls()).toHaveLength(1);
     expect(doc.scrolls()).toEqual([]);
     await scroll({ steps: 1, budgetMs: 5_000 });
@@ -246,16 +247,17 @@ describe('a lista de comentários de um post (sessão 4.1)', () => {
 
   it('createScroller: sem lista na tela responde NO_LIST sem rolar, e a aba fica livre', async () => {
     const doc = fakePage();
-    const scroll = createScroller(doc.page, () => null);
-    expect(await scroll({ steps: 1, budgetMs: 5_000, comments: true })).toEqual({ error: 'NO_LIST' });
+    const scroll = createScroller(doc.page, { comments: () => null });
+    expect(await scroll({ steps: 1, budgetMs: 5_000, list: 'comments' })).toEqual({ error: 'NO_LIST' });
     expect(doc.scrolls()).toEqual([]);
     expect(await scroll({ steps: 1, budgetMs: 5_000 })).toMatchObject({ steps: 1 });
   });
 
-  it('parseScrollRequest: comments só como true', () => {
-    expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, comments: true })).toEqual({ steps: 1, budgetMs: 9_000, comments: true });
-    for (const comments of [false, 'true', 1, null]) {
-      expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, comments }), String(comments)).toBeNull();
+  it('parseScrollRequest: só as listas conhecidas', () => {
+    expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, list: 'comments' })).toEqual({ steps: 1, budgetMs: 9_000, list: 'comments' });
+    expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, list: 'likers' })).toEqual({ steps: 1, budgetMs: 9_000, list: 'likers' });
+    for (const list of [true, 'seguidores', 1, null, 'constructor']) {
+      expect(parseScrollRequest({ steps: 1, budgetMs: 9_000, list }), String(list)).toBeNull();
     }
   });
 
@@ -317,5 +319,26 @@ describe('a lista de comentários de um post (sessão 4.1)', () => {
     domCommentsPage(win)!.scrollBy(700);
     expect(calls).toEqual([{ top: 700, left: 0, behavior: 'smooth' }]);
     expect(domCommentsPage(post('<main><p>sem comentários</p></main>').win)).toBeNull();
+  });
+
+  it('domLikersPage (sessão 4.2): rola o contêiner dentro do diálogo "Curtidas", sem nenhum clique; outro diálogo ou nenhum, null', () => {
+    const { win, byId } = post(likesPage({}, likersDialog()));
+    const el = byId('linhas');
+    el.setAttribute('style', 'overflow-y: auto');
+    sized(el, 6_000, 600);
+    const calls: unknown[] = [];
+    for (const id of ['linhas', 'dialogo']) Object.assign(byId(id), { scrollBy: (o: unknown) => void calls.push([id, o]) });
+    const events: string[] = [];
+    for (const t of ['click', 'mousedown', 'pointerdown', 'keydown']) win.document.addEventListener(t, () => events.push(t), true);
+    const page = domLikersPage(win)!;
+    expect([page.viewportHeight(), page.documentHeight()]).toEqual([600, 6_000]);
+    page.scrollBy(820);
+    expect(calls).toEqual([['linhas', { top: 820, left: 0, behavior: 'smooth' }]]);
+    expect(events).toEqual([]);
+    // Uma lista que cabe inteira: o próprio diálogo, já no fim.
+    sized(el, 300, 300);
+    expect(atBottom(domLikersPage(win)!)).toBe(true);
+    expect(domLikersPage(post(likesPage()).win)).toBeNull();
+    expect(domLikersPage(post('<div role="dialog"><h2>Seguidores</h2></div>').win)).toBeNull();
   });
 });

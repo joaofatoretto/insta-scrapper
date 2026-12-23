@@ -35,7 +35,7 @@ export interface ElementLike {
   readonly nodeName: string;
   readonly childNodes: ArrayLike<NodeLike>;
   readonly parentElement: ElementLike | null;
-  readonly children: { readonly length: number };
+  readonly children: ArrayLike<ElementLike>;
   getAttribute(name: string): string | null;
   hasAttribute(name: string): boolean;
   closest(selector: string): ElementLike | null;
@@ -122,6 +122,8 @@ export const LABELS = {
   commentBox: L(['Adicione um comentário...'], ['Add a comment...', 'Add a comment…', 'Adicione um comentário…']),
   commentSubmit: L(['Postar'], ['Post']),
   loadMoreComments: L(['Carregar mais comentários'], ['Load more comments']),
+  /** Título do diálogo de quem curtiu (sessão 4.2). */
+  likersHeading: L(['Curtidas'], ['Likes']),
   // Contado ("Ver 3 respostas", "Ver 1 resposta"): quem compara é isRepliesLabel; aqui só o texto sem número.
   viewReplies: L(['Ver respostas'], ['View replies', 'View all replies']),
   // busca
@@ -975,4 +977,96 @@ export function findRepliesButton(root: RootLike, shortcode: string, commentId: 
     return el;
   }
   return null;
+}
+
+// Quem curtiu um post (sessão 4.2) -------------------------------------------------------------------------------------
+
+/** O texto inteiro da contagem ao lado do coração: "87", "1.234", "12,3 mil", "1,2 mi", "381K". */
+const LIKES_COUNT = /^[0-9][0-9.,]*(?: ?(?:mil|mi|bi|k|m|b))?$/;
+/** O texto inteiro do link para a lista: "outras pessoas" (contagem oculta) e "N curtidas" (modal) foram vistos; o resto é hipótese. */
+const LIKES_LINK_LABEL = /^(?:[0-9][0-9.,]*(?: ?(?:mil|mi|bi|k|m|b))? (?:curtidas?|likes?|outras pessoas|others)|outras (?:[0-9][0-9.,]*(?: ?(?:mil|mi|bi))? )?pessoas|outra pessoa|others?)$/;
+const LIKES_TEXT_MAX_CHARS = 40;
+/** O que nunca pode estar dentro do controle: ícones (o coração é um svg), links, campos e outros botões. */
+const LIKES_FORBIDDEN_INSIDE = 'svg, img, a, button, input, textarea, [role="button"], [role="link"]';
+
+/** Ícones de tamanho de post (medido) com um destes rótulos, numa section fora de diálogos. */
+function postIcons(root: RootLike, labels: readonly string[]): ElementLike[] {
+  return Array.from(root.querySelectorAll(svgLabelSelector(labels, 'section'))).filter((el) => iconSize(el) >= POST_ICON_MIN_SIZE && el.closest('[role="dialog"]') === null);
+}
+
+/** O coração do post: o único ícone "Curtir" ou "Descurtir" de tamanho de post da página; nenhum ou mais de um = null. */
+function postHeart(root: RootLike): ElementLike | null {
+  const hearts = postIcons(root, [...LABELS.like.all, ...LABELS.unlike.all]);
+  return hearts.length === 1 ? hearts[0]! : null;
+}
+
+/** O rótulo do coração do post aberto, como está ("Curtir"); null = nenhum coração reconhecido, ou mais de um. */
+export function postHeartLabel(root: RootLike): string | null {
+  return postHeart(root)?.getAttribute('aria-label') ?? null;
+}
+
+/**
+ * O coração do post deixou de ter o rótulo before? Vale para qualquer rótulo novo, também um desconhecido (o de um post curtido nunca foi
+ * visto): basta a fila de ações (o "Comentar") continuar na tela sem um coração com before. Fila fora da tela = false: não há o que ver.
+ */
+export function postHeartChanged(root: RootLike, before: string): boolean {
+  return postIcons(root, [before]).length === 0 && postIcons(root, LABELS.comment.all).length > 0;
+}
+
+/** O elemento é clicável por si, com o texto inteiro que label aceita, sem nada clicável nem ícone dentro ou em volta. */
+function plainControl(el: ElementLike, label: RegExp): boolean {
+  const text = visibleTextUpTo(el, LIKES_TEXT_MAX_CHARS);
+  if (text === null || !label.test(normalizeText(text))) return false;
+  if (el.hasAttribute('aria-label') || isDisabled(el)) return false;
+  return el.querySelector(LIKES_FORBIDDEN_INSIDE) === null && (el.parentElement?.closest('a, button, [role="button"], [role="link"]') ?? null) === null;
+}
+
+/**
+ * A contagem de curtidas de /p/<shortcode>/ (vista em 2026-12-23): na fila de ações, o [role=button] que fica sozinho entre o bloco do
+ * coração e o bloco do "Comentar", com o texto inteiro de uma contagem. A de comentários vem depois do "Comentar" e nunca serve;
+ * com qualquer outra ordem, ou mais de um elemento entre os dois, null.
+ */
+function likesCountButton(root: RootLike): ElementLike | null {
+  const heart = postHeart(root);
+  const section = heart?.closest('section') ?? null;
+  if (heart === null || section === null) return null;
+  const comments = Array.from(section.querySelectorAll(svgLabelSelector(LABELS.comment.all))).filter((el) => iconSize(el) >= POST_ICON_MIN_SIZE);
+  if (comments.length !== 1) return null;
+  const above = new Set<ElementLike>();
+  for (let p: ElementLike | null = comments[0]!; p !== null && p !== section.parentElement; p = p.parentElement) above.add(p);
+  // Sobe do coração até o elemento que também contém o Comentar: é a fila; item = o filho dela que contém o coração.
+  let item: ElementLike = heart;
+  let row = heart.parentElement;
+  while (row !== null && !above.has(row)) {
+    item = row;
+    row = row.parentElement;
+  }
+  if (row === null) return null;
+  const kids = Array.from(row.children);
+  const i = kids.indexOf(item);
+  const el = kids[i + 1];
+  if (i < 0 || el === undefined || !above.has(kids[i + 2]!)) return null;
+  return el.getAttribute('role') === 'button' && plainControl(el, LIKES_COUNT) ? el : null;
+}
+
+/** O link para a lista deste post: o href inteiro /p/<shortcode>/liked_by/ e o texto inteiro conhecido; mais de um = null. */
+function likesLink(root: RootLike, shortcode: string): ElementLike | null {
+  const own = Array.from(root.querySelectorAll(CONTROLS.postLikedByLink.css)).filter((a) =>
+    a.getAttribute('href') === '/p/' + shortcode + '/liked_by/' && a.closest('[role="dialog"]') === null && plainControl(a, LIKES_LINK_LABEL));
+  return own.length === 1 ? own[0]! : null;
+}
+
+/**
+ * O controle que abre a lista de quem curtiu o post aberto, ou null (nada a clicar, ou dúvida). Nunca o coração: ele é um ícone, e aqui
+ * só passa um elemento de texto puro, sem ícone nem botão dentro ou em volta.
+ */
+export function findLikesControl(root: RootLike, shortcode: string): ElementLike | null {
+  return likesCountButton(root) ?? likesLink(root, shortcode);
+}
+
+/** O diálogo de quem curtiu, aberto na tela: o que tem o título "Curtidas" (só para rolar: nenhuma linha dele é clicada). */
+export function findLikersDialog(root: RootLike): ElementLike | null {
+  const open = Array.from(root.querySelectorAll('[role="dialog"]')).filter((d) =>
+    Array.from(d.querySelectorAll('h1, h2, [role="heading"]')).some((h) => labelMatches(visibleText(h), LABELS.likersHeading.all)));
+  return open.length === 1 ? open[0]! : null;
 }

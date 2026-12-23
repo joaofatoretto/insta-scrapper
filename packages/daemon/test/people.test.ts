@@ -225,7 +225,7 @@ describe('people_enrich', () => {
     expect(await errorOf(s.td, Method.people_enrich, { source: { listId: none }, limit: 1 })).toMatchObject({ code: ErrorCode.NOT_FOUND });
     const wrong = await errorOf(s.td, Method.people_enrich, { source: { jobId: other }, limit: 1 });
     expect(wrong.code).toBe(ErrorCode.BAD_REQUEST);
-    expect(wrong.message).toContain('comments, audience, similar');
+    expect(wrong.message).toContain('comments, audience, likers, similar');
     for (const source of [{ handles: ['explore'] }, { handles: [] }, { jobId: none, handles: hs(1) }, {}]) {
       expect(await errorOf(s.td, Method.people_enrich, { source, limit: 1 }), JSON.stringify(source)).toMatchObject({ code: ErrorCode.BAD_REQUEST });
     }

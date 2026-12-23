@@ -84,7 +84,7 @@ const peopleEnrich: MethodHandler = (params, ctx) => {
   const p = parseParams(peopleEnrichParamsSchema, params);
   if (!p.ok) return p.error;
   const { store } = ctx;
-  const src = resolvePeople(store, p.data.source);
+  const src = resolvePeople(store, p.data.source, ctx.audienceWeights);
   if ('error' in src) return src.error;
   const now = store.now();
   const people = src.people.slice(0, p.data.limit);
@@ -168,7 +168,7 @@ const peopleFilter: MethodHandler = (params, ctx) => {
   if (!p.ok) return p.error;
   const { store } = ctx;
   const { filters, minScore } = p.data;
-  const src = resolvePeople(store, p.data.source);
+  const src = resolvePeople(store, p.data.source, ctx.audienceWeights);
   if ('error' in src) return src.error;
   let profile;
   try {

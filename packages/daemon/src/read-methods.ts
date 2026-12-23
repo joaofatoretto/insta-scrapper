@@ -4,17 +4,18 @@
 import {
   COMPACT, ErrorCode, Method, downloadListParamsSchema, POST_CACHE_MAX_AGE_MS, PROFILE_LATEST_POSTS, PROFILE_MAX_AGE_MS, POSTS_MAX_LIMIT, SEARCH_LIST_DEFAULT_LIMIT,
   normalizeSearchQuery, postGetParamsSchema, postsListParamsSchema, profileGetParamsSchema, rpcErr, rpcOk, searchGetParamsSchema, searchListParamsSchema,
-  commentsListParamsSchema, similarListParamsSchema,
+  commentsListParamsSchema, likersListParamsSchema, similarListParamsSchema,
 } from '@insta/shared';
 import type {
-  CommentItem, Commenter, CommentsListResult, DownloadListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
+  CommentItem, Commenter, CommentsListResult, DownloadListResult, Liker, LikersListResult, PostEntry, PostGetResult, PostListItem, PostsListResult, ProfileEntry, ProfileGetResult, ProfileUser, SearchGetResult, SearchListResult, SearchResultItem,
   SearchView, SimilarAccount, SimilarListResult,
 } from '@insta/shared';
 import type { PostRow, SearchRow, Store, UserRow } from './db/store';
 import { jobView } from './jobs/methods';
-import { AUDIENCE, audienceReadOf } from './jobs/audience';
+import { AUDIENCE, audienceReadOf, audienceWithLikes } from './jobs/audience';
 import { COMMENTS, commentsReadOf } from './jobs/comments';
 import { DOWNLOAD, downloadEntries } from './jobs/download';
+import { LIKERS, likersReadOf, likesOf } from './jobs/likers';
 import { POSTS, resultMarks } from './jobs/posts';
 import { SEARCH } from './jobs/search';
 import { SIMILAR } from './jobs/similar';
@@ -316,7 +317,8 @@ const similarList: MethodHandler = (params, ctx) => {
 /**
  * comments_list: o resultado de um job 'comments' ou 'audience' (job_comments), lido do banco agora: os comentários na ordem lida ou
  * as pessoas distintas que comentaram (sem quem publicou cada post nem a conta do job 'audience'), da mais engajada para a menos,
- * com os totais e a parada de cada post (do cursor). Só o banco: nunca toca no Instagram. Job de outro tipo = BAD_REQUEST.
+ * com os totais e a parada de cada post (do cursor). Num job 'audience' com likes (sessão 4.2), entram também as que só curtiram, na
+ * ordem da nota (os pesos da config). Só o banco: nunca toca no Instagram. Job de outro tipo = BAD_REQUEST.
  */
 const commentsList: MethodHandler = (params, ctx) => {
   const p = parseParams(commentsListParamsSchema, params);
@@ -327,25 +329,54 @@ const commentsList: MethodHandler = (params, ctx) => {
   const audience = job.type === AUDIENCE ? audienceReadOf(job.cursor) : null;
   const read = job.type === COMMENTS ? commentsReadOf(job.cursor) : null;
   const exclude = audience?.userId ?? null;
+  const weights = job.type === AUDIENCE && audienceWithLikes(job.params) ? ctx.audienceWeights : null;
   const totals = ctx.store.jobCommentTotals(job.id, exclude);
+  const liked = weights === null ? null : ctx.store.jobLikerTotals(job.id, exclude);
   const page = { offset: p.data.offset ?? 0, limit: p.data.limit ?? COMPACT.defaultLimit };
   const people = p.data.list === 'commenters';
   const comments: CommentItem[] = people ? [] : ctx.store.jobComments(job.id, page).map((r) => ({
     id: r.id, post: r.shortcode, parentId: r.parent_id, userId: r.user_id, username: r.username, text: r.text, createdAt: r.created_at, likes: n(r.like_count),
     replies: r.parent_id === null ? n(r.child_comment_count) : null, byCreator: r.by_creator !== 0,
   }));
-  const commenters: Commenter[] = !people ? [] : ctx.store.jobCommenters(job.id, { ...page, exclude }).map((r) => ({
+  const commenters: Commenter[] = !people ? [] : ctx.store.jobCommenters(job.id, { ...page, exclude, weights }).map((r) => ({
     id: r.id, username: r.username, fullName: r.full_name, isVerified: b(r.is_verified), isPrivate: b(r.is_private), followers: n(r.follower_count),
-    posts: r.posts, comments: r.comments, likes: r.likes, lastAt: r.last_at,
+    posts: r.posts, comments: r.comments, likes: r.likes, postsLiked: r.posts_liked, score: r.score, lastAt: r.last_at,
   }));
   const result: CommentsListResult = {
     job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
     ageMs: job.finishedAt === null ? null : Math.max(0, ctx.store.now() - job.finishedAt),
-    totals,
-    posts: audience?.posts ?? (read === null ? [] : [{ shortcode: read.sc, shown: read.shown, collected: read.ids.length, repliesShown: read.repliesShown, replies: read.replies, stop: read.stop, code: read.code }]),
-    total: people ? totals.commenters : totals.comments + totals.replies,
+    totals: { ...totals, likers: liked?.likers ?? null },
+    weights,
+    posts: audience?.posts ?? (read === null ? [] : [{ shortcode: read.sc, shown: read.shown, collected: read.ids.length, repliesShown: read.repliesShown, replies: read.replies, stop: read.stop, code: read.code, likes: null }]),
+    total: people ? totals.commenters + (liked?.onlyLiked ?? 0) : totals.comments + totals.replies,
     comments,
     commenters,
+  };
+  return rpcOk(result);
+};
+
+// Curtidas (sessão 4.2) ---------------------------------------------------------------------------------------------------
+
+/**
+ * likers_list: as pessoas do resultado de um job 'likers', na ordem do Instagram, sem quem publicou o post, com o que o post mostra e por
+ * que a leitura parou (do cursor). Só o banco: nunca toca no Instagram. Job de outro tipo = BAD_REQUEST.
+ */
+const likersList: MethodHandler = (params, ctx) => {
+  const p = parseParams(likersListParamsSchema, params);
+  if (!p.ok) return p.error;
+  const job = ctx.store.getJob(p.data.jobId);
+  if (!job) return rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.');
+  if (job.type !== LIKERS) return rpcErr(ErrorCode.BAD_REQUEST, 'O job não é do tipo likers.');
+  const read = likersReadOf(job.cursor);
+  const likers: Liker[] = ctx.store.jobLikers(job.id, { offset: p.data.offset ?? 0, limit: p.data.limit ?? COMPACT.defaultLimit }).map((r) => ({
+    id: r.id, username: r.username, fullName: r.full_name, isVerified: b(r.is_verified), isPrivate: b(r.is_private), followers: n(r.follower_count),
+  }));
+  const result: LikersListResult = {
+    job: jobView(job, ['status', 'progress', 'summary', 'params', 'times'], ctx.store),
+    ageMs: job.finishedAt === null ? null : Math.max(0, ctx.store.now() - job.finishedAt),
+    likes: read === null || (read.postId === null && read.stop === null) ? null : likesOf(read),
+    total: ctx.store.jobLikerTotals(job.id).likers,
+    likers,
   };
   return rpcOk(result);
 };
@@ -385,5 +416,6 @@ export function registerReadMethods(registry: MethodRegistry): MethodRegistry {
     .register(Method.search_list, searchList)
     .register(Method.similar_list, similarList)
     .register(Method.comments_list, commentsList)
+    .register(Method.likers_list, likersList)
     .register(Method.download_list, downloadList);
 }

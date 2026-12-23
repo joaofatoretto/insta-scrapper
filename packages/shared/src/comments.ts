@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { DISCOVER_WAIT_DEFAULT_S, DISCOVER_WAIT_MAX_S } from './discover';
 import { COMPACT, JOB_ID_PATTERN, jobViewSchema } from './jobs';
+import { postLikesSchema } from './likers';
 import { AUDIENCE_MAX_PER_POST, AUDIENCE_MAX_POSTS, COMMENTS_MAX_LIMIT, COMMENTS_MAX_THREADS } from './limits';
 
 /** get_comments sem limit. */
@@ -29,6 +30,18 @@ export const AUDIENCE_STOPS = ['end', 'budget', 'stalled', 'private', 'not_found
 export type AudienceStop = (typeof AUDIENCE_STOPS)[number];
 
 const count = z.number().int().nonnegative();
+
+/**
+ * Pesos da audiência engajada com curtidas (sessão 4.2): a nota de uma pessoa = comment x os posts em que comentou + like x os posts que
+ * curtiu. Comentar é mais que curtir: like fica sempre abaixo de comment. config.json, chave audience.weights (parcial vale).
+ */
+export const AUDIENCE_WEIGHTS = { comment: 3, like: 1 } as const;
+const weight = z.number().positive().max(1_000);
+export const audienceWeightsSchema = z
+  .object({ comment: weight.default(AUDIENCE_WEIGHTS.comment), like: weight.default(AUDIENCE_WEIGHTS.like) })
+  .strict()
+  .refine((w) => w.like < w.comment, { message: 'like precisa ser menor que comment', path: ['like'] });
+export type AudienceWeights = z.infer<typeof audienceWeightsSchema>;
 
 /** O que comments_list devolve em items: os comentários na ordem lida, ou as pessoas (distintas) que comentaram. */
 export const COMMENTS_LISTS = ['comments', 'commenters'] as const;
@@ -65,7 +78,7 @@ export const commentItemSchema = z.object({
 });
 export type CommentItem = z.infer<typeof commentItemSchema>;
 
-/** Uma pessoa que comentou nos posts do job; quem publicou o post nunca entra. */
+/** Uma pessoa que comentou nos posts do job (ou, com as curtidas lidas, que curtiu); quem publicou o post nunca entra. */
 export const commenterSchema = z.object({
   id: z.string(),
   username: z.string().nullable(),
@@ -80,6 +93,10 @@ export const commenterSchema = z.object({
   comments: count,
   /** Curtidas somadas desses comentários. */
   likes: count,
+  /** Quantos posts do job curtiu, entre os lidos (sessão 4.2); null = o job não leu as curtidas. */
+  postsLiked: count.nullable(),
+  /** A nota que ordena a lista (AUDIENCE_WEIGHTS); null = o job não leu as curtidas. */
+  score: z.number().nonnegative().nullable(),
   /** O mais recente (epoch em segundos). */
   lastAt: z.number().int().nullable(),
 });
@@ -98,17 +115,24 @@ export const commentsPostSchema = z.object({
   replies: count,
   stop: z.enum(COMMENTS_STOPS).nullable(),
   code: z.string().nullable(),
+  /** As curtidas (job 'audience' com likes, sessão 4.2); null = não lidas. */
+  likes: postLikesSchema.nullable(),
 });
 export type CommentsPost = z.infer<typeof commentsPostSchema>;
 
 export const commentsListResultSchema = z.object({
   job: jobViewSchema,
   ageMs: count.nullable(),
-  /** Totais do resultado: primeiro nível, respostas, escritos por quem publicou, e pessoas distintas (sem quem publicou). */
-  totals: z.object({ comments: count, replies: count, byCreator: count, commenters: count }),
+  /**
+   * Totais do resultado: primeiro nível, respostas, escritos por quem publicou, e pessoas distintas que comentaram (sem quem publicou);
+   * likers = pessoas distintas que curtiram; null = o job não leu as curtidas.
+   */
+  totals: z.object({ comments: count, replies: count, byCreator: count, commenters: count, likers: count.nullable() }),
+  /** Os pesos da nota; null = o job não leu as curtidas (a ordem é a de sempre). */
+  weights: z.object({ comment: z.number(), like: z.number() }).nullable(),
   /** Os posts do job, na ordem lida. */
   posts: z.array(commentsPostSchema),
-  /** Itens da lista pedida (o total de comments é comments + replies). */
+  /** Itens da lista pedida (o total de comments é comments + replies; o de commenters, com as curtidas, conta quem só curtiu). */
   total: count,
   comments: z.array(commentItemSchema),
   commenters: z.array(commenterSchema),
@@ -153,6 +177,10 @@ export const MCP_AUDIENCE_TOOL_INPUT = {
     .number()
     .optional()
     .describe('Teto de comentários de primeiro nível por post (1 a ' + AUDIENCE_MAX_PER_POST + ', padrão ' + AUDIENCE_DEFAULT_PER_POST + ').'),
+  likes: z
+    .boolean()
+    .optional()
+    .describe('true: lê também quem curtiu cada post (até ~100 por post, um clique a mais em cada) e soma à ordem, com peso menor que comentar (padrão false).'),
   offset: z.number().optional().describe('Pula as primeiras pessoas do resultado (paginação; padrão 0).'),
   job_id: jobIdInput,
   refresh: z.boolean().optional().describe('Lê de novo no Instagram mesmo havendo um resultado de menos de 24 h.'),

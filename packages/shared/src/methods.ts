@@ -6,7 +6,7 @@ import {
   SEARCH_TARGET_NEAR_MAX_LEVELS, SEARCH_TARGET_ROLES, SEARCH_ROW_TAGS,
   CAPTURE_MAX_BODY_CHARS, CAPTURE_MAX_URL_CHARS, INSTAGRAM_URL_REGEX, NET_BATCH_MAX_BYTES, NET_DOC_ID_PATTERN, NET_FILTER_MAX_CHARS,
   NET_FRIENDLY_NAME_PATTERN, NET_METHOD_PATTERN, NET_RESPONSES_MAX_LIMIT, NET_WAIT_MAX_TIMEOUT_MS, PAGE_ID_PATTERN,
-  IG_COMMENT_ID_PATTERN, REPLIES_MAX_TIMEOUT_MS,
+  IG_COMMENT_ID_PATTERN, LIKES_MAX_TIMEOUT_MS, REPLIES_MAX_TIMEOUT_MS,
   ACCOUNT_REASONS, IG_HANDLE_PATTERN, IG_USER_ID_PATTERN, NET_ENTRY_KINDS, PAGE_NOTICES,
 } from './constants';
 import { ACTION_CLASSES } from './actions';
@@ -38,6 +38,11 @@ export const Method = {
    * botão "Ver N respostas" e clica nele, e só nele (nunca curtir, responder, seguir ou um link). Um list_scroll. Sem tool MCP.
    */
   replies_open: 'replies_open',
+  /**
+   * Abre a lista de quem curtiu o post aberto na aba (sessão 4.2): clica na contagem de curtidas, ou no link "outras pessoas" quando o
+   * criador esconde a contagem, e só nele (nunca no coração), e confere depois que o coração não mudou. Um list_scroll. Sem tool MCP.
+   */
+  likes_open: 'likes_open',
   /**
    * Digita um texto na caixa de busca da aba do Instagram como pessoa (clique, foco e uma tecla por vez), sem Enter e sem
    * abrir resultado; a página busca sozinha a cada tecla (sem tool MCP; sessão 2.4).
@@ -98,6 +103,9 @@ export const Method = {
   // Comentários (sessão 4.1), resolvido pelo daemon só sobre o banco.
   /** Os comentários ou as pessoas do resultado de um job 'comments' ou 'audience' (tools get_comments e engaged_audience). */
   comments_list: 'comments_list',
+  // Curtidas (sessão 4.2), resolvido pelo daemon só sobre o banco.
+  /** As pessoas do resultado de um job 'likers' (tool get_likers). */
+  likers_list: 'likers_list',
   // Pessoas de uma lista (sessão 4.5), resolvidos pelo daemon.
   /**
    * O que já foi lido e o que falta dos perfis de uma lista (job, handles ou lista salva) e o teto diário do enriquecimento; com start,
@@ -413,6 +421,22 @@ export const repliesOpenResultSchema = z.object({
   ms: z.number().int().nonnegative(),
 });
 export type RepliesOpenResult = z.infer<typeof repliesOpenResultSchema>;
+
+// likes_open (sessão 4.2) -------------------------------------------------------------------------------------------
+
+export const likesOpenParamsSchema = z
+  .object({
+    /** O post aberto na aba (/p/<shortcode>/): outra página = WRONG_PAGE. */
+    shortcode: z.string().max(64).regex(IG_SHORTCODE_PATTERN),
+    /** Prazo total; padrão LIKES_DEFAULT_TIMEOUT_MS. */
+    timeoutMs: z.number().int().min(1).max(LIKES_MAX_TIMEOUT_MS).optional(),
+  })
+  .strict();
+export type LikesOpenParams = z.infer<typeof likesOpenParamsSchema>;
+
+/** Página onde clicou (cursor da captura para a lista), aba visível e o tempo todo. */
+export const likesOpenResultSchema = repliesOpenResultSchema;
+export type LikesOpenResult = z.infer<typeof likesOpenResultSchema>;
 
 // search_type (sessão 2.4) -----------------------------------------------------------------------------------------
 

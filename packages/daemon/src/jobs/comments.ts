@@ -13,15 +13,15 @@
 // Itens: o post, o dono, os coautores, os autores e uma aresta 'commented' (pessoa → post) por autor; quem publicou o post (dono e
 // coautores) não ganha aresta: não é público dele. Resumo só com números e códigos: nenhum texto, handle ou shortcode.
 import {
-  COMMENTS_MAX_LIMIT, COMMENTS_MAX_SCROLLS, COMMENTS_MAX_THREADS, COMMENTS_STOPS, ErrorCode, IG_COMMENT_ID_PATTERN, IG_SHORTCODE_PATTERN, igStatusResultSchema,
-  repliesOpenResultSchema, sameDestination,
+  COMMENTS_MAX_LIMIT, COMMENTS_MAX_SCROLLS, COMMENTS_MAX_THREADS, COMMENTS_STOPS, ErrorCode, IG_COMMENT_ID_PATTERN, IG_SHORTCODE_PATTERN, repliesOpenResultSchema,
 } from '@insta/shared';
 import type { CommentsStop, NetEntry } from '@insta/shared';
 import { parseNetEntry } from '@insta/shared/ig';
 import type { Comment } from '@insta/shared/ig';
 import { z } from 'zod';
-import { POST_ID_PATTERN, USER_ID_PATTERN } from '../db/store';
-import { findInPage, findPost, missingCode, navigateTo } from './capture';
+import { USER_ID_PATTERN } from '../db/store';
+import { findInPage, loadPost, onPost } from './capture';
+import { likesShown, shownLikesSchema } from './likers';
 import { commentsInEntry } from './post';
 import { budgetEnd, scrollList } from './posts';
 import type { TabSpec } from './posts';
@@ -72,6 +72,8 @@ export const postReadSchema = z.object({
   creators: z.array(z.string().max(32)).max(20),
   /** comment_count do post (com as respostas). */
   shown: count.nullable(),
+  /** As curtidas que o post mostra (para o job 'audience' com likes); ausente = ainda não abriu, ou um job de antes da sessão 4.2. */
+  likes: shownLikesSchema.optional(),
   // ListState de scrollList.
   pageId: z.string().nullable(),
   afterSeq: count,
@@ -122,7 +124,6 @@ export interface ReadOut {
 /** A leitura do post acabou: tem uma parada e nenhuma resposta a abrir. */
 export const readDone = (s: PostRead): boolean => s.stop !== null && s.pending.length === 0;
 
-const urlOf = (sc: string) => 'https://www.instagram.com/p/' + sc + '/';
 const refOf = (postId: string) => ({ id: postId, pk: postId.split('_')[0]! });
 
 function stopAt(s: PostRead, stop: CommentsStop, code: string | null = null, retryAt: number | null = null): void {
@@ -173,45 +174,36 @@ function consume(s: PostRead, out: ReadOut, page: { items: Comment[]; warnings: 
 
 /** Carrega o post (ou o recarrega: a página mudou, ou a aba saiu dele) e lê a 1ª página de comentários. */
 async function open(ctx: StepContext, s: PostRead, o: ReadOptions, out: ReadOut): Promise<void> {
-  const at = await navigateTo(ctx, urlOf(s.sc), { load: true });
+  const r = await loadPost(ctx, s.sc, s.postId);
+  const { at } = r;
   s.pageId = at.pageId;
   s.afterSeq = at.afterSeq;
   s.empty = 0;
   // Os seq das respostas já lidas eram da página anterior: a numeração recomeça na nova.
   for (const t of s.pending) t.seq = 0;
-  const found = await findPost(ctx, at, s.sc);
-  const post = found?.post ?? null;
-  if (found === null || post === null || post.id === null || !POST_ID_PATTERN.test(post.id) || (s.postId !== null && s.postId !== post.id)) {
-    const code = await missingCode(ctx, ErrorCode.POST_UNAVAILABLE);
+  if ('code' in r) {
+    const { code } = r;
     if (s.postId === null) out.postLookups.push({ shortcode: s.sc, postId: null, code, commentsRead: false });
     s.threadsMissed += s.pending.length;
     s.pending = [];
     return stopAt(s, code === ErrorCode.NOT_FOUND ? 'not_found' : 'unavailable', code);
   }
-  s.postId = post.id;
+  const { post } = r.opened;
+  s.postId = r.opened.id;
   s.shown = post.commentCount !== null && post.commentCount >= 0 ? post.commentCount : s.shown;
-  const creators = [post.owner?.id, ...post.coauthors.map((u) => u.id)].filter((id): id is string => typeof id === 'string' && USER_ID_PATTERN.test(id));
-  s.creators = [...new Set([...s.creators, ...creators])].slice(0, 20);
-  s.warnings += found.warnings;
-  if (post.owner?.id) out.items.push({ kind: 'user', user: post.owner });
-  for (const u of post.coauthors) if (u.id) out.items.push({ kind: 'user', user: u });
-  out.items.push({ kind: 'post', post });
+  s.likes = likesShown(post);
+  s.creators = [...new Set([...s.creators, ...r.opened.creators])].slice(0, 20);
+  s.warnings += r.opened.warnings;
+  out.items.push(...r.opened.items);
   const some = (s.shown ?? 1) > 0 && post.commentsDisabled !== true;
   const page = await findInPage(ctx, at, (e) => {
     const p = commentsInEntry(e, post);
     return p === null ? null : { ...p, seq: e.seq };
   }, some ? COMMENTS_FIRST_WAIT_MS : 0);
-  out.postLookups.push({ shortcode: s.sc, postId: post.id, code: null, commentsRead: page !== null });
+  out.postLookups.push({ shortcode: s.sc, postId: r.opened.id, code: null, commentsRead: page !== null });
   if (page !== null) consume(s, out, page, page.seq, o);
   if (s.ids.length === 0 && post.commentsDisabled === true) return stopAt(s, 'disabled');
   if (page === null) stopAt(s, some ? 'stalled' : 'end');
-}
-
-/** A aba está no post? Sem a URL (a extensão não a informou), supõe que sim: o gesto confere na página. */
-async function onPost(ctx: StepContext, sc: string): Promise<boolean> {
-  const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
-  if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
-  return st.data.url === null || sameDestination(st.data.url, urlOf(sc));
 }
 
 async function reopen(ctx: StepContext, s: PostRead, o: ReadOptions, out: ReadOut): Promise<void> {

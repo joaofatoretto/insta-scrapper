@@ -1,10 +1,11 @@
 // De onde vêm as pessoas a enriquecer ou filtrar (sessão 4.5): um job, uma lista salva ou handles. Só o banco. Uma origem nova (quem
-// curtiu, seguidores...) é uma linha em JOB_SOURCES: o tipo do job e como ler as pessoas dele, na ordem que interessa.
-import { ErrorCode, profileHandle, rpcErr } from '@insta/shared';
-import type { PeopleOrigin, PeopleSource, RpcResponse } from '@insta/shared';
+// segue uma conta...) é uma linha em JOB_SOURCES: o tipo do job e como ler as pessoas dele, na ordem que interessa.
+import { AUDIENCE_WEIGHTS, ErrorCode, profileHandle, rpcErr } from '@insta/shared';
+import type { AudienceWeights, PeopleOrigin, PeopleSource, RpcResponse } from '@insta/shared';
 import type { Store } from '../db/store';
-import { AUDIENCE, audienceReadOf } from '../jobs/audience';
+import { AUDIENCE, audienceReadOf, audienceWithLikes } from '../jobs/audience';
 import { COMMENTS } from '../jobs/comments';
+import { LIKERS } from '../jobs/likers';
 import { SIMILAR } from '../jobs/similar';
 import type { JobRecord } from '../jobs/types';
 
@@ -16,20 +17,25 @@ export interface PersonRef {
 
 const PAGE = 1_000;
 
-/** Quem comentou, da pessoa mais engajada para a menos (a ordem de comments_list). */
-function commenters(store: Store, jobId: string, exclude: string | null): string[] {
+/** Os ids de uma lista paginada, inteira. */
+function all(page: (offset: number) => { id: string }[]): string[] {
   const ids: string[] = [];
   for (let offset = 0; ; offset += PAGE) {
-    const rows = store.jobCommenters(jobId, { offset, limit: PAGE, exclude });
+    const rows = page(offset);
     ids.push(...rows.map((r) => r.id));
     if (rows.length < PAGE) return ids;
   }
 }
 
+/** Quem comentou (e, com weights, quem curtiu), da pessoa mais engajada para a menos (a ordem de comments_list). */
+const commenters = (store: Store, jobId: string, exclude: string | null, weights: AudienceWeights | null): string[] =>
+  all((offset) => store.jobCommenters(jobId, { offset, limit: PAGE, exclude, weights }));
+
 /** Tipo de job → os ids das pessoas do resultado dele (users.id), sem repetição. */
-export const JOB_SOURCES: Readonly<Record<string, (store: Store, job: JobRecord) => string[]>> = {
-  [COMMENTS]: (store, job) => commenters(store, job.id, null),
-  [AUDIENCE]: (store, job) => commenters(store, job.id, audienceReadOf(job.cursor)?.userId ?? null),
+export const JOB_SOURCES: Readonly<Record<string, (store: Store, job: JobRecord, weights: AudienceWeights) => string[]>> = {
+  [COMMENTS]: (store, job) => commenters(store, job.id, null, null),
+  [AUDIENCE]: (store, job, weights) => commenters(store, job.id, audienceReadOf(job.cursor)?.userId ?? null, audienceWithLikes(job.params) ? weights : null),
+  [LIKERS]: (store, job) => all((offset) => store.jobLikers(job.id, { offset, limit: PAGE })),
   [SIMILAR]: (store, job) => [...new Set(store.jobSuggestions(job.id).map((s) => s.dstId))],
 };
 
@@ -44,14 +50,14 @@ function distinct(people: readonly PersonRef[]): PersonRef[] {
   return people.filter((p) => p.id === null || (!seen.has(p.id) && seen.add(p.id)));
 }
 
-export function resolvePeople(store: Store, source: PeopleSource): { origin: PeopleOrigin; people: PersonRef[] } | { error: RpcResponse } {
+export function resolvePeople(store: Store, source: PeopleSource, weights: AudienceWeights = AUDIENCE_WEIGHTS): { origin: PeopleOrigin; people: PersonRef[] } | { error: RpcResponse } {
   if ('jobId' in source) {
     const job = store.getJob(source.jobId);
     if (!job) return { error: rpcErr(ErrorCode.NOT_FOUND, 'Job não encontrado.') };
     if (!Object.hasOwn(JOB_SOURCES, job.type)) {
       return { error: rpcErr(ErrorCode.BAD_REQUEST, 'O job é do tipo ' + job.type + ', que não é uma lista de pessoas. Valem: ' + Object.keys(JOB_SOURCES).join(', ') + '.') };
     }
-    return { origin: { kind: 'job', id: job.id, jobType: job.type, jobStatus: job.status }, people: JOB_SOURCES[job.type]!(store, job).map(byId(store)) };
+    return { origin: { kind: 'job', id: job.id, jobType: job.type, jobStatus: job.status }, people: JOB_SOURCES[job.type]!(store, job, weights).map(byId(store)) };
   }
   if ('listId' in source) {
     if (!store.getPeopleList(source.listId)) return { error: rpcErr(ErrorCode.NOT_FOUND, 'Lista não encontrada.') };

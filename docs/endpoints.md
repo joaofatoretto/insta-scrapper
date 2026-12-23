@@ -69,7 +69,7 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | Respostas (carga do zero) | botão "Ver 1 resposta" ou "Visualizar todas as N respostas…" em `/p/<shortcode>/` | `PolarisPostChildCommentsQuery` | 29378384245117695 (2026-12-23) | `parseCommentReplies` |
 | Comentários (modal da grade) | abrir o post; botão "Carregar mais comentários" | `GET /api/v1/media/<media_id>/comments/` | n/a | `parseComments` |
 | Respostas (modal da grade) | botão "Ver respostas (N)" | `GET /api/v1/media/<media_id>/comments/<comment_id>/child_comments/` | n/a | `parseChildComments` |
-| Curtidas | link "N curtidas" no post | `PolarisPostLikedByListDialogQuery` | 28992206833783970 | `parseLikers` |
+| Curtidas | a contagem ao lado do coração, ou "outras pessoas" (contagem oculta), em `/p/<shortcode>/`; link "N curtidas" no modal | `PolarisPostLikedByListDialogQuery` | 28992206833783970 | `parseLikers` |
 | Seguidores | link "N seguidores" no perfil | `GET /api/v1/friendships/<user_id>/followers/` | n/a | `parseFriendships` |
 | Seguindo | link "N seguindo" no perfil | `GET /api/v1/friendships/<user_id>/following/` | n/a | `parseFriendships` |
 | Estado de seguir de uma página de usuários | automático a cada página de seguidores/seguindo | `POST /api/v1/friendships/show_many/` | n/a | sem parser |
@@ -202,7 +202,7 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 | tipo | `media_type` (inteiro), `product_type` (string) | mapeamento dos valores não registrado; `product_type` distingue reel (clips) de post comum |
 | data | `taken_at` | inteiro |
 | legenda | `caption.text` | `caption` pode ser `null`; `caption.pk`, `caption.created_at` |
-| curtidas | `like_count` | inteiro; `like_and_view_counts_disabled` (boolean) e `hidden_likes_string_variant` indicam contagem oculta |
+| curtidas | `like_count` | inteiro; `like_and_view_counts_disabled` (boolean) e `hidden_likes_string_variant` indicam contagem oculta (com o primeiro `true`, o `like_count` é 3, de enfeite: ver [Curtidas](#curtidas)) |
 | comentários | `comment_count` | inteiro; `comments_disabled` costuma vir `null` |
 | autor | `user.{pk,id,username,full_name,is_verified,is_private,profile_pic_url}` | em perfil: `owner_id.{id,pk}`; em shortcode também `owner` |
 | co-autores | `coauthor_producers[].{pk,id,username,full_name,is_verified}` | |
@@ -277,12 +277,13 @@ Uma "mídia" (post, reel, carrossel) tem quase sempre a mesma forma em todas as 
 - **Logado/deslogado:** só logado observado.
 
 ## Curtidas
-- **Tela e ação:** no post, link **"N curtidas"** (`href` termina em `/liked_by/`); clicar abre um **diálogo sem mudar a URL**.
-- **Requisição:** `PolarisPostLikedByListDialogQuery` (doc 28992206833783970); variáveis não registradas.
-- **Raiz:** `data.fetch__XDTMediaDict`: `id` (a mídia) e `likers_connection`.
-- **Itens:** `likers_connection.edges[].node`: `pk`, `id`, `username`, `full_name`, `is_verified`, `profile_pic_url`, `hd_profile_pic_url_info.url`, `friendship_status{...}` (depende de quem está logado), `is_unpublished`; `edges[].latest_reel_media`. `likers_connection.fb_like_count` vem `null`.
-- **Paginação: não há.** Não existe `page_info` nem cursor e **rolar o diálogo não dispara nova chamada**.
-- **Limite observado:** **97 contas numa só resposta** para um post com cerca de 180 mil curtidas. A lista fica cortada; não há como obter todas. Parser e job devem registrar `truncated: true` em vez de supor lista completa.
+- **Tela e ação (página `/p/<sc>/` carregada do zero, vista ao vivo em 2026-12-23, sessão 4.2):** clicar na **contagem ao lado do coração** ou, quando o criador esconde a contagem, no link **"outras pessoas"** (`href` `/p/<sc>/liked_by/`): os dois abrem um **diálogo "Curtidas" sem mudar a URL**. No modal da grade (sessão 1.3), o link "N curtidas" (mesmo `href`). Quais elementos: [dom-map.md](dom-map.md).
+- **Requisição:** `PolarisPostLikedByListDialogQuery` (POST `/api/graphql`, doc 28992206833783970, o mesmo de 2026-12-18); variáveis `media_id` e `show_story_rings`: **nenhum cursor nem tamanho de página**. Reaberto no mesmo documento, não foi visto se pede de novo.
+- **Raiz:** `data.fetch__XDTMediaDict`: `id` (`<pk>_<dono>`: **a resposta diz de qual post é a lista**) e `likers_connection`.
+- **Itens:** `likers_connection.edges[].node`: `pk`, `id`, `username`, `full_name`, `is_verified`, `profile_pic_url`, `hd_profile_pic_url_info.url`, `friendship_status{...}` (depende de quem está logado), `is_unpublished`; `edges[].latest_reel_media`. Sem `is_private` nem seguidores. `likers_connection.fb_like_count` vem `null`. O dono do post aparece se curtiu o próprio post.
+- **Paginação: não há.** Não existe `page_info` nem cursor, o diálogo já vem com todas as linhas e **rolar até o fim não dispara nova chamada** (conferido em 2 posts).
+- **Limite observado: até 100 contas.** 97 num post de ~180 mil curtidas, 100 num de 202, 99 num de 115. Abaixo disso a lista costuma vir inteira (69 de 69, 62 de 62, 27 de 27), mas nem sempre: 97 de 102 e 93 de 95, sem motivo na resposta. O job registra `truncated` em vez de supor lista completa.
+- **Contagem oculta:** `like_and_view_counts_disabled` `true` na mídia, e o `like_count` vem **3**, um número de enfeite (nunca é a contagem). A lista ainda abre: 89 contas num post assim, sem nada que diga o total.
 - **Logado/deslogado:** só logado observado.
 
 ## Seguidores
@@ -443,7 +444,7 @@ Desde a 1.6 o content script lê esses blocos e põe no **buffer da captura** um
 
 | Dado | Limite | Como aparece |
 |---|---|---|
-| Curtidas | ~100 por post (97 numa só resposta, post com ~180 mil curtidas) | sem `page_info`; rolar o diálogo não pede mais; lista cortada |
+| Curtidas | até 100 por post, numa só resposta (97 num post com ~180 mil curtidas, 100 num de 202) | sem `page_info`; rolar o diálogo não pede mais; lista cortada |
 | Seguidores de quem você **não** segue | lista cortada em 45 | `should_limit_list_of_followers: true`, `has_more: false`, sem `next_max_id` |
 | Seguindo | 12 por página; paginável | `has_more: true`, `next_max_id` → `max_id`; 6 páginas lidas |
 | Comentários | 15 por página; paginável | botão "Carregar mais comentários"; `next_min_id` → `min_id` |

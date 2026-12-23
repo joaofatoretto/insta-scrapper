@@ -5,7 +5,7 @@ import {
   type PostSpec, type UserSpec, FRIENDSHIP_FULL, USER_BASE, readComment, readGraphqlComment, readPost, readUser, readUserItem,
 } from './entities';
 import type {
-  ChildCommentPage, Comment, CommentReplies, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, TopSearchHashtag, TopSearchUser, User,
+  ChildCommentPage, Comment, CommentReplies, CommentsMedia, FriendshipPage, HashtagHeader, Likers, Page, Post, TopSearch, TopSearchHashtag, TopSearchUser, User,
 } from './models';
 import { parseApproxCount } from './approx';
 
@@ -207,18 +207,19 @@ export function parseSuggestedUsers(json: unknown): ParseResult<Page<User>> {
 
 /**
  * PolarisPostLikedByListDialogQuery → data.fetch__XDTMediaDict.likers_connection.edges[].node.
- * Lista cortada (cerca de 100 contas) e sem page_info: nextCursor e hasMore null (o Instagram não diz se há mais).
+ * Lista cortada (até 100 contas) e sem page_info: nextCursor e hasMore null (o Instagram não diz se há mais). mediaId: o post da lista.
  */
-export function parseLikers(json: unknown): ParseResult<Page<User>> {
+export function parseLikers(json: unknown): ParseResult<Likers> {
   return safe((r) => {
     const { node, path } = gqlRoot(r, json, 'fetch__XDTMediaDict');
+    const mediaId = r.id(node, 'id', path, 'req');
     const conn = r.obj(node, 'likers_connection', path, 'req');
     const cp = join(path, 'likers_connection');
     const edges = r.arr(conn, 'edges', cp, 'req');
     if (edges === null) return null;
     const items = mapItems(edges, join(cp, 'edges'), (e, p) =>
       readUser(r, r.obj(r.item(e, p), 'node', p, 'req'), join(p, 'node'), LIKER_USER));
-    return { items, nextCursor: null, hasMore: null };
+    return { mediaId, items, nextCursor: null, hasMore: null };
   });
 }
 

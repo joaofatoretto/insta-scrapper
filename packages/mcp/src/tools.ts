@@ -56,6 +56,12 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.SUGGESTIONS_UNAVAILABLE]:
     'O perfil abriu, mas a lista de contas sugeridas não chegou a tempo: chame similar_accounts de novo (este resultado nunca vale como cache). ' +
     'Se a extensão acabou de ser atualizada, recarregue antes a aba do Instagram (F5).',
+  [ErrorCode.NO_LIKES]:
+    'O post não mostra um controle reconhecido que abra a lista de quem curtiu, e nada foi clicado: o criador a esconde, ou a interface do Instagram ' +
+    'mudou (docs/dom-map.md, Post).',
+  [ErrorCode.LIKE_CHANGED]:
+    'Depois do clique que abre a lista, o coração do post mudou de estado: a conta pode ter curtido (ou descurtido) o post sem querer. Não repita: avise o ' +
+    'usuário para conferir o post na aba do Instagram. Nenhuma outra lista de curtidas é aberta até ele reiniciar o daemon.',
   [ErrorCode.POST_UNAVAILABLE]:
     'O post abriu sem os dados e sem o aviso de página indisponível (post só para seguidores, restrição de idade, a página demorou ' +
     'ou outro motivo): tente de novo mais tarde (get_post lê outra vez) ou confira na aba do Instagram.',

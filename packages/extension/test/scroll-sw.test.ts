@@ -2,10 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { LOCAL_HARD_CAPS } from '@insta/shared';
 import { handleRequest } from '../src/logic';
-import { CONTENT_STATUS, REPLIES_GO, SCROLL_GO } from '../src/messages';
+import { CONTENT_STATUS, LIKES_GO, REPLIES_GO, SCROLL_GO } from '../src/messages';
 import { LocalGuard } from '../src/local-guard';
 import type { GuardStorage } from '../src/local-guard';
-import { SCROLL_REPLY_MARGIN_MS, onScrollTarget, parseRepliesAnswer, parseScrollAnswer, repliesTab, scrollTab } from '../src/scroll';
+import { SCROLL_REPLY_MARGIN_MS, likesTab, onScrollTarget, parseRepliesAnswer, parseScrollAnswer, repliesTab, scrollTab } from '../src/scroll';
 import type { BrowserApi, TabInfo } from '../src/tabs';
 
 const IG = 'https://www.instagram.com';
@@ -14,7 +14,7 @@ const PAGE_A = 'a'.repeat(32);
 interface Behavior {
   /** Resposta do content script a SCROLL_GO (padrão: rolou os passos pedidos, 850 px cada). */
   answer?: (m: { steps: number; budgetMs: number }) => unknown;
-  /** Resposta do content script a REPLIES_GO (padrão: clicou). */
+  /** Resposta do content script a REPLIES_GO e a LIKES_GO (padrão: clicou). */
   replies?: () => unknown;
   /** O content script some na hora de rolar. */
   dropOnScroll?: boolean;
@@ -51,7 +51,7 @@ class FakeTab implements BrowserApi {
       if (this.b.answer) return this.b.answer(m);
       return { pageId: PAGE_A, moved: 850 * m.steps, atBottom: false, visible: (this.b.visibility ?? 'visible') === 'visible', steps: m.steps };
     }
-    if (m.type === REPLIES_GO) {
+    if (m.type === REPLIES_GO || m.type === LIKES_GO) {
       if (this.b.delayMs) await new Promise((r) => setTimeout(r, this.b.delayMs));
       if (this.b.urlAfter) this.tab.url = this.b.urlAfter;
       if (this.b.replies) return this.b.replies();
@@ -307,13 +307,17 @@ describe('scroll na lista de comentários de um post (sessão 4.1)', () => {
     expect(onScrollTarget(undefined, 'post_comments')).toBe(false);
   });
 
-  it('só o alvo post_comments manda comments: true ao content script', async () => {
+  it('só os alvos do post aberto mandam list ao content script', async () => {
     const b = onPost();
     expect(await scrollTab(b, { target: 'post_comments', steps: 2 })).toMatchObject({ ok: true, result: { steps: 2 } });
-    expect(scrolls(b)).toEqual([{ type: SCROLL_GO, steps: 2, budgetMs: expect.any(Number), comments: true }]);
+    expect(scrolls(b)).toEqual([{ type: SCROLL_GO, steps: 2, budgetMs: expect.any(Number), list: 'comments' }]);
+    const likers = onPost();
+    await scrollTab(likers, { target: 'post_likers', steps: 3 });
+    expect(scrolls(likers)).toEqual([{ type: SCROLL_GO, steps: 3, budgetMs: expect.any(Number), list: 'likers' }]);
+    expect(onScrollTarget(IG + '/conta_exemplo/', 'post_likers')).toBe(false);
     const grid = new FakeTab();
     await scrollTab(grid, { target: 'profile_grid' });
-    expect(scrolls(grid)[0]).not.toHaveProperty('comments');
+    expect(scrolls(grid)[0]).not.toHaveProperty('list');
   });
 
   it('NO_LIST do content script vira WRONG_PAGE', async () => {
@@ -398,5 +402,41 @@ describe('replies_open no service worker (sessão 4.1)', () => {
     const b = onPost();
     expect(await repliesTab(b, params, { guard })).toMatchObject({ ok: false, error: { code: 'BLOCKED' } });
     expect(asked(b)).toEqual([]);
+  });
+});
+
+describe('likes_open no service worker (sessão 4.2)', () => {
+  const params = { shortcode: 'EXEMPLO01' };
+  const asked = (b: FakeTab) => b.sent.filter((m) => (m as { type: string }).type === LIKES_GO);
+  const call = (b: FakeTab, p: unknown, ctx: Parameters<typeof handleRequest>[2] = {}) =>
+    handleRequest({ type: 'request', id: 'r', method: 'likes_open', params: p as Record<string, unknown> }, b, ctx);
+
+  it('pede o clique com o prazo restante e conta um list_scroll, nunca um like; log sem ids', async () => {
+    const b = onPost();
+    const g = countingGuard();
+    expect(await call(b, params, { guard: g.guard })).toMatchObject({ ok: true, result: { pageId: PAGE_A, visible: true, ms: expect.any(Number) } });
+    expect(asked(b)).toEqual([{ type: LIKES_GO, ...params, budgetMs: expect.any(Number) }]);
+    expect(g.acquired).toEqual(['list_scroll']);
+    expect(b.logs).toEqual(['likes_open: lista aberta']);
+  });
+
+  it('noutro post ou noutra página, ou com parâmetros inválidos: nada é pedido ao content script', async () => {
+    for (const path of ['/p/EXEMPLO02/', '/conta_exemplo/', '/reel/EXEMPLO01/', '/p/EXEMPLO01/liked_by/']) {
+      const b = onPost();
+      b.tab.url = IG + path;
+      const g = countingGuard();
+      expect(await call(b, params, { guard: g.guard }), path).toMatchObject({ ok: false, error: { code: 'WRONG_PAGE' } });
+      expect([g.acquired, asked(b)]).toEqual([[], []]);
+    }
+    expect(await call(onPost(), { shortcode: 'a/b' })).toMatchObject({ ok: false, error: { code: 'BAD_REQUEST' } });
+  });
+
+  it('recusas do content script passam com o código delas; resposta fora do formato = INVALID_RESPONSE', async () => {
+    for (const code of ['NO_LIKES', 'LIKE_CHANGED', 'WRONG_PAGE', 'TIMEOUT', 'BUSY']) {
+      expect(await likesTab(onPost({ replies: () => ({ error: code }) }), params)).toMatchObject({ ok: false, error: { code } });
+    }
+    for (const bad of [null, {}, { error: 'BAD_REQUEST' }, { pageId: 'x', visible: true }]) {
+      expect(await likesTab(onPost({ replies: () => bad }), params), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'INVALID_RESPONSE' } });
+    }
   });
 });

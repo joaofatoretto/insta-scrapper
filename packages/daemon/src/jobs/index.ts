@@ -37,6 +37,8 @@ export {
   COMMENTS, COMMENTS_MAX_REOPENS, COMMENTS_NEXT_Q, REPLIES_MAX_PAGES, REPLIES_Q, commentsJob, commentsParamsSchema, commentsReadOf, defaultCommentScrolls,
 } from './comments';
 export type { CommentsParams } from './comments';
+export { LIKERS, LIKERS_MAX_REOPENS, LIKERS_Q, LIKERS_WAIT_MS, likersJob, likersParamsSchema, likersReadOf } from './likers';
+export type { LikersParams } from './likers';
 export { AUDIENCE, audienceJob, audienceParamsSchema, audienceReadOf } from './audience';
 export type { AudienceParams } from './audience';
 export { DOWNLOAD, createDownloadJob, downloadEntries, downloadParamsSchema } from './download';
@@ -47,6 +49,7 @@ export type { DownloadJobOptions, DownloadParams } from './download';
 import { JobRegistry } from './registry';
 import { audienceJob } from './audience';
 import { commentsJob } from './comments';
+import { likersJob } from './likers';
 import { mediaProbeJob } from './media-probe';
 import { postJob } from './post';
 import { postsJob } from './posts';
@@ -60,12 +63,12 @@ import type { DownloadJobOptions } from './download';
 
 /**
  * Registro com os tipos de job embutidos: profile (get_profile), posts (list_posts), post (get_post), search (ig_search), similar
- * (similar_accounts), tagged (get_tagged), comments (get_comments), audience (engaged_audience), os de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
+ * (similar_accounts), tagged (get_tagged), comments (get_comments), audience (engaged_audience), likers (get_likers), os de diagnóstico profile_probe e media_probe e, com opts.download (a pasta da biblioteca; o daemon sempre passa), download
  * (download_media, sessão 3.1).
  */
 export function builtinJobRegistry(opts: { download?: DownloadJobOptions } = {}): JobRegistry {
   const r = new JobRegistry().register(profileJob).register(postsJob).register(postJob).register(searchJob).register(similarJob).register(taggedJob)
-    .register(commentsJob).register(audienceJob)
+    .register(commentsJob).register(audienceJob).register(likersJob)
     .register(profileProbeJob).register(mediaProbeJob);
   if (opts.download) r.register(createDownloadJob(opts.download));
   return r;

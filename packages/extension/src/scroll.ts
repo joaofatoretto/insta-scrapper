@@ -2,12 +2,12 @@
 // segurança, uma rolagem por vez por aba, conta um list_scroll na guarda local e pede ao content script os passos de roda
 // com o prazo restante. Nunca loga a URL: só passos e pixels.
 import {
-  ErrorCode, PAGE_ID_PATTERN, REPLIES_DEFAULT_TIMEOUT_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_STEPS, detectBlockInUrl, pageRouteOf,
-  repliesOpenParamsSchema, scrollParamsSchema,
+  ErrorCode, PAGE_ID_PATTERN, LIKES_DEFAULT_TIMEOUT_MS, REPLIES_DEFAULT_TIMEOUT_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_STEPS, detectBlockInUrl, pageRouteOf,
+  likesOpenParamsSchema, repliesOpenParamsSchema, scrollParamsSchema,
 } from '@insta/shared';
-import type { BlockCode, BlockSource, RepliesOpenResult, ScrollResult, ScrollTarget } from '@insta/shared';
+import type { BlockCode, BlockSource, LikesOpenResult, RepliesOpenResult, ScrollResult, ScrollTarget } from '@insta/shared';
 import type { LocalGuard } from './local-guard';
-import { REPLIES_GO, SCROLL_GO } from './messages';
+import { LIKES_GO, REPLIES_GO, SCROLL_GO } from './messages';
 import { openPostOf } from './selectors';
 import { IG_STATUS_BUDGET_MS, frontmost, selectIgTab, withTimeout } from './tabs';
 import type { BrowserApi } from './tabs';
@@ -56,13 +56,14 @@ export function parseScrollAnswer(raw: unknown): PageAnswer | null {
 /**
  * A aba está na lista que o alvo rola: profile_grid = a grade do perfil (/<handle>/, sem aba depois do handle);
  * profile_reels = a aba Reels (/<handle>/reels/); search_results = a página de resultados por palavra ou hashtag
- * (/explore/search/keyword/, com qualquer query); profile_tagged = a aba de marcados (/<handle>/tagged/); post_comments = um post
- * aberto (/p/<shortcode>/). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
+ * (/explore/search/keyword/, com qualquer query); profile_tagged = a aba de marcados (/<handle>/tagged/); post_comments e post_likers =
+ * um post aberto (/p/<shortcode>/). Outra página (um post aberto, outra aba do perfil, outra rota) = false.
  */
 export function onScrollTarget(url: string | undefined, target: ScrollTarget): boolean {
   if (url === undefined) return false;
+  const onPost = target === 'post_comments' || target === 'post_likers';
   const route = pageRouteOf(url);
-  if (route !== (target === 'search_results' ? 'search' : target === 'post_comments' ? 'post' : 'profile')) return false;
+  if (route !== (target === 'search_results' ? 'search' : onPost ? 'post' : 'profile')) return false;
   let segs: string[];
   try {
     segs = new URL(url).pathname.split('/').filter((s) => s !== '').map((s) => s.toLowerCase());
@@ -70,7 +71,7 @@ export function onScrollTarget(url: string | undefined, target: ScrollTarget): b
     return false;
   }
   if (target === 'search_results') return segs.length === 3 && segs[1] === 'search' && segs[2] === 'keyword';
-  if (target === 'post_comments') return segs.length === 2 && segs[0] === 'p';
+  if (onPost) return segs.length === 2 && segs[0] === 'p';
   if (target === 'profile_grid') return segs.length === 1;
   return segs.length === 2 && segs[1] === (target === 'profile_tagged' ? 'tagged' : 'reels');
 }
@@ -163,15 +164,15 @@ async function listGesture<A extends { visible: boolean }>(
 /** scroll { target, steps?, timeoutMs? } -> { pageId, moved, atBottom, visible, steps, ms }. */
 export async function scrollTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<ScrollOutcome> {
   const p = scrollParamsSchema.safeParse(params ?? {});
-  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results, profile_tagged ou post_comments, steps 1 a 3).');
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (target profile_grid, profile_reels, search_results, profile_tagged, post_comments ou post_likers, steps 1 a 3).');
   const { target, steps } = p.data;
   const r = await listGesture(api, {
     timeoutMs: p.data.timeoutMs ?? SCROLL_DEFAULT_TIMEOUT_MS,
     onPage: (url) => onScrollTarget(url, target),
     wrongPage: 'A aba do Instagram não está na lista pedida (' + target + '); nada foi rolado.',
     timeout: 'A rolagem não coube no prazo.',
-    message: (budgetMs) => ({ type: SCROLL_GO, steps: steps ?? 1, budgetMs, ...(target === 'post_comments' ? { comments: true } : {}) }),
-    refusals: { NO_LIST: { code: ErrorCode.WRONG_PAGE, message: 'O post aberto não mostra uma lista de comentários; nada foi rolado.' } },
+    message: (budgetMs) => ({ type: SCROLL_GO, steps: steps ?? 1, budgetMs, ...(target === 'post_comments' ? { list: 'comments' } : target === 'post_likers' ? { list: 'likers' } : {}) }),
+    refusals: { NO_LIST: { code: ErrorCode.WRONG_PAGE, message: 'O post aberto não mostra a lista pedida (' + target + '); nada foi rolado.' } },
     parse: parseScrollAnswer,
   }, opts);
   if (!r.ok) return r;
@@ -213,5 +214,34 @@ export async function repliesTab(api: BrowserApi, params: unknown, opts: ScrollT
   }, opts);
   if (!r.ok) return r;
   api.log?.('replies_open: respostas abertas');
+  return { ok: true, result: { pageId: r.answer.pageId, visible: r.visible, ms: r.ms } };
+}
+
+export type LikesOutcome = { ok: true; result: LikesOpenResult } | ScrollFailure;
+
+/**
+ * likes_open { shortcode, timeoutMs? } -> { pageId, visible, ms } (sessão 4.2): abre a lista de quem curtiu o post aberto na aba. Conta um
+ * list_scroll, como uma rolagem.
+ */
+export async function likesTab(api: BrowserApi, params: unknown, opts: ScrollTabOptions = {}): Promise<LikesOutcome> {
+  const p = likesOpenParamsSchema.safeParse(params ?? {});
+  if (!p.success) return fail(ErrorCode.BAD_REQUEST, 'Parâmetros inválidos (shortcode do post).');
+  const { shortcode } = p.data;
+  const wrongPage = 'A aba do Instagram não está no post pedido; nada foi clicado.';
+  const r = await listGesture(api, {
+    timeoutMs: p.data.timeoutMs ?? LIKES_DEFAULT_TIMEOUT_MS,
+    onPage: (url) => url !== undefined && onScrollTarget(url, 'post_comments') && openPostOf(new URL(url).pathname) === shortcode,
+    wrongPage,
+    timeout: 'Abrir a lista de curtidas não coube no prazo.',
+    message: (budgetMs) => ({ type: LIKES_GO, shortcode, budgetMs }),
+    refusals: {
+      WRONG_PAGE: { code: ErrorCode.WRONG_PAGE, message: wrongPage },
+      NO_LIKES: { code: ErrorCode.NO_LIKES, message: 'O post não mostra um controle reconhecido que abra a lista de curtidas; nada foi clicado.' },
+      LIKE_CHANGED: { code: ErrorCode.LIKE_CHANGED, message: 'O coração do post mudou de estado depois do clique: confira o post na aba. Nada mais foi clicado.' },
+    },
+    parse: parseRepliesAnswer,
+  }, opts);
+  if (!r.ok) return r;
+  api.log?.('likes_open: lista aberta');
   return { ok: true, result: { pageId: r.answer.pageId, visible: r.visible, ms: r.ms } };
 }

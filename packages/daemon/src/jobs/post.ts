@@ -99,8 +99,8 @@ const START: Cursor = {
  */
 const COMMENTS_MEDIA_ID = /^(?:POLARIS_)?([0-9]{1,32})(?:_[0-9]{1,32})?$/;
 
-/** A mídia de comments_media.id (ou do caminho do REST) é este post? Compara pelo pk. */
-function sameMedia(mediaId: string | null, post: Pick<Post, 'id' | 'pk'>): boolean {
+/** A mídia de comments_media.id (ou do caminho do REST, ou da lista de curtidas) é este post? Compara pelo pk. */
+export function sameMedia(mediaId: string | null, post: Pick<Post, 'id' | 'pk'>): boolean {
   if (mediaId === null) return false;
   const m = COMMENTS_MEDIA_ID.exec(mediaId);
   const pk = post.pk ?? (post.id !== null ? post.id.split('_')[0]! : null);

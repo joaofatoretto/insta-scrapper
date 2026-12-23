@@ -257,7 +257,11 @@ describe('parsers do Instagram: cada fixture dá o valor esperado e zero avisos'
     const v = parseLikers(fx('likers')).value!;
     expect(v.items.map((u) => u.username)).toEqual(['conta_exemplo_pessoa1', 'conta_exemplo_pessoa2', 'conta_exemplo_pessoa3']);
     expect(v.items[0]).toMatchObject({ id: '2000000001', fullName: 'Pessoa Exemplo 1', isPrivate: null, friendship: { following: false } });
-    expect(v).toMatchObject({ nextCursor: null, hasMore: null });
+    expect(v).toMatchObject({ mediaId: '3000000000000000001_1000000001', nextCursor: null, hasMore: null });
+    // Sem o id da mídia a lista ainda sai, com aviso: quem a usa confere o post e a recusa.
+    const l = fx('likers');
+    delete l.data.fetch__XDTMediaDict.id;
+    expect(parseLikers(l)).toMatchObject({ value: { mediaId: null }, warnings: [{ path: 'data.fetch__XDTMediaDict.id', got: 'missing' }] });
   });
 
   it('parseFriendships: seguidores cortados (limited) e seguindo com next_max_id', () => {
@@ -413,7 +417,7 @@ describe('parsers do Instagram: formato mudado vira null e aviso, nunca exceçã
     expect(parseComments(c).warnings).toEqual([]);
     const l = fx('likers');
     l.data.fetch__XDTMediaDict.likers_connection.edges = [];
-    expect(parseLikers(l)).toEqual({ value: { items: [], nextCursor: null, hasMore: null }, warnings: [] });
+    expect(parseLikers(l)).toEqual({ value: { mediaId: '3000000000000000001_1000000001', items: [], nextCursor: null, hasMore: null }, warnings: [] });
   });
 
   it('página final sem cursor: nextCursor null, hasMore false e zero avisos', () => {

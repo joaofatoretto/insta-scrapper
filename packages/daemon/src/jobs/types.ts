@@ -133,7 +133,7 @@ export interface ProfileLookup {
 
 /** Métodos do /rpc que um job pode chamar. Fora daqui (breaker_reset, reload_extension...) é recusado. */
 export const JOB_RPC_METHODS: readonly string[] = [
-  'navigate', 'scroll', 'replies_open', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
+  'navigate', 'scroll', 'replies_open', 'likes_open', 'search_type', 'net_wait', 'net_responses', 'ig_status', 'limits', 'ping',
   // Chamada direta (sessão 2.6): o método do daemon pergunta direct_status sozinho antes de pedir a licença.
   'direct_call',
   // Da caixa à página de resultados (sessão 2.7): o job 'search' de hashtag e palavra.

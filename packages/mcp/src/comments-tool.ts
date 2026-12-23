@@ -1,4 +1,5 @@
-// Tools get_comments e engaged_audience (sessão 4.1): os comentários de um post e quem comentou nos últimos posts de uma conta. O
+// Tools get_comments e engaged_audience (sessão 4.1; curtidas, 4.2): os comentários de um post e quem comentou (e, se pedido, curtiu) nos
+// últimos posts de uma conta. O
 // fluxo do job é o de similar_accounts e get_tagged (discover-tools.ts): um pedido igual em andamento é acompanhado, um terminado há
 // pouco responde do banco, e o resto começa um job e espera até wait_s. Textos, usernames e nomes são de terceiros: cortados e com
 // o aviso de não confiável.
@@ -56,7 +57,8 @@ function personOut(p: Commenter): Row {
   if (p.isVerified === true) o.isVerified = true;
   if (p.isPrivate !== null) o.isPrivate = p.isPrivate;
   if (p.followers !== null) o.followers = p.followers;
-  Object.assign(o, { posts: p.posts, comments: p.comments, likes: p.likes, lastAt: day(p.lastAt) });
+  // postsLiked e score só com as curtidas lidas: score = os pesos x (posts em que comentou, posts que curtiu).
+  Object.assign(o, { ...(p.score !== null ? { score: p.score, postsLiked: p.postsLiked } : {}), posts: p.posts, comments: p.comments, likes: p.likes, lastAt: day(p.lastAt) });
   return { o, cut: t.cut() };
 }
 
@@ -154,9 +156,10 @@ export function getCommentsHandler(client: DaemonClient, args: GetCommentsArgs):
 export interface EngagedAudienceArgs extends CommonArgs {
   posts?: number | undefined;
   per_post?: number | undefined;
+  likes?: boolean | undefined;
 }
 
-/** engaged_audience: quem comentou nos últimos posts de uma conta, com a frequência de cada pessoa. */
+/** engaged_audience: quem comentou (e, com likes, curtiu) nos últimos posts de uma conta, com a frequência de cada pessoa. */
 export function engagedAudienceHandler(client: DaemonClient, args: EngagedAudienceArgs): Promise<CallToolResult> {
   return guard(async () => {
     const c = checkCommon(args, MAX_OFFSET);
@@ -165,8 +168,10 @@ export function engagedAudienceHandler(client: DaemonClient, args: EngagedAudien
     if (!isInt(posts, 1, AUDIENCE_MAX_POSTS)) return badRequest('posts precisa ser um inteiro de 1 a ' + AUDIENCE_MAX_POSTS + ' (padrão ' + AUDIENCE_DEFAULT_POSTS + ').');
     const perPost = args.per_post ?? AUDIENCE_DEFAULT_PER_POST;
     if (!isInt(perPost, 1, AUDIENCE_MAX_PER_POST)) return badRequest('per_post precisa ser um inteiro de 1 a ' + AUDIENCE_MAX_PER_POST + ' (padrão ' + AUDIENCE_DEFAULT_PER_POST + ').');
+    if (args.likes !== undefined && typeof args.likes !== 'boolean') return badRequest('likes é true ou false.');
+    const likes = args.likes === true;
     const r = await run<CommentsListResult>(client, {
-      type: 'audience', params: { handle: c.handle, posts, perPost }, refresh: c.refresh, offset: c.offset, jobId: c.jobId, waitMs: c.waitMs,
+      type: 'audience', params: { handle: c.handle, posts, perPost, ...(likes ? { likes } : {}) }, refresh: c.refresh, offset: c.offset, jobId: c.jobId, waitMs: c.waitMs,
       cacheMs: AUDIENCE_CACHE_MAX_AGE_MS, visible: true, list: listing(client, 'commenters', c.offset), parse,
     });
     if ('error' in r) return r.error;
@@ -187,11 +192,33 @@ export function engagedAudienceHandler(client: DaemonClient, args: EngagedAudien
       hints.push('Em ' + short.length + ' post(s) a lista acabou antes do total mostrado (collected mais repliesShown menor que shown, em readPosts): o Instagram não entregou o resto (ocultos, filtrados ou apagados).');
     }
     if (totals.commenters > 0) hints.push('Só comentários de primeiro nível: as respostas não são abertas (get_comments com replies: true abre as de um post).');
+    const { weights } = r.list;
+    if (weights !== null) {
+      hints.push('A ordem é a de score = ' + weights.comment + ' x posts (em que a pessoa comentou) + ' + weights.like + ' x postsLiked (que curtiu); likes são as curtidas nos comentários dela.');
+      const cut = num(summary, 'likesCut') ?? 0;
+      const hidden = num(summary, 'likesHidden') ?? 0;
+      const missed = num(summary, 'likesFailed') ?? 0;
+      const noList = num(summary, 'likesNoList') ?? 0;
+      if (cut > 0) hints.push('Em ' + cut + ' post(s) o Instagram entregou menos pessoas do que as curtidas mostradas (corta a lista em ~100): quem não aparece pode ter curtido.');
+      if (hidden > 0) hints.push('Em ' + hidden + ' post(s) o criador esconde a contagem de curtidas (likes.shown null, em readPosts): não há total.');
+      if (noList > 0) hints.push('Em ' + noList + ' post(s) não há um controle reconhecido que abra a lista de curtidas (NO_LIKES, em readPosts): nada foi clicado neles.');
+      if (missed > 0) hints.push('Em ' + missed + ' post(s) a lista de curtidas não chegou (likes.stop, em readPosts): este resultado não vale como cache.');
+    }
     const head = {
       handle: c.handle,
-      counts: { people: totals.commenters, comments: totals.comments, byCreator: totals.byCreator, posts: r.list.posts.length },
+      likesRead: weights !== null,
+      ...(weights !== null ? { weights } : {}),
+      counts: {
+        people: r.list.total, comments: totals.comments, byCreator: totals.byCreator, posts: r.list.posts.length,
+        ...(weights !== null ? { commenters: totals.commenters, likers: totals.likers } : {}),
+      },
       // Por post: o total que o Instagram mostra (com as respostas), os lidos e por que parou.
-      readPosts: r.list.posts.map((p) => ({ shortcode: p.shortcode, shown: p.shown, collected: p.collected, repliesShown: p.repliesShown, stop: p.stop, ...(p.code !== null ? { code: p.code } : {}) })),
+      readPosts: r.list.posts.map((p) => ({
+        shortcode: p.shortcode, shown: p.shown, collected: p.collected, repliesShown: p.repliesShown, stop: p.stop, ...(p.code !== null ? { code: p.code } : {}),
+        ...(p.likes !== null
+          ? { likes: { shown: p.likes.shown, collected: p.likes.collected, stop: p.likes.stop, ...(p.likes.hidden ? { hiddenByCreator: true } : {}), ...(p.likes.code !== null ? { code: p.likes.code } : {}) } }
+          : {}),
+      })),
     };
     return answer(r, head, 'people', r.list.commenters.map(personOut), c.offset, COMMENTS_UNTRUSTED_NOTICE, hints, ranking(r, hints));
   });

@@ -150,6 +150,13 @@ export const AUDIENCE_MAX_POSTS = 30;
 export const AUDIENCE_MAX_PER_POST = 500;
 
 /**
+ * Tetos do job 'likers' (get_likers, sessão 4.2). O Instagram entrega a lista numa página só, de até 100 contas (visto ao vivo em
+ * 2026-12-23): LIKERS_MAX_LIMIT tem folga para ele mudar. LIKERS_MAX_SCROLLS: rolagens por lista, até o fim dela, para ver se vem mais.
+ */
+export const LIKERS_MAX_LIMIT = 200;
+export const LIKERS_MAX_SCROLLS = 10;
+
+/**
  * Enriquecimento (enrich_users, sessão 4.5): perfis de pessoas de uma lista, um page_view cada. ENRICH_PER_DAY é um teto próprio nas
  * últimas 24 h, DENTRO do orçamento page_view (que continua valendo): 5% dele, porque abrir centenas de perfis de desconhecidos em
  * seguida não é o que uma pessoa faz ao ver conteúdo. Por usuário: config.json, governor.enrichPerDay (nunca acima do perDay de

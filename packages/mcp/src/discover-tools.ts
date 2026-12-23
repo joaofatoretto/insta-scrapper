@@ -42,9 +42,9 @@ const ACTIVE_STATUSES = ['queued', 'running', 'waiting', 'paused'] as const;
 const TRANSIENT_STOPS: readonly unknown[] = ['budget', 'stalled'];
 const TRANSIENT_CODES: readonly unknown[] = [ErrorCode.PROFILE_UNAVAILABLE, ErrorCode.POST_UNAVAILABLE, ErrorCode.SUGGESTIONS_UNAVAILABLE];
 
-/** failed (job audience): posts que não abriram ou pararam de carregar: outra leitura pode trazê-los. */
+/** failed (job audience): posts que não abriram ou pararam de carregar, e likesFailed: listas de curtidas que não chegaram: outra leitura pode trazê-los. */
 export function cacheableDiscovery(summary: Record<string, unknown> | null | undefined): boolean {
-  return summary !== null && summary !== undefined && !((num(summary, 'failed') ?? 0) > 0) && !TRANSIENT_STOPS.includes(summary['stop']) && !TRANSIENT_CODES.includes(summary['code']);
+  return summary !== null && summary !== undefined && !((num(summary, 'failed') ?? 0) > 0) && !((num(summary, 'likesFailed') ?? 0) > 0) && !TRANSIENT_STOPS.includes(summary['stop']) && !TRANSIENT_CODES.includes(summary['code']);
 }
 
 /** Os mesmos params, chave por chave (o que o daemon gravou; um a mais, como maxScrolls pelo /rpc, é outro pedido). */
@@ -59,7 +59,7 @@ export interface Listed {
   ageMs: number | null;
 }
 interface Plan<L extends Listed> {
-  type: 'similar' | 'tagged' | 'comments' | 'audience';
+  type: 'similar' | 'tagged' | 'comments' | 'audience' | 'likers';
   params: Record<string, unknown>;
   refresh: boolean;
   offset: number;
@@ -103,7 +103,7 @@ export async function run<L extends Listed>(client: DaemonClient, p: Plan<L>): P
   if (job === null) {
     // Sem job_id, a próxima página é a do mesmo job que responderia a primeira; senão a de um que parou antes (budget) e chega até ela.
     const cached = p.refresh ? undefined
-      : same.find((j) => cacheableDiscovery(j.summary)) ?? (p.offset > 0 ? same.find((j) => (num(j.summary, 'collected') ?? 0) > p.offset) : undefined);
+      : same.find((j) => cacheableDiscovery(j.summary)) ?? (p.offset > 0 ? same.find((j) => (num(j.summary, 'collected') ?? 0) + (num(j.summary, 'likesCollected') ?? 0) > p.offset) : undefined);
     if (cached) {
       const got = await listed(cached.id);
       if ('error' in got) return got;
@@ -178,7 +178,7 @@ export function commonHints(r: Ran<Listed>, tool: string, page: 'perfil' | 'post
 
 /** provisional: a ordem da lista ainda muda (ranking de um job em andamento): sem nextOffset. O corpo comum: a lista cabe no teto de caracteres, com truncated (textos cortados e a próxima página) e as dicas. */
 export function answer(
-  r: Ran<Listed & { total: number }>, head: Record<string, unknown>, key: 'accounts' | 'posts' | 'comments' | 'commenters' | 'people', items: { o: Record<string, unknown>; cut: number }[],
+  r: Ran<Listed & { total: number }>, head: Record<string, unknown>, key: 'accounts' | 'posts' | 'comments' | 'commenters' | 'people' | 'likers', items: { o: Record<string, unknown>; cut: number }[],
   offset: number, notice: string, hints: string[], opts: { provisional?: boolean } = {},
 ): CallToolResult {
   const { total } = r.list;

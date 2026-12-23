@@ -5,7 +5,8 @@
 // passos de roda (sem clique, tecla ou seletor) e, desde a sessão 2.4, digita um texto na caixa de busca (clique na caixa,
 // foco e uma tecla por vez; nunca Enter nem clique num resultado) e, desde a sessão 2.7, da caixa com o texto vai à página
 // de resultados com um gesto (clique na sugestão dos resultados do texto exato ou Enter na caixa; search-open-page.ts) e, desde a
-// sessão 4.1, rola a lista de comentários de um post e abre as respostas de um comentário (replies-page.ts).
+// sessão 4.1, rola a lista de comentários de um post e abre as respostas de um comentário (replies-page.ts) e, desde a 4.2, abre
+// a lista de quem curtiu o post (likes-page.ts).
 // Nenhuma outra ação na página.
 // Sessão 1.6: uma vez por carga, põe no buffer o JSON embutido no HTML (kind 'embedded') e lê a conta ativa a cada
 // CONTENT_STATUS (cookie ds_user_id, link Perfil e o último data.viewer desta página). Id e handle nunca vão para log.
@@ -18,10 +19,11 @@ import { DirectClient, answerDirect } from './content-direct';
 import { answerNet } from './content-net';
 import { navigationEntryUrl, startEmbeddedRead } from './embedded-page';
 import { createBlockWatch, startPageWatch } from './block-watch';
-import { CONTENT_STATUS, HELLO, NAV_GO, REPLIES_GO, SCROLL_GO, SEARCH_OPEN_GO, SEARCH_TYPE_GO } from './messages';
+import { CONTENT_STATUS, HELLO, LIKES_GO, NAV_GO, REPLIES_GO, SCROLL_GO, SEARCH_OPEN_GO, SEARCH_TYPE_GO } from './messages';
+import { createLikesOpener, domLikesPage, parseLikesRequest } from './likes-page';
 import { createNavigator, domNavigatePage, parseNavigateRequest } from './navigate-page';
 import { createRepliesOpener, domRepliesPage, parseRepliesRequest } from './replies-page';
-import { createScroller, domCommentsPage, domScrollPage, parseScrollRequest } from './scroll-page';
+import { createScroller, domCommentsPage, domLikersPage, domScrollPage, parseScrollRequest } from './scroll-page';
 import { createSearchOpener, domSearchOpenPage, parseSearchOpenRequest } from './search-open-page';
 import { createSearchTyper, domSearchPage, parseSearchTypeRequest } from './search-type-page';
 import { startContentChannel } from './net-channel';
@@ -76,9 +78,11 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
   // Uma navegação por vez nesta aba (a segunda responde BUSY sem agir).
   const navigate = createNavigator(domNavigatePage(window));
   // Uma rolagem por vez nesta aba (a segunda responde BUSY sem rolar).
-  const scroll = createScroller(domScrollPage(window), () => domCommentsPage(window));
+  const scroll = createScroller(domScrollPage(window), { comments: () => domCommentsPage(window), likers: () => domLikersPage(window) });
   // Abrir as respostas de um comentário (sessão 4.1): um pedido por vez nesta aba.
   const openReplies = createRepliesOpener(domRepliesPage(window));
+  // Abrir a lista de quem curtiu o post (sessão 4.2): um pedido por vez nesta aba.
+  const openLikes = createLikesOpener(domLikesPage(window));
   // Uma digitação na busca por vez nesta aba (a segunda responde BUSY sem agir).
   const searchType = createSearchTyper(domSearchPage(window));
   // Da caixa à página de resultados (sessão 2.7): um pedido por vez nesta aba (o segundo responde BUSY sem agir).
@@ -122,6 +126,18 @@ if (shouldRegister(globalThis as unknown as Record<string, unknown>, chrome.runt
         return false;
       }
       void openReplies(req).then(
+        (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
+        () => sendResponse({ error: 'INTERNAL' }),
+      );
+      return true;
+    }
+    if (type === LIKES_GO) {
+      const req = parseLikesRequest(message);
+      if (!req) {
+        sendResponse({ error: 'BAD_REQUEST' });
+        return false;
+      }
+      void openLikes(req).then(
         (out) => sendResponse('error' in out ? out : { ...out, pageId: buffer.pageId }),
         () => sendResponse({ error: 'INTERNAL' }),
       );

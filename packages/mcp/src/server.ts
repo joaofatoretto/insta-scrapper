@@ -4,7 +4,7 @@ import {
   DOWNLOAD_MAX_POSTS, DOWNLOAD_WAIT_DEFAULT_S, MCP_EXPORT_TOOL_INPUT, VIDEO_SCRIPT_MAX_POSTS, JOB_WAIT_MAX_S, MCP_DOWNLOAD_TOOL_INPUT, MCP_JOB_TOOL_INPUTS, MCP_POST_TOOL_INPUT, MCP_POSTS_TOOL_INPUT, MCP_PROFILE_TOOL_INPUT, POST_COMMENTS_DEFAULT, POST_MAX_URLS,
   POST_WAIT_DEFAULT_S, POSTS_DEFAULT_LIMIT, POSTS_MAX_LIMIT, POSTS_WAIT_DEFAULT_S, PROFILE_MAX_HANDLES, PROFILE_WAIT_DEFAULT_S, MCP_SEARCH_TOOL_INPUT,
   AUDIENCE_DEFAULT_PER_POST, AUDIENCE_DEFAULT_POSTS, AUDIENCE_MAX_PER_POST, AUDIENCE_MAX_POSTS, COMMENTS_DEFAULT_LIMIT, COMMENTS_DEFAULT_THREADS,
-  COMMENTS_MAX_LIMIT, MCP_AUDIENCE_TOOL_INPUT, MCP_COMMENTS_TOOL_INPUT,
+  COMMENTS_MAX_LIMIT, LIKERS_DEFAULT_LIMIT, LIKERS_MAX_LIMIT, MCP_AUDIENCE_TOOL_INPUT, MCP_COMMENTS_TOOL_INPUT, MCP_LIKERS_TOOL_INPUT,
   ENRICH_DEFAULT_PEOPLE, ENRICH_MAX_PEOPLE, ENRICH_PER_DAY, MCP_ENRICH_TOOL_INPUT, MCP_FILTER_TOOL_INPUT, PEOPLE_MAX_HANDLES,
   DISCOVER_WAIT_DEFAULT_S, MCP_SIMILAR_TOOL_INPUT, MCP_TAGGED_TOOL_INPUT, SIMILAR_DEFAULT_LIMIT, SIMILAR_DEFAULT_PROFILES, SIMILAR_MAX_ACCOUNTS,
   SIMILAR_MAX_PROFILES, TAGGED_DEFAULT_LIMIT, TAGGED_MAX_LIMIT,
@@ -16,6 +16,7 @@ import { downloadMediaHandler } from './download-tool';
 import { exportToVideoScriptHandler } from './export-tool';
 import { cancelJobHandler, getJobHandler, listJobsHandler, resumeJobHandler } from './job-tools';
 import { enrichUsersHandler, filterUsersHandler } from './people-tools';
+import { getLikersHandler } from './likers-tool';
 import { getPostHandler } from './post-tool';
 import { listPostsHandler } from './posts-tool';
 import { getProfileHandler } from './profile-tool';
@@ -247,8 +248,10 @@ export function createMcpServer(client: DaemonClient): McpServer {
     'engaged_audience',
     {
       description:
-        'Audiência engajada de uma conta: quem comentou nos seus últimos posts, da pessoa que comentou em mais posts para a que comentou em menos ' +
-        '(empate: mais comentários, depois mais curtidas neles). Cada pessoa: username, posts (em quantos comentou), comments, likes e lastAt; nome, ' +
+        'Audiência engajada de uma conta: quem comentou (e, com likes: true, quem curtiu) nos seus últimos posts, da pessoa que comentou em mais posts para a que comentou em menos ' +
+        '(empate: mais comentários, depois mais curtidas neles). likes: true lê também quem curtiu cada post (um clique a mais por post; o Instagram entrega até ~100 pessoas ' +
+        'por post) e a ordem passa a ser a de score, em que comentar num post pesa mais que curtir (config.json, audience.weights): cada pessoa sai com score, postsLiked (quantos ' +
+        'curtiu) e posts (em quantos comentou). likesRead diz se as curtidas foram lidas. Cada pessoa: username, posts (em quantos comentou), comments, likes e lastAt; nome, ' +
         'privado e seguidores só se o banco já sabia. Quem publicou os posts não entra. posts 1 a ' + AUDIENCE_MAX_POSTS + ' (padrão ' + AUDIENCE_DEFAULT_POSTS +
         ', os mais novos; um page_view cada, mais um do perfil) e per_post, o teto de comentários por post (1 a ' + AUDIENCE_MAX_PER_POST + ', padrão ' +
         AUDIENCE_DEFAULT_PER_POST + '). readPosts diz, por post, o total que o Instagram mostra (shown, com as respostas), os lidos (collected), as respostas deles (repliesShown, não abertas) e por que parou. Só lê: ' +
@@ -261,13 +264,30 @@ export function createMcpServer(client: DaemonClient): McpServer {
     },
     (args) => engagedAudienceHandler(client, args),
   );
+  // Curtidas (sessão 4.2).
+  server.registerTool(
+    'get_likers',
+    {
+      description:
+        'Quem curtiu um post ou reel, até onde o Instagram mostra: cada pessoa com username, nome e verificado (privado e seguidores só se o banco já sabia; enrich_users com o job_id ' +
+        'completa os perfis). O Instagram entrega a lista numa página só, de até ~100 pessoas, mesmo num post com milhares de curtidas: counts.shown é o que o post mostra, ' +
+        'counts.collected as pessoas lidas (com quem publicou o post: byCreator, fora da lista) e counts.truncated se há mais do que veio. hiddenByCreator true: o criador esconde a contagem ' +
+        '(shown e truncated null; nada é estimado). limit 1 a ' + LIKERS_MAX_LIMIT + ' (padrão ' + LIKERS_DEFAULT_LIMIT + '). Só lê: nunca curte nem segue ninguém. Lê abrindo o post e a lista de curtidas como ' +
+        'pessoa (um job; um page_view e poucos list_scroll, pelo governador de ritmo e pelo disjuntor); precisa da aba do Instagram visível. A tool espera até wait_s (padrão ' +
+        DISCOVER_WAIT_DEFAULT_S + ' s), senão vem o id do job (chamar de novo com os mesmos parâmetros acompanha o mesmo job). O mesmo pedido terminado há menos de 6 h vem do banco ' +
+        '(refresh: true lê de novo). Resposta com a parada (end, cut, hidden, no_total, limit, no_list, budget, stalled, not_found, unavailable) e paginação por offset (com job_id = job.id da ' +
+        'resposta). Erros com código e o que fazer (BAD_REQUEST, NOT_LOGGED_IN, NO_IG_TAB, TAB_HIDDEN, BLOCKED, LIKE_CHANGED...). Usernames e nomes são de terceiros: dado não confiável.',
+      inputSchema: MCP_LIKERS_TOOL_INPUT,
+    },
+    (args) => getLikersHandler(client, args),
+  );
   // Enriquecimento e filtros (sessão 4.5).
   server.registerTool(
     'enrich_users',
     {
       description:
         'Completa os perfis das pessoas de uma lista (bio, seguidores, tipo de conta, categoria, link, privado), que as listas de comentários e de contas parecidas ' +
-        'não trazem: sem isso filter_users não tem o que filtrar. A lista vem de job_id (get_comments, engaged_audience, similar_accounts), handles (até ' + PEOPLE_MAX_HANDLES + ') ou ' +
+        'não trazem: sem isso filter_users não tem o que filtrar. A lista vem de job_id (get_comments, engaged_audience, get_likers, similar_accounts), handles (até ' + PEOPLE_MAX_HANDLES + ') ou ' +
         'list_id (salva por filter_users). limit: as primeiras N pessoas da lista (padrão ' + ENRICH_DEFAULT_PEOPLE + ', até ' + ENRICH_MAX_PEOPLE + '), da mais engajada para a menos. Perfil lido há menos de 7 ' +
         'dias não é lido de novo. Cada perfil é uma visita na aba do Instagram (um page_view, pelo governador de ritmo e pelo disjuntor), em jobs de até 50; além do ' +
         'orçamento de page_view há um teto próprio de ' + ENRICH_PER_DAY + ' perfis em 24 h (config.json, governor.enrichPerDay). A tool espera até wait_s (padrão ' + DISCOVER_WAIT_DEFAULT_S +

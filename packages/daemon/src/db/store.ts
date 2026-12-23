@@ -171,7 +171,23 @@ export interface CommenterRow {
   comments: number;
   likes: number;
   last_at: number | null;
+  /** Sessão 4.2: quantos posts do job curtiu e a nota da ordem; null = sem weights (o job não leu as curtidas). */
+  posts_liked: number | null;
+  score: number | null;
 }
+
+/** Uma pessoa que curtiu um post de um job (sessão 4.2). */
+export interface LikerRow {
+  id: string;
+  username: string | null;
+  full_name: string | null;
+  is_verified: number | null;
+  is_private: number | null;
+  follower_count: number | null;
+}
+
+/** SQL: a pessoa (src_id) de um job_items 'liked:<pessoa>:<post>'. */
+const LIKER_ID = "substr(i.ref_id, 7, instr(substr(i.ref_id, 7), ':') - 1)";
 
 /** SQL: o comentário c é de quem publicou o post p (o dono ou um coautor). */
 const BY_CREATOR = `(c.user_id IS NOT NULL AND (c.user_id IS p.owner_id
@@ -814,18 +830,55 @@ export class Store {
   /**
    * As pessoas distintas que comentaram no resultado de um job (sem quem publicou cada post, nem exclude: a conta do job
    * 'audience'), da mais engajada para a menos: mais posts, mais comentários, mais curtidas neles, a mais antiga no resultado.
+   * weights (sessão 4.2, só quando o job leu as curtidas): entra também quem só curtiu, e a ordem é a da nota (weights.comment x posts em
+   * que comentou + weights.like x posts que curtiu), com os desempates de sempre.
    */
-  jobCommenters(jobId: string, opts: { offset?: number; limit: number; exclude?: string | null }): CommenterRow[] {
-    const n = Math.max(1, Math.min(1_000, Math.floor(opts.limit)));
-    return this.#all<CommenterRow>(
-      `SELECT c.user_id AS id, u.username AS username, u.full_name AS full_name, u.is_verified AS is_verified, u.is_private AS is_private,
-         u.follower_count AS follower_count, COUNT(DISTINCT c.post_id) AS posts, COUNT(*) AS comments, SUM(MAX(COALESCE(c.like_count, 0), 0)) AS likes,
+  jobCommenters(jobId: string, opts: { offset?: number; limit: number; exclude?: string | null; weights?: { comment: number; like: number } | null }): CommenterRow[] {
+    const page = ' LIMIT ' + Math.max(1, Math.min(1_000, Math.floor(opts.limit))) + ' OFFSET ' + Math.max(0, Math.floor(opts.offset ?? 0));
+    const exclude = opts.exclude ?? null;
+    const commented = `SELECT c.user_id AS id, COUNT(DISTINCT c.post_id) AS posts, COUNT(*) AS comments, SUM(MAX(COALESCE(c.like_count, 0), 0)) AS likes,
          MAX(c.created_at) AS last_at, MIN(j.seq) AS first_seq
-       FROM job_comments j JOIN comments c ON c.id = j.comment_id JOIN posts p ON p.id = c.post_id JOIN users u ON u.id = c.user_id
-       WHERE j.job_id = ? AND c.user_id IS NOT ? AND NOT ${BY_CREATOR}
-       GROUP BY c.user_id ORDER BY posts DESC, comments DESC, likes DESC, first_seq LIMIT ` + n + ' OFFSET ' + Math.max(0, Math.floor(opts.offset ?? 0)),
-      jobId, opts.exclude ?? null,
+       FROM job_comments j JOIN comments c ON c.id = j.comment_id JOIN posts p ON p.id = c.post_id
+       WHERE j.job_id = ? AND c.user_id IS NOT NULL AND c.user_id IS NOT ? AND NOT ${BY_CREATOR} GROUP BY c.user_id`;
+    const who = 'u.id AS id, u.username AS username, u.full_name AS full_name, u.is_verified AS is_verified, u.is_private AS is_private, u.follower_count AS follower_count';
+    if (!opts.weights) {
+      return this.#all<CommenterRow>(
+        `SELECT ${who}, m.posts AS posts, m.comments AS comments, m.likes AS likes, m.last_at AS last_at, NULL AS posts_liked, NULL AS score
+         FROM (${commented}) m JOIN users u ON u.id = m.id ORDER BY m.posts DESC, m.comments DESC, m.likes DESC, m.first_seq` + page,
+        jobId, exclude,
+      );
+    }
+    return this.#all<CommenterRow>(
+      `WITH m AS (${commented}),
+         k AS (SELECT ${LIKER_ID} AS id, COUNT(DISTINCT i.ref_id) AS n, MIN(i.seq) AS first_seq FROM job_items i
+           WHERE i.job_id = ? AND i.kind = 'edge' AND i.ref_id LIKE 'liked:%' GROUP BY 1)
+       SELECT ${who}, COALESCE(m.posts, 0) AS posts, COALESCE(m.comments, 0) AS comments, COALESCE(m.likes, 0) AS likes, m.last_at AS last_at,
+         COALESCE(k.n, 0) AS posts_liked, ROUND(? * COALESCE(m.posts, 0) + ? * COALESCE(k.n, 0), 3) AS score
+       FROM (SELECT id FROM m UNION SELECT id FROM k WHERE id IS NOT ?) x JOIN users u ON u.id = x.id LEFT JOIN m ON m.id = x.id LEFT JOIN k ON k.id = x.id
+       ORDER BY score DESC, posts DESC, comments DESC, likes DESC, m.first_seq IS NULL, m.first_seq, k.first_seq` + page,
+      jobId, exclude, jobId, opts.weights.comment, opts.weights.like, exclude,
     );
+  }
+
+  /** As pessoas que curtiram os posts de um job (arestas 'liked' do resultado, sem quem publicou), na ordem lida (sessão 4.2). */
+  jobLikers(jobId: string, opts: { offset?: number; limit: number }): LikerRow[] {
+    return this.#all<LikerRow>(
+      `SELECT u.id AS id, u.username AS username, u.full_name AS full_name, u.is_verified AS is_verified, u.is_private AS is_private, u.follower_count AS follower_count
+       FROM (SELECT ${LIKER_ID} AS id, MIN(i.seq) AS seq FROM job_items i WHERE i.job_id = ? AND i.kind = 'edge' AND i.ref_id LIKE 'liked:%' GROUP BY 1) k
+       JOIN users u ON u.id = k.id ORDER BY k.seq LIMIT ` + Math.max(1, Math.min(1_000, Math.floor(opts.limit))) + ' OFFSET ' + Math.max(0, Math.floor(opts.offset ?? 0)),
+      jobId,
+    );
+  }
+
+  /** Pessoas distintas de jobLikers e, delas, as que não comentaram (as que jobCommenters com weights soma), sem exclude. */
+  jobLikerTotals(jobId: string, exclude: string | null = null): { likers: number; onlyLiked: number } {
+    const r = this.#get<{ likers: number; only_liked: number | null }>(
+      `SELECT COUNT(*) AS likers, SUM(NOT EXISTS (SELECT 1 FROM job_comments j JOIN comments c ON c.id = j.comment_id JOIN posts p ON p.id = c.post_id
+           WHERE j.job_id = ? AND c.user_id = k.id AND NOT ${BY_CREATOR})) AS only_liked
+       FROM (SELECT DISTINCT ${LIKER_ID} AS id FROM job_items i WHERE i.job_id = ? AND i.kind = 'edge' AND i.ref_id LIKE 'liked:%') k WHERE k.id IS NOT ?`,
+      jobId, jobId, exclude,
+    );
+    return { likers: r?.likers ?? 0, onlyLiked: r?.only_liked ?? 0 };
   }
 
   /** Totais do resultado: primeiro nível, respostas, escritos por quem publicou, e pessoas distintas (as de jobCommenters). */

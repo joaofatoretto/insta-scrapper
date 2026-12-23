@@ -11,6 +11,7 @@ export { OWNER_HANDLE, OWNER_ID };
 export const COMMENTS_FIRST = 'PolarisPostCommentsContainerQuery';
 export const COMMENTS_NEXT = 'PolarisPostCommentsPaginationQuery';
 export const REPLIES = 'PolarisPostChildCommentsQuery';
+export const LIKERS_LIST = 'PolarisPostLikedByListDialogQuery';
 
 /** Post inventado n: id, shortcode e caminho. */
 export const pid = (n: number, owner = OWNER_ID): string => postPk(n) + '_' + owner;
@@ -56,7 +57,22 @@ export interface FakePost {
   gone?: 'notice' | 'silent';
   /** A mídia vem, a 1ª página de comentários não. */
   noFirstPage?: boolean;
+  /** As curtidas (sessão 4.2); ausente = 5 mostradas e nenhuma lista. */
+  likes?: FakeLikes;
 }
+
+export interface FakeLikes {
+  /** like_count; com hidden, o número de enfeite do Instagram. */
+  shown: number;
+  /** like_and_view_counts_disabled. */
+  hidden?: boolean;
+  /** Quem a lista traz (uma página só); ausente = o post não tem o controle (NO_LIKES). */
+  people?: FakeComment['user'][];
+  /** O clique não traz a resposta. */
+  silent?: boolean;
+}
+/** Pessoas inventadas a..b, com o handle delas. */
+export const people = (a: number, b: number): FakeComment['user'][] => range(a, b).map((n) => ({ id: uid(n), username: handleOf(n) }));
 
 const userNode = (u: FakeComment['user']) => ({
   fbid_v2: '9' + u.id.slice(1), id: u.id, is_unpublished: false, is_verified: false, pk: u.id, profile_pic_url: 'https://cdn.example/' + u.id + '.jpg', username: u.username,
@@ -94,6 +110,16 @@ export function repliesBody(commentId: string, items: readonly FakeComment[], ha
   });
 }
 
+/** A lista de quem curtiu o post pk: uma página, sem cursor. */
+export function likersBody(mediaId: string, users: readonly FakeComment['user'][]): string {
+  const j = JSON.parse(fixtureText('likers'));
+  const media = j.data.fetch__XDTMediaDict;
+  const tpl = media.likers_connection.edges[0];
+  media.id = mediaId;
+  media.likers_connection.edges = users.map((u) => ({ ...tpl, node: { ...tpl.node, id: u.id, pk: u.id, username: u.username, full_name: 'Pessoa Exemplo' } }));
+  return JSON.stringify(j);
+}
+
 const shownOf = (p: FakePost): number | null =>
   p.shown !== undefined ? p.shown : p.pages.flat().reduce((s, c) => s + 1 + c.replies, 0);
 
@@ -103,6 +129,7 @@ function postBody(p: FakePost): string {
   const owner = p.owner ?? OWNER;
   Object.assign(item, {
     id: pid(p.n, owner.id), pk: postPk(p.n), code: code(p.n), comment_count: shownOf(p), comments_disabled: p.disabled ?? null,
+    like_count: p.likes?.shown ?? 5, like_and_view_counts_disabled: p.likes?.hidden ?? false,
     user: { ...item.user, id: owner.id, pk: owner.id, username: owner.username },
     coauthor_producers: (p.coauthors ?? []).map((u) => ({ ...item.user, id: u.id, pk: u.id, username: u.username })),
   });
@@ -114,11 +141,15 @@ export interface GridPost {
   /** comment_count na grade. */
   comments?: number;
   pinned?: boolean;
+  /** like_count na grade. */
+  likes?: number;
+  /** like_and_view_counts_disabled. */
+  hidden?: boolean;
 }
 /** Uma página da grade de conta_exemplo. */
 export function gridBody(items: readonly GridPost[], hasNext: boolean): string {
   const j = JSON.parse(timelineBody(items.map((x) => ({ n: x.n, ...(x.pinned ? { pinned: true } : {}) })), hasNext));
-  j.data.xdt_api__v1__feed__user_timeline_graphql_connection.edges.forEach((e: any, i: number) => Object.assign(e.node, { code: code(items[i]!.n), comment_count: items[i]!.comments ?? 10 }));
+  j.data.xdt_api__v1__feed__user_timeline_graphql_connection.edges.forEach((e: any, i: number) => Object.assign(e.node, { code: code(items[i]!.n), comment_count: items[i]!.comments ?? 10, ...(items[i]!.likes !== undefined ? { like_count: items[i]!.likes } : {}), like_and_view_counts_disabled: items[i]!.hidden ?? false }));
   return JSON.stringify(j);
 }
 
@@ -146,6 +177,9 @@ export class FakeCommentsTab {
   /** Chamados antes de cada gesto, com o número dele. */
   beforeScroll: ((n: number) => void) | null = null;
   beforeReplies: ((n: number) => void) | null = null;
+  beforeLikes: ((n: number) => void) | null = null;
+  /** Rolagens do diálogo de curtidas até o fim dele. */
+  dialogScrolls = 2;
   /** Chamado depois de cada navegação (a página já carregou). */
   afterNavigate: ((n: number) => void) | null = null;
   /** O clique nas respostas não traz a resposta. */
@@ -245,9 +279,28 @@ export class FakeCommentsTab {
     }
   }
 
+  #likes(params: any, n: number): Answer {
+    this.beforeLikes?.(n);
+    const p = this.#open();
+    if (p === null || code(p.n) !== params.shortcode) return { ok: false, code: 'WRONG_PAGE', message: 'página errada' };
+    if (p.likes?.people === undefined) return { ok: false, code: 'NO_LIKES', message: 'sem controle' };
+    const result = { pageId: this.pageId, visible: !this.hidden, ms: 5 };
+    if (this.hidden || p.likes.silent) return { ok: true, result };
+    this.#served.set('dialog', 0);
+    this.arrive(LIKERS_LIST, likersBody(pid(p.n, (p.owner ?? OWNER).id), p.likes.people));
+    return { ok: true, result };
+  }
+
   #scroll(params: any, n: number): Answer {
     this.beforeScroll?.(n);
     const p = this.#open();
+    if (params.target === 'post_likers') {
+      const done = this.#served.get('dialog');
+      if (p === null || done === undefined) return { ok: false, code: 'WRONG_PAGE', message: 'sem diálogo' };
+      this.#served.set('dialog', done + 1);
+      const atBottom = done + 1 >= this.dialogScrolls;
+      return { ok: true, result: { pageId: this.pageId, moved: this.hidden ? 0 : 2_400, atBottom, visible: !this.hidden, steps: params.steps ?? 1, ms: 5 } };
+    }
     const onGrid = this.#segments().length === 1;
     if (params.target === 'post_comments' ? p === null : params.target !== 'profile_grid' || !onGrid) return { ok: false, code: 'WRONG_PAGE', message: 'página errada' };
     const base = { pageId: this.pageId, atBottom: false, steps: params.steps ?? 1, ms: 5 };
@@ -311,6 +364,7 @@ export class FakeCommentsTab {
     }
     if (method === 'scroll') return this.#scroll(params, n);
     if (method === 'replies_open') return this.#replies(params, n);
+    if (method === 'likes_open') return this.#likes(params, n);
     return { ok: false, code: 'UNKNOWN_METHOD', message: 'x' };
   }
 
@@ -330,7 +384,7 @@ export class FakeCommentsTab {
   /** Para connectFakeExtension (daemon de teste). */
   handlers(): Record<string, (p: unknown) => unknown> {
     const h: Record<string, (p: unknown) => unknown> = { ig_status: () => ({ ...fakeTabStatus(), ...this.#status() }) };
-    for (const m of ['net_responses', 'navigate', 'net_wait', 'scroll', 'replies_open']) {
+    for (const m of ['net_responses', 'navigate', 'net_wait', 'scroll', 'replies_open', 'likes_open']) {
       h[m] = (p) => {
         const a = this.answer(m, p);
         if (!a.ok) throw new FakeExtensionError(a.code, a.message);

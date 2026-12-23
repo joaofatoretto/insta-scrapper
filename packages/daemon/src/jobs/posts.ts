@@ -401,7 +401,8 @@ export interface ListState {
  * O que uma rolagem deu: page = uma página da lista (já marcada como lida em s; o chamador a consome); reenter = abrir a
  * lista de novo (a página mudou, ou WRONG_PAGE pela 1ª vez); ceiling = o teto de rolagens do chamador; budget = recusa por
  * orçamento que termina (budgetEnd); stalled = a lista parou (3 rolagens vazias com a aba visível, ou WRONG_PAGE de novo logo
- * depois de abrir); none = nada neste passo (rolagem vazia, ou a página trocou durante a rolagem).
+ * depois de abrir); none = nada neste passo (rolagem vazia, ou a página trocou durante a rolagem); atBottom = a
+ * lista estava no fim.
  */
 export type ScrollOutcome =
   | { kind: 'page'; entry: NetEntry }
@@ -409,7 +410,7 @@ export type ScrollOutcome =
   | { kind: 'ceiling' }
   | { kind: 'budget'; err: JobInterrupt }
   | { kind: 'stalled' }
-  | { kind: 'none' };
+  | { kind: 'none'; atBottom: boolean };
 
 /**
  * Abre uma lista (navegação: um page_view pelo governador) e acha a 1ª página: do buffer da página (cache do Relay) ou a que
@@ -484,7 +485,7 @@ export async function scrollList(
   // Aba em segundo plano: a página não redesenha nem pede a próxima (visto ao vivo). Pausa na hora.
   if (!sr.data.visible && sr.data.moved <= 0) throw new JobInterrupt(ErrorCode.TAB_HIDDEN);
   // A página trocou durante a rolagem: o próximo passo abre a lista de novo.
-  if (sr.data.pageId !== scan.pageId) return { kind: 'none' };
+  if (sr.data.pageId !== scan.pageId) return { kind: 'none', atBottom: false };
   // Espera curta; a longa só na rolagem que, vazia, declararia a lista parada. Uma página que chega depois da espera curta
   // fica no buffer depois de s.afterSeq (que não anda numa rolagem vazia) e é lida por pending no próximo passo.
   const e = await waitFor(ctx, spec.next, { pageId: scan.pageId, afterSeq: scan.nextSeq }, scrollWaitMs(s.empty));
@@ -496,7 +497,7 @@ export async function scrollList(
     await checkVisible(ctx);
     return { kind: 'stalled' };
   }
-  return { kind: 'none' };
+  return { kind: 'none', atBottom: sr.data.atBottom };
 }
 
 /** Abre a aba do estágio (navegação) e lê a 1ª página: do buffer da página (cache do Relay) ou a que chegar. */

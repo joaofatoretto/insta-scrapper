@@ -25,6 +25,7 @@ import type { Db } from './db/index';
 import { JobQueue, builtinJobRegistry } from './jobs/index';
 import { registerJobMethods } from './jobs/methods';
 import { registerReadMethods } from './read-methods';
+import { loadAudienceWeights } from './people/audience-weights';
 import { loadCustomerProfile } from './people/customer-profile';
 import { registerPeopleMethods } from './people/methods';
 import type { DownloadJobOptions, JobType } from './jobs/index';
@@ -144,6 +145,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
   let boundPort = options.port;
 
   const governorConfig = options.governorConfig ?? loadGovernorConfig(options.configDir);
+  const audienceWeights = loadAudienceWeights(options.configDir);
   // O arquivo do dia segue a data local do horário ativo.
   const audit = new AuditLog({
     dataDir: options.dataDir,
@@ -225,6 +227,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
   });
   const ctx: MethodContext = {
     extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs,
+    likesHalt: { on: false }, audienceWeights,
     customerProfile: () => loadCustomerProfile(options.configDir),
     videoScript: {
       dir: videoScriptDir, library: libraryDir,

@@ -2,13 +2,13 @@
 // página, esperar uma consulta pelo friendly name, procurar no buffer (consulta em cache do Relay, JSON embutido da carga do
 // zero), normalizar perfil e posts com os parsers de packages/shared/src/ig e o que uma página sem dados quer dizer. Nenhum
 // clique de ação; o navigate passa pelo governador.
-import { ErrorCode, igStatusResultSchema, navigateResultSchema, netResponsesResultSchema, netWaitResultSchema } from '@insta/shared';
+import { ErrorCode, igStatusResultSchema, navigateResultSchema, netResponsesResultSchema, netWaitResultSchema, sameDestination } from '@insta/shared';
 import type { NetEntry } from '@insta/shared';
 import { parseNetEntry } from '@insta/shared/ig';
 import type { Post, User } from '@insta/shared/ig';
-import { USER_ID_PATTERN } from '../db/store';
+import { POST_ID_PATTERN, USER_ID_PATTERN } from '../db/store';
 import { JobInterrupt } from './types';
-import type { StepContext } from './types';
+import type { JobItem, StepContext } from './types';
 
 /** Lotes de net_responses ao procurar no buffer da página (consulta em cache do Relay não refaz o pedido). */
 const MAX_SCAN_BATCHES = 20;
@@ -250,4 +250,44 @@ export async function findInPage<T>(ctx: StepContext, at: CaptureAt, match: (e: 
 /** O post do shortcode no buffer da página (embutido ou pela rede), esperando até MEDIA_WAIT_MS. */
 export function findPost(ctx: StepContext, at: CaptureAt, shortcode: string): Promise<FoundPost | null> {
   return findInPage(ctx, at, (e) => postInEntry(e, shortcode), MEDIA_WAIT_MS);
+}
+
+/** A página de um post, carregada do zero: a mídia, quem publicou e os itens a gravar (o dono, os coautores e o post, nessa ordem). */
+export interface OpenedPost {
+  post: Post;
+  id: string;
+  /** Dono e coautores: não são público do post. */
+  creators: string[];
+  items: JobItem[];
+  warnings: number;
+}
+
+export const postUrl = (shortcode: string): string => 'https://www.instagram.com/p/' + shortcode + '/';
+
+/**
+ * Carrega https://www.instagram.com/p/<shortcode>/ do zero (um page_view) e acha a mídia embutida. code = por que não abriu (NOT_FOUND ou
+ * POST_UNAVAILABLE). knownId: o post que este job já abriu; outro no lugar dele = não abriu.
+ */
+export async function loadPost(ctx: StepContext, shortcode: string, knownId: string | null): Promise<{ at: CaptureAt; opened: OpenedPost } | { at: CaptureAt; code: string }> {
+  const at = await navigateTo(ctx, postUrl(shortcode), { load: true });
+  const found = await findPost(ctx, at, shortcode);
+  const post = found?.post ?? null;
+  if (found === null || post === null || post.id === null || !POST_ID_PATTERN.test(post.id) || (knownId !== null && knownId !== post.id)) {
+    return { at, code: await missingCode(ctx, ErrorCode.POST_UNAVAILABLE) };
+  }
+  const people = [post.owner, ...post.coauthors].filter((u): u is User => u !== null && Boolean(u.id));
+  return {
+    at,
+    opened: {
+      post, id: post.id, creators: people.map((u) => u.id!).filter((id) => USER_ID_PATTERN.test(id)), warnings: found.warnings,
+      items: [...people.map((user): JobItem => ({ kind: 'user', user })), { kind: 'post', post }],
+    },
+  };
+}
+
+/** A aba está no post? Sem a URL (a extensão não a informou), supõe que sim: o gesto confere na página. */
+export async function onPost(ctx: StepContext, shortcode: string): Promise<boolean> {
+  const st = igStatusResultSchema.safeParse(await ctx.call('ig_status', {}));
+  if (!st.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
+  return st.data.url === null || sameDestination(st.data.url, postUrl(shortcode));
 }

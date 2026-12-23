@@ -4,13 +4,13 @@ import {
   ErrorCode, Method, NAVIGATE_DAEMON_MARGIN_MS, NAVIGATE_MAX_PACING_MS, breakerResetParamsSchema, detectBlockInResponse,
   detectBlockInUrl, isErrorCode, localGuardResetResultSchema, pageRouteOf, NAVIGATE_DEFAULT_TIMEOUT_MS, NET_WAIT_DAEMON_MARGIN_MS, navigateParamsSchema,
   navigateResultSchema, NET_WAIT_DEFAULT_TIMEOUT_MS, SCROLL_DAEMON_MARGIN_MS, SCROLL_DEFAULT_TIMEOUT_MS, SCROLL_MAX_PACING_MS,
-  scrollParamsSchema, scrollResultSchema, REPLIES_DEFAULT_TIMEOUT_MS, REPLIES_TARGET, repliesOpenParamsSchema, repliesOpenResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
+  scrollParamsSchema, scrollResultSchema, LIKES_DEFAULT_TIMEOUT_MS, LIKES_TARGET, likesOpenParamsSchema, likesOpenResultSchema, REPLIES_DEFAULT_TIMEOUT_MS, REPLIES_TARGET, repliesOpenParamsSchema, repliesOpenResultSchema, SEARCH_BOX_TARGET, SEARCH_TYPE_DAEMON_MARGIN_MS, SEARCH_TYPE_DEFAULT_TIMEOUT_MS,
   SEARCH_TYPE_MAX_PACING_MS, searchTypeParamsSchema, searchTypeResultSchema, SEARCH_OPEN_DAEMON_MARGIN_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
   SEARCH_OPEN_MAX_PACING_MS, SEARCH_RESULTS_TARGET, searchOpenParamsSchema, searchOpenResultSchema, PROTOCOL_VERSION, igTabStatusSchema, netResponsesParamsSchema,
   netResponsesResultSchema, netWaitParamsSchema, netWaitResultSchema, noParamsSchema, reloadExtensionResultSchema, rpcErr, rpcOk,
 } from '@insta/shared';
 import type {
-  BlockCode, DirectCallParams, DirectCallResult,
+  AudienceWeights, BlockCode, DirectCallParams, DirectCallResult,
   BreakerResetResult, BreakerStatusResult, CustomerProfile, IgStatusResult, LimitsResult, NetEntry, NetResponsesResult, NetWaitResult, PingResult, RpcResponse,
 } from '@insta/shared';
 import type { z } from 'zod';
@@ -45,6 +45,10 @@ export interface MethodContext {
   jobId?: string;
   /** Exportação para o video-script (sessão 3.2): a pasta dele (da config), a biblioteca e o conversor de imagens. */
   videoScript?: VideoScriptContext;
+  /** Um likes_open mudou o coração de um post (LIKE_CHANGED, sessão 4.2): nenhum outro sai até o daemon reiniciar. */
+  likesHalt: { on: boolean };
+  /** Pesos da audiência engajada com curtidas (sessão 4.2), do config.json. */
+  audienceWeights: AudienceWeights;
   /** Perfil de cliente da nota de aderência (sessão 4.5), lido do config.json a cada chamada; null = não configurado. Lança CustomerProfileError. */
   customerProfile?: () => CustomerProfile | null;
 }
@@ -247,21 +251,42 @@ const scroll: MethodHandler = async (params, ctx) => {
  * encaminha. O alvo registrado é só 'comment_replies': o post e o comentário nunca vão para log nem auditoria. Uma extensão
  * anterior à 4.1 responde UNKNOWN_METHOD.
  */
-const repliesOpen: MethodHandler = async (params, ctx) => {
+const repliesOpen: MethodHandler = (params, ctx) => {
   const p = parseParams(repliesOpenParamsSchema, params);
+  return p.ok
+    ? listClick(ctx, REPLIES_TARGET, Method.replies_open, { resultSchema: repliesOpenResultSchema, timeoutMs: p.data.timeoutMs ?? REPLIES_DEFAULT_TIMEOUT_MS }, p.data)
+    : p.error;
+};
+
+/**
+ * likes_open (sessão 4.2): abre a lista de quem curtiu o post aberto na aba; conta e encaminha como replies_open. O alvo registrado é só
+ * 'likes_list'. Não é uma curtida: nenhuma licença 'like' é pedida nem gasta. LIKE_CHANGED para este método em todos os jobs. Uma extensão anterior à 4.2 responde UNKNOWN_METHOD.
+ */
+const likesOpen: MethodHandler = async (params, ctx) => {
+  const p = parseParams(likesOpenParamsSchema, params);
   if (!p.ok) return p.error;
+  if (ctx.likesHalt.on) {
+    return rpcErr(ErrorCode.LIKE_CHANGED, 'Um likes_open anterior mudou o coração de um post: nenhum outro sai até o usuário conferir e reiniciar o daemon. Nada foi clicado.');
+  }
+  const timeoutMs = p.data.timeoutMs ?? LIKES_DEFAULT_TIMEOUT_MS;
+  const res = await listClick(ctx, LIKES_TARGET, Method.likes_open, { resultSchema: likesOpenResultSchema, timeoutMs }, p.data);
+  if (!res.ok && res.error.code === ErrorCode.LIKE_CHANGED) ctx.likesHalt.on = true;
+  return res;
+};
+
+/** Um clique que faz uma lista baixar mais: um list_scroll no governador e o pedido à extensão, com o prazo dela mais a folga. */
+async function listClick(ctx: MethodContext, target: string, method: string, opts: { resultSchema: typeof repliesOpenResultSchema; timeoutMs: number }, data: unknown): Promise<RpcResponse> {
   if (!ctx.extension.connected) return rpcErr(ErrorCode.EXTENSION_NOT_CONNECTED, 'A extensão não está conectada ao daemon.');
   const grant = await ctx.governor.acquire('list_scroll', {
-    target: REPLIES_TARGET,
+    target,
     maxWaitMs: SCROLL_MAX_PACING_MS,
     ...(ctx.signal ? { signal: ctx.signal } : {}),
     ...(ctx.jobId ? { jobId: ctx.jobId } : {}),
   });
   if (!grant.ok) return denialResponse(grant);
-  const timeoutMs = (p.data.timeoutMs ?? REPLIES_DEFAULT_TIMEOUT_MS) + SCROLL_DAEMON_MARGIN_MS;
   let res: RpcResponse | undefined;
   try {
-    res = await forwardToExtension(Method.replies_open, { resultSchema: repliesOpenResultSchema, timeoutMs })(p.data, ctx);
+    res = await forwardToExtension(method, { ...opts, timeoutMs: opts.timeoutMs + SCROLL_DAEMON_MARGIN_MS })(data, ctx);
     return res;
   } finally {
     ctx.governor.complete(grant, res ? outcomeOf(res) : ErrorCode.INTERNAL);
@@ -495,6 +520,7 @@ export function registerBuiltinMethods(registry: MethodRegistry): MethodRegistry
     .register(Method.scroll, scroll)
     // Respostas de um comentário (sessão 4.1): sem tool MCP; quem usa é o job de comentários.
     .register(Method.replies_open, repliesOpen)
+    .register(Method.likes_open, likesOpen)
     // Digitação na busca (sessão 2.4): sem tool MCP; quem usa é o job de busca.
     .register(Method.search_type, searchType)
     // Da caixa à página de resultados (sessão 2.7): sem tool MCP; quem usa é o job de busca.

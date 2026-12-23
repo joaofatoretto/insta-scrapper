@@ -6,7 +6,7 @@ import {
   searchTypeResultSchema, searchOpenParamsSchema, searchOpenResultSchema, SEARCH_OPEN_ARRIVE_MS, SEARCH_OPEN_DEFAULT_TIMEOUT_MS,
   SEARCH_OPEN_MAX_TIMEOUT_MS, SEARCH_RESULTS_TARGET, parseExtensionMessage, pingResultSchema, reloadExtensionResultSchema,
   rpcErr, rpcOk, rpcRequestSchema, rpcResponseSchema,
-  COMPACT, IG_COMMENT_ID_PATTERN, REPLIES_MAX_TIMEOUT_MS, commentsListParamsSchema, navigateParamsSchema, repliesOpenParamsSchema, repliesOpenResultSchema,
+  AUDIENCE_WEIGHTS, COMPACT, IG_COMMENT_ID_PATTERN, LIKES_MAX_TIMEOUT_MS, REPLIES_MAX_TIMEOUT_MS, audienceWeightsSchema, likesOpenParamsSchema, postLikesSchema, commentsListParamsSchema, navigateParamsSchema, repliesOpenParamsSchema, repliesOpenResultSchema,
 } from '../src/index';
 
 describe('constantes', () => {
@@ -137,7 +137,7 @@ describe('métodos', () => {
   });
   it('scroll: alvo é o tipo de lista (nunca URL), 1 a 3 passos, prazo até 30 s; resultado com pageId e números', () => {
     expect(Method.scroll).toBe('scroll');
-    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments']);
+    expect([...SCROLL_TARGETS]).toEqual(['profile_grid', 'profile_reels', 'search_results', 'profile_tagged', 'post_comments', 'post_likers']);
     expect(scrollParamsSchema.parse({ target: 'post_comments' })).toEqual({ target: 'post_comments' });
     expect(scrollParamsSchema.parse({ target: 'search_results' })).toEqual({ target: 'search_results' });
     expect(scrollParamsSchema.parse({ target: 'profile_grid' })).toEqual({ target: 'profile_grid' });
@@ -255,6 +255,20 @@ describe('métodos', () => {
     for (const bad of [{ ...out, pageId: 'x' }, { ...out, visible: 'sim' }, { ...out, ms: -1 }]) {
       expect(repliesOpenResultSchema.safeParse(bad).success).toBe(false);
     }
+  });
+  it('likes_open (sessão 4.2): só o shortcode do post e o prazo; likers_list e postLikesSchema; pesos com like abaixo de comment', () => {
+    expect(Method.likes_open).toBe('likes_open');
+    expect([isErrorCode('NO_LIKES'), isErrorCode('LIKE_CHANGED')]).toEqual([true, true]);
+    const ok = { shortcode: 'EXEMPLO01' };
+    expect(likesOpenParamsSchema.parse({ ...ok, timeoutMs: LIKES_MAX_TIMEOUT_MS })).toEqual({ ...ok, timeoutMs: LIKES_MAX_TIMEOUT_MS });
+    for (const bad of [{}, { shortcode: 'EXEMPLO01/c' }, { ...ok, timeoutMs: LIKES_MAX_TIMEOUT_MS + 1 }, { ...ok, commentId: '1' }]) {
+      expect(likesOpenParamsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+    const likes = { shown: null, hidden: true, collected: 3, byCreator: 0, truncated: null, stop: 'hidden', code: null };
+    expect(postLikesSchema.parse(likes)).toEqual(likes);
+    expect(audienceWeightsSchema.parse({})).toEqual(AUDIENCE_WEIGHTS);
+    expect(audienceWeightsSchema.parse({ like: 0.5 })).toEqual({ comment: 3, like: 0.5 });
+    for (const bad of [{ like: 3 }, { comment: 1 }, { like: 0 }, { like: -1 }, { comment: '3' }, { share: 1 }]) expect(audienceWeightsSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });
   it('navigate com load (sessão 4.1): só o literal true', () => {
     const url = 'https://www.instagram.com/p/EXEMPLO01/';

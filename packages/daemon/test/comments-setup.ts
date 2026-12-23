@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AuditLog, Breaker, JobQueue, JobRegistry, Store, audienceJob, commentsJob, openDatabase, postJob } from '../src/index';
+import { AuditLog, Breaker, JobQueue, JobRegistry, Store, audienceJob, commentsJob, likersJob, openDatabase, postJob } from '../src/index';
 import type { JobRecord, JobStatus } from '../src/index';
 import { FakeClock, testGovernorConfig } from '../src/testing';
 import type { FakeCommentsTab } from './fake-comments-tab';
@@ -29,7 +29,7 @@ export function setup(tab: FakeCommentsTab) {
   const breaker = new Breaker({ dataDir: dir, config: testGovernorConfig().breaker, clock });
   const audit = new AuditLog({ dataDir: dir, timeZone: 'UTC', clock, sink: (r) => store.insertAudit(r) });
   const q = new JobQueue({
-    store, registry: new JobRegistry().register(commentsJob).register(audienceJob).register(postJob), breaker, clock, audit, resultsDir: join(dir, 'jobs'),
+    store, registry: new JobRegistry().register(commentsJob).register(audienceJob).register(likersJob).register(postJob), breaker, clock, audit, resultsDir: join(dir, 'jobs'),
     log: (m) => logs.push(m), settleTimeoutMs: 50, dispatch: async (m, p) => tab.dispatch(m, p),
   });
   cleanups.push(async () => {
@@ -69,6 +69,6 @@ export const resultIds = (s: Setup, job: JobRecord): string[] => s.store.jobComm
 /** Todo comentário gravado no banco: [id, post]. */
 export const savedComments = (s: Setup): [string, string][] =>
   (s.db.sql.prepare('SELECT id, post_id FROM comments ORDER BY id').all() as { id: string; post_id: string }[]).map((r) => [r.id, r.post_id]);
-/** Toda aresta 'commented': [pessoa, post]. */
-export const commentedEdges = (s: Setup): [string, string][] =>
-  (s.db.sql.prepare("SELECT src_id, dst_id FROM edges WHERE kind = 'commented' ORDER BY dst_id, src_id").all() as { src_id: string; dst_id: string }[]).map((r) => [r.src_id, r.dst_id]);
+/** Toda aresta 'commented' (ou de outro tipo): [pessoa, post]. */
+export const commentedEdges = (s: Setup, kind = 'commented'): [string, string][] =>
+  (s.db.sql.prepare('SELECT src_id, dst_id FROM edges WHERE kind = ? ORDER BY dst_id, src_id').all(kind) as { src_id: string; dst_id: string }[]).map((r) => [r.src_id, r.dst_id]);

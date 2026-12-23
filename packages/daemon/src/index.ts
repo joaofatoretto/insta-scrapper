@@ -7,6 +7,7 @@ export { EntryScanner, MAX_PAGES, MAX_SEQS_PER_PAGE } from './scan';
 export { registerReadMethods } from './read-methods';
 export { JOB_SOURCES, resolvePeople } from './people/sources';
 export { enrichCap, nextSlotAt } from './people/budget';
+export { AudienceConfigError, loadAudienceWeights } from './people/audience-weights';
 export { CustomerProfileError, loadCustomerProfile } from './people/customer-profile';
 export type { ForwardOptions, MethodContext, MethodHandler } from './methods';
 export * from './governor/index';

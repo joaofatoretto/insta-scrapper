@@ -559,8 +559,8 @@ describe('pelo daemon: comments_list e replies_open', () => {
     const people = await call(Method.comments_list, { jobId, list: 'commenters' });
     expect(people.result).toMatchObject({ total: 2, comments: [] });
     expect(people.result.commenters).toEqual([
-      { id: uid(102), username: handleOf(102), fullName: null, isVerified: false, isPrivate: null, followers: null, posts: 1, comments: 2, likes: 10, lastAt: 1_765_000_501 },
-      { id: uid(101), username: handleOf(101), fullName: null, isVerified: false, isPrivate: null, followers: null, posts: 1, comments: 1, likes: 3, lastAt: 1_765_000_500 },
+      { id: uid(102), username: handleOf(102), fullName: null, isVerified: false, isPrivate: null, followers: null, posts: 1, comments: 2, likes: 10, postsLiked: null, score: null, lastAt: 1_765_000_501 },
+      { id: uid(101), username: handleOf(101), fullName: null, isVerified: false, isPrivate: null, followers: null, posts: 1, comments: 1, likes: 3, postsLiked: null, score: null, lastAt: 1_765_000_500 },
     ]);
     expect((await call(Method.comments_list, { jobId, list: 'commenters', offset: 1, limit: 1 })).result.commenters.map((p: any) => p.id)).toEqual([uid(101)]);
     expect((await call(Method.comments_list, { jobId, list: 'commenters', offset: 9 })).result).toMatchObject({ total: 2, commenters: [] });
@@ -574,10 +574,10 @@ describe('pelo daemon: comments_list e replies_open', () => {
     await connectFakeExtension(td.port, { token: td.token, handlers: tab.handlers() });
     const jobId = await finished('audience', { handle: OWNER_HANDLE, posts: 2, perPost: 50 });
     const r = (await call(Method.comments_list, { jobId, list: 'commenters' })).result;
-    expect(r).toMatchObject({ total: 1, totals: { comments: 2, byCreator: 1, commenters: 1 }, job: { type: 'audience' } });
+    expect(r).toMatchObject({ total: 1, totals: { comments: 2, byCreator: 1, commenters: 1, likers: null }, weights: null, job: { type: 'audience' } });
     expect(r.posts).toEqual([
-      { shortcode: code(2), shown: 0, collected: 0, repliesShown: 0, replies: 0, stop: 'end', code: null },
-      { shortcode: code(1), shown: 2, collected: 2, repliesShown: 0, replies: 0, stop: 'end', code: null },
+      { shortcode: code(2), shown: 0, collected: 0, repliesShown: 0, replies: 0, stop: 'end', code: null, likes: null },
+      { shortcode: code(1), shown: 2, collected: 2, repliesShown: 0, replies: 0, stop: 'end', code: null, likes: null },
     ]);
     expect(r.commenters.map((p: any) => p.id)).toEqual([uid(101)]);
   });

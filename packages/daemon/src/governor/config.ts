@@ -214,9 +214,10 @@ export function resolveGovernorConfig(override: unknown, base: GovernorConfig = 
 /**
  * Chaves de primeiro nível aceitas em config.json (sessões futuras somam as suas). library: a pasta da biblioteca (sessão 3.1,
  * media/library.ts); videoScript: a pasta do video-script (sessão 3.2, video-script/config.ts); customerProfile: o perfil de cliente
- * ideal da nota de aderência (sessão 4.5, people/customer-profile.ts, lido a cada filtro).
+ * ideal da nota de aderência (sessão 4.5, people/customer-profile.ts, lido a cada filtro); audience: os pesos da audiência engajada
+ * (sessão 4.2, people/audience-weights.ts).
  */
-const TOP_LEVEL_KEYS: readonly string[] = ['governor', 'library', 'videoScript', 'customerProfile'];
+const TOP_LEVEL_KEYS: readonly string[] = ['governor', 'library', 'videoScript', 'customerProfile', 'audience'];
 
 /**
  * Lê <configDir>/config.json e devolve a config do governador. Sem arquivo = padrões. JSON ilegível, chave desconhecida ou

@@ -5,7 +5,7 @@
 import { SCROLL_MAX_STEPS, SCROLL_MAX_TIMEOUT_MS, SCROLL_STEP_MAX_PX, SCROLL_STEP_MIN_PX } from '@insta/shared/constants';
 import { PAUSE_AFTER_SCROLL_STEPS, PAUSE_BETWEEN_SCROLL_STEPS, randomDelay, sleep } from './pause';
 import type { DelaySpec } from './pause';
-import { COMMENT_LINK } from './selectors';
+import { COMMENT_LINK, findLikersDialog } from './selectors';
 
 export interface ScrollPage {
   /** Posição vertical do documento (window.scrollY). */
@@ -47,20 +47,23 @@ export interface ScrollAnswer {
 }
 
 /**
- * Recusa sem agir: prazo curto demais para um passo, outra rolagem em andamento nesta aba, ou (comments) nenhuma lista de
- * comentários na tela.
+ * Recusa sem agir: prazo curto demais para um passo, outra rolagem em andamento nesta aba, ou (list) a lista pedida não está na
+ * tela.
  */
 export interface ScrollRefusal {
   error: 'TIMEOUT' | 'BUSY' | 'NO_LIST';
 }
+
+export const SCROLL_LISTS = ['comments', 'likers'] as const;
+export type ScrollListName = (typeof SCROLL_LISTS)[number];
 
 export interface ScrollOptions {
   /** Passos (1 a SCROLL_MAX_STEPS). */
   steps: number;
   /** Prazo (ms a partir de agora): as pausas encolhem para caber; sem espaço para o primeiro passo = TIMEOUT sem rolar. */
   budgetMs: number;
-  /** Rola a lista de comentários do post aberto (sessão 4.1) em vez do documento. */
-  comments?: boolean;
+  /** Rola uma lista do post aberto em vez do documento: os comentários (sessão 4.1) ou o diálogo de quem curtiu (sessão 4.2). */
+  list?: ScrollListName;
 }
 
 /** Tamanho de um passo: inteiro entre SCROLL_STEP_MIN_PX e SCROLL_STEP_MAX_PX. */
@@ -118,14 +121,14 @@ export async function performScroll(page: ScrollPage, opts: ScrollOptions): Prom
 }
 
 /**
- * Rolador da aba com trava: uma segunda rolagem enquanto outra não terminou responde BUSY sem agir. comments: a lista de
- * comentários do post aberto, achada na hora (null = nenhuma na tela).
+ * Rolador da aba com trava: uma segunda rolagem enquanto outra não terminou responde BUSY sem agir. lists: as listas do post aberto,
+ * achadas na hora (null = não está na tela).
  */
-export function createScroller(document: ScrollPage, comments: () => ScrollPage | null = () => null): (opts: ScrollOptions) => Promise<ScrollAnswer | ScrollRefusal> {
+export function createScroller(document: ScrollPage, lists: Partial<Record<ScrollListName, () => ScrollPage | null>> = {}): (opts: ScrollOptions) => Promise<ScrollAnswer | ScrollRefusal> {
   let busy = false;
   return async (opts) => {
     if (busy) return { error: 'BUSY' };
-    const page = opts.comments === true ? comments() : document;
+    const page = opts.list === undefined ? document : (lists[opts.list]?.() ?? null);
     if (page === null) return { error: 'NO_LIST' };
     busy = true;
     try {
@@ -136,14 +139,14 @@ export function createScroller(document: ScrollPage, comments: () => ScrollPage 
   };
 }
 
-/** Pedido SCROLL_GO do service worker: { steps, budgetMs, comments? }. null se fora do formato. */
+/** Pedido SCROLL_GO do service worker: { steps, budgetMs, list? }. null se fora do formato. */
 export function parseScrollRequest(raw: unknown): ScrollOptions | null {
   if (typeof raw !== 'object' || raw === null) return null;
-  const { steps, budgetMs, comments } = raw as { steps?: unknown; budgetMs?: unknown; comments?: unknown };
+  const { steps, budgetMs, list } = raw as { steps?: unknown; budgetMs?: unknown; list?: unknown };
   if (typeof steps !== 'number' || !Number.isInteger(steps) || steps < 1 || steps > SCROLL_MAX_STEPS) return null;
   if (typeof budgetMs !== 'number' || !Number.isInteger(budgetMs) || budgetMs < 1 || budgetMs > SCROLL_MAX_TIMEOUT_MS) return null;
-  if (comments !== undefined && comments !== true) return null;
-  return { steps, budgetMs, ...(comments === true ? { comments } : {}) };
+  if (list !== undefined && !(SCROLL_LISTS as readonly unknown[]).includes(list)) return null;
+  return { steps, budgetMs, ...(list !== undefined ? { list: list as ScrollListName } : {}) };
 }
 
 /** ScrollPage sobre o documento de verdade (a página do perfil rola o documento). */
@@ -171,7 +174,20 @@ export function domCommentsPage(win: Window & typeof globalThis): ScrollPage | n
   const first = doc.querySelector(COMMENT_LINK);
   if (first === null) return null;
   const el = scrollerOf(win, first);
-  if (el === null) return domScrollPage(win);
+  return el === null ? domScrollPage(win) : elementScrollPage(win, el);
+}
+
+/**
+ * ScrollPage sobre o diálogo de quem curtiu o post (sessão 4.2): o contêiner com barra de rolagem dentro dele ou, numa lista que cabe
+ * inteira, o próprio diálogo (não anda, já no fim). null = o diálogo não está aberto. Só rola: nada nele é clicado.
+ */
+export function domLikersPage(win: Window & typeof globalThis): ScrollPage | null {
+  const dialog = findLikersDialog(win.document) as Element | null;
+  if (dialog === null) return null;
+  return elementScrollPage(win, [dialog, ...Array.from(dialog.querySelectorAll('div'))].find((d) => scrolls(win, d)) ?? dialog);
+}
+
+function elementScrollPage(win: Window & typeof globalThis, el: Element): ScrollPage {
   return {
     ...domScrollPage(win),
     scrollY: () => el.scrollTop,
@@ -181,11 +197,16 @@ export function domCommentsPage(win: Window & typeof globalThis): ScrollPage | n
   };
 }
 
+/** O elemento tem barra de rolagem própria: conteúdo maior que ele e overflow-y auto ou scroll. */
+function scrolls(win: Window & typeof globalThis, el: Element): boolean {
+  return el.scrollHeight > el.clientHeight && /^(?:auto|scroll)$/.test(win.getComputedStyle(el).overflowY);
+}
+
 /** O ancestral mais próximo que rola (conteúdo maior que ele e overflow-y auto ou scroll), sem contar o documento; null = nenhum. */
 export function scrollerOf(win: Window & typeof globalThis, el: Element): Element | null {
   const root = win.document.scrollingElement ?? win.document.documentElement;
   for (let p = el.parentElement; p !== null && p !== root && p !== win.document.body; p = p.parentElement) {
-    if (p.scrollHeight > p.clientHeight && /^(?:auto|scroll)$/.test(win.getComputedStyle(p).overflowY)) return p;
+    if (scrolls(win, p)) return p;
   }
   return null;
 }

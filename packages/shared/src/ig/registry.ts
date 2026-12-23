@@ -2,7 +2,7 @@
 import { endpointOf } from '../endpoint';
 import { parseCapturedBody } from '../shape';
 import type { NetEntry } from '../methods';
-import type { ChildCommentPage, Comment, CommentReplies, CommentsMedia, FriendshipPage, HashtagHeader, Page, Post, TopSearch, User } from './models';
+import type { ChildCommentPage, Comment, CommentReplies, CommentsMedia, FriendshipPage, HashtagHeader, Likers, Page, Post, TopSearch, User } from './models';
 import {
   parseChildComments, parseClipsFeed, parseCommentReplies, parseComments, parseCommentsMedia, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers,
   parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
@@ -22,7 +22,7 @@ export interface IgResults {
   clipsFeed: Page<Post>;
   keywordSearch: Page<Post>;
   topSearch: TopSearch;
-  likers: Page<User>;
+  likers: Likers;
   followers: FriendshipPage;
   following: FriendshipPage;
   comments: Page<Comment>;
