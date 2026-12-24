@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: L
 depends_on: [session-6.1]
+done_at: 2026-12-24T00:46:53-03:00
 ---
 # Sessão 6.2 — Campanhas e fila de envio
 
@@ -112,3 +113,13 @@ Junta leads (épico 5) e DM pela tela (6.1). Regras de ritmo em @docs/arquitetur
 - **Aprovar no chat, na página e no terminal:** os três ficam.
 - **"3 contas do usuário":** ele não tem uma terceira. O teste ao vivo com vários leads não vai ser feito; vários leads estão provados com relógio e aba simulados.
 - `pnpm -r build`, `pnpm -r typecheck` e `pnpm -r test`: código 0 (shared 283, extension 754, daemon 881, mcp 166).
+
+### 2026-12-24 — Claude (coordenador)
+
+**Primeira campanha real, com vários leads (24/12/2026).**
+
+- Cinco pequenos negócios sem site no perfil, escolhidos pela busca do Instagram e conferidos na web. O usuário reviu os textos em três voltas e aprovou os cinco no chat; a aprovação está no banco, com `via: chat`.
+- **5 de 5 enviadas**, uma por pessoa, em 42 min, com intervalos sorteados de 8 a 18 min. Todas com `confirmedBy: both`. Nenhuma repetida, nenhum sinal de bloqueio; a campanha terminou sozinha (`COMPLETED`), com `dm_new` em 5 de 5 na hora.
+- Isto cobre ao vivo o que faltava: vários leads, envio espaçado e estados corretos, com clientes possíveis em vez de 3 contas do usuário.
+- **Uma primeira mensagem não pode ser dividida em partes:** a quem não segue a conta, o Instagram só aceita uma mensagem até a pessoa aceitar a conversa.
+- O usuário mandou marcar as sessões 5.1 a 6.5 como `done`.

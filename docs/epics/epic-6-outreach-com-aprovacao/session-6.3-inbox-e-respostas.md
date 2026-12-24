@@ -1,9 +1,10 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: M
 depends_on: [session-6.1]
 assignee: claude
+done_at: 2026-12-24T00:46:53-03:00
 ---
 # Sessão 6.3 — Inbox e respostas
 

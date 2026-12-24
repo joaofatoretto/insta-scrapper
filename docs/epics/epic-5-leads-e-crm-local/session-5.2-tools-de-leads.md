@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: S
 depends_on: [session-5.1]
+done_at: 2026-12-24T00:46:53-03:00
 ---
 # Sessão 5.2 — Tools de leads
 

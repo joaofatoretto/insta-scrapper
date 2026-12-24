@@ -1,9 +1,10 @@
 ---
-status: review
+status: done
 priority: P2
 estimate: S
 depends_on: [session-6.3, session-6.4]
 assignee: claude
+done_at: 2026-12-24T00:46:53-03:00
 ---
 # Sessão 6.5 — Follow-up e relatório
 

@@ -1,8 +1,9 @@
 ---
-status: review
+status: done
 priority: P1
 estimate: M
 depends_on: [session-4.5]
+done_at: 2026-12-24T00:46:53-03:00
 ---
 # Sessão 5.1 — Modelo de leads
 
