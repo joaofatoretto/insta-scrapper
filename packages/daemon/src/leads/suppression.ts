@@ -29,9 +29,9 @@ function idsOf(store: Store, handle: string): string[] {
 
 /**
  * Suprime uma pessoa. Só com o handle: quem o banco conhece com ele e também o handle, porque o do banco pode estar velho e hoje ser de outra
- * pessoa; a próxima leitura desse handle decide.
+ * pessoa; a próxima leitura desse handle decide. Devolve os ids suprimidos.
  */
-export function suppress(store: Store, person: PersonKey, reason: SuppressionReason): void {
+export function suppress(store: Store, person: PersonKey, reason: SuppressionReason): string[] {
   let keys: string[];
   if ('userId' in person) keys = [validId(person.userId)];
   else {
@@ -42,6 +42,7 @@ export function suppress(store: Store, person: PersonKey, reason: SuppressionRea
     const stmt = store.db.sql.prepare('INSERT OR IGNORE INTO suppressions (person, reason, created_at) VALUES (?, ?, ?)');
     for (const key of keys) stmt.run(key, reason, store.now());
   });
+  return keys.filter((k) => !k.startsWith('@'));
 }
 
 /**

@@ -8,8 +8,8 @@ import {
   parseMediaInfo, parseProfilePage, parseSuggestedUsers, parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from './parsers';
 import { IG_DATA_KEYS } from './embedded';
-import { parseCommentCreate, parseCreatedThread, parseDirectSend, parseDirectThread } from './direct';
-import type { DirectThread, SendResult } from './direct';
+import { parseCommentCreate, parseCreatedThread, parseDirectInbox, parseDirectSend, parseDirectThread } from './direct';
+import type { DirectInbox, DirectThread, SendResult } from './direct';
 import { type ParseResult, isObj } from './read';
 
 export { IG_DATA_KEYS };
@@ -36,6 +36,7 @@ export interface IgResults {
   suggested: Page<User>;
   directThread: DirectThread;
   createdThread: DirectThread;
+  directInbox: DirectInbox;
   directSend: SendResult;
   commentCreate: SendResult;
 }
@@ -65,6 +66,7 @@ const PARSERS: { [K in IgKind]: (json: unknown) => ParseResult<IgResults[K]> } =
   suggested: parseSuggestedUsers,
   directThread: parseDirectThread,
   createdThread: parseCreatedThread,
+  directInbox: parseDirectInbox,
   directSend: parseDirectSend,
   commentCreate: parseCommentCreate,
 };
@@ -98,6 +100,9 @@ export const IG_FRIENDLY_NAMES: Readonly<Record<string, IgKind>> = {
   // Conversa aberta: na página /direct/t/<id>/ e na janela de conversa sobre o perfil (sessão 6.1).
   IGDThreadDetailQuery: 'directThread',
   IGDChatTabRootOffMsysQuery: 'directThread',
+  // As listas de conversas e de solicitações (sessão 6.3).
+  PolarisDirectInboxQuery: 'directInbox',
+  PolarisDirectMessageRequestQuery: 'directInbox',
   // O que a página manda ao enviar uma mensagem ou publicar um comentário (sessão 6.1).
   IGDirectTextSendMutation: 'directSend',
   usePolarisCommentCreateMutation: 'commentCreate',

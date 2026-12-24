@@ -22,6 +22,7 @@ import type { AcquireOptions, Denial, Governor, Grant } from './governor/governo
 import type { Store } from './db/store';
 import type { JobQueue } from './jobs/queue';
 import type { CampaignScheduler } from './campaigns/scheduler';
+import type { InboxMemory } from './inbox/memory';
 import { enrichDenial } from './people/budget';
 import { connectionsBudget, connectionsDenial, peopleRead } from './people/connections-budget';
 import type { VideoScriptContext } from './video-script/method';
@@ -64,6 +65,8 @@ export interface MethodContext {
   typing: () => Typing;
   /** Agendador das campanhas (sessão 6.2): avisar de uma mudança, e o que o próximo envio espera. */
   campaigns?: CampaignScheduler;
+  /** O que se leu do inbox (sessão 6.3): só em memória. */
+  inbox: InboxMemory;
   /** Prazo dos leads frios em dias (sessão 5.1), lido do config.json a cada chamada; ausente = o padrão. Lança LeadsConfigError. */
   leadRetentionDays?: () => number;
 }

@@ -33,7 +33,7 @@ const COMMENTS_WAIT_MS = 3_000;
  */
 const FINAL_CODES: readonly string[] = [
   ErrorCode.WRONG_PERSON, ErrorCode.NOT_FOUND, ErrorCode.CANNOT_MESSAGE, ErrorCode.REQUEST_PENDING, ErrorCode.SUPPRESSED, ErrorCode.DUPLICATE_MESSAGE,
-  ErrorCode.ALREADY_CONTACTED,
+  ErrorCode.ALREADY_CONTACTED, ErrorCode.REPLIED,
 ];
 
 interface Visit {

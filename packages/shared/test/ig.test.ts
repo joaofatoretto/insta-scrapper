@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { NetEntry } from '../src/index';
 import {
   IG_FRIENDLY_NAMES, MAX_WARNINGS, hashtagsOf, igKindOf, mentionsOf, parseApproxCount, parseChildComments, parseClipsFeed, parseCommentCreate, parseCommentReplies, parseComments, parseCommentsMedia,
-  parseCreatedThread, parseDirectSend, parseDirectThread, parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseSuggestedUsers,
+  parseCreatedThread, parseDirectInbox, parseDirectSend, parseDirectThread, parseEmbedded, parseFriendships, parseHashtagHeader, parseKeywordSearch, parseLikers, parseMediaInfo, parseNetEntry, parseProfilePage, parseSuggestedUsers,
   parseTopSearch, parseUserClips, parseUserHoverCard, parseUserTagged, parseUserTimeline,
 } from '../src/ig/index';
 import type { ParseResult, Post, User } from '../src/ig/index';
@@ -29,6 +29,8 @@ const OWNER: User = {
 /** Todos os parsers sobre a sua fixture: a base dos testes de formato. */
 const CASES: [string, string, (j: unknown) => ParseResult<unknown>][] = [
   ['parseProfilePage', 'profile-page', parseProfilePage],
+  ['parseDirectInbox', 'direct-inbox', parseDirectInbox],
+  ['parseDirectInbox (solicitações)', 'direct-requests', parseDirectInbox],
   ['parseUserHoverCard', 'hover-card', parseUserHoverCard],
   ['parseUserTimeline', 'user-timeline', parseUserTimeline],
   ['parseUserClips', 'user-clips', parseUserClips],
@@ -706,9 +708,11 @@ describe('conversas (sessão 6.1)', () => {
     expect(r!.result.value).toEqual({
       id: '8000000000000001', viewerId: '9000000001', isGroup: false, users: [{ id: '2000000001', username: 'conta_exemplo_dois' }], reachable: true, pending: false, requestLimit: null,
       messages: [
-        { id: 'mid.$inventado1', senderId: '9000000001', text: 'Mensagem inventada da conta', at: 1_000_000_000_100 },
-        { id: 'mid.$inventado2', senderId: '2000000001', text: 'Resposta inventada', at: 1_000_000_000_200 },
+        { id: 'mid.$inventado1', senderId: '9000000001', text: 'Mensagem inventada da conta', at: 1_000_000_000_100, kind: 'text', contentType: 'TEXT' },
+        { id: 'mid.$inventado2', senderId: '2000000001', text: 'Resposta inventada', at: 1_000_000_000_200, kind: 'text', contentType: 'TEXT' },
       ],
+      // Sem os recibos de leitura, não dá para saber: conta como não lida.
+      hasOlder: false, unread: true,
     });
     expect(igKindOf(entry(GQL, {}, 'IGDThreadDetailQuery'))).toBe('directThread');
     const j = fx('direct-thread');
@@ -732,6 +736,74 @@ describe('conversas (sessão 6.1)', () => {
     for (const unsure of [{ data: { [field]: null } }, { data: { [field]: {} } }, { data: { [field]: {} }, errors: [{ message: 'x' }] }, { data: { [field]: { message_id: null } }, errors: [{ message: 'x' }] }, { errors: [{ message: 'x' }] }, { data: {} }, {}, { errors: [] }, null, 'x']) expect(send(unsure), JSON.stringify(unsure)).toBeNull();
     expect(parseCommentCreate(fx('comment-create')).value).toEqual({ ok: true, id: '7000000001', at: 1_000_000_000_000 });
     expect(parseCommentCreate({ data: { xig_comment_create: { __typename: 'OutraResposta' } } }).value).toBeNull();
+  });
+});
+
+describe('lista de conversas (sessão 6.3)', () => {
+  const GQL = 'https://www.instagram.com/api/graphql';
+  const KEY = 'get_slide_mailbox_for_iris_subscription';
+  const inbox = (change: (thread: any, box: any) => void = () => {}) => {
+    const j = fx('direct-inbox');
+    const box = j.data[KEY];
+    change(box.threads_by_folder.edges[1].node.as_ig_direct_thread, box);
+    return parseDirectInbox(j).value!.main!;
+  };
+
+  it('cada conversa uma vez, da mais nova à mais velha, com quem escreveu cada mensagem', () => {
+    const r = parseNetEntry({ url: GQL, body: JSON.stringify(fx('direct-inbox')), friendlyName: 'PolarisDirectInboxQuery' });
+    expect(r).toMatchObject({ kind: 'directInbox', result: { warnings: [], value: { hidden: null, main: { hasMore: false, olderRequests: false } } } });
+    const { threads } = inbox();
+    expect(threads.map((t) => [t.id.at(-1), t.isGroup, t.unread])).toEqual([['1', false, true], ['2', false, false], ['3', false, true], ['4', false, false], ['5', true, false]]);
+    expect(threads[0]).toEqual({
+      id: '8000000000000001', viewerId: '9000000001', isGroup: false, unread: true, lastAt: 1_000_000_000_400, users: [{ id: '2000000001', username: 'conta_exemplo_1', fullName: 'Pessoa Exemplo 1' }],
+      messages: [
+        { id: null, senderId: '2000000001', text: 'Resposta inventada', at: 1_000_000_000_400, kind: 'text', contentType: 'TEXT' },
+        { id: null, senderId: '9000000001', text: 'Mensagem inventada da conta', at: 1_000_000_000_100, kind: 'text', contentType: 'TEXT' },
+      ],
+    });
+    expect(threads[2]!.messages[0]).toMatchObject({ kind: 'media', contentType: 'MESSAGE_INLINE_SHARE' });
+    expect(threads[3]!.messages[0]).toMatchObject({ kind: 'notice', text: null });
+    expect(threads[4]!.messages[0]!.senderId).toBe('2000000006');
+  });
+
+  it('na dúvida, a conversa é não lida', () => {
+    const second = (change: (t: any) => void) => inbox((t) => change(t)).threads.find((t) => t.id.endsWith('2'))!.unread;
+    expect(second(() => {})).toBe(false);
+    const doubts: Record<string, (t: any) => void> = {
+      'marcada como não lida': (t) => (t.marked_as_unread = true),
+      'sem dizer se está marcada': (t) => delete t.marked_as_unread,
+      'sem recibos': (t) => delete t.slide_read_receipts,
+      'recibo só da outra pessoa': (t) => (t.slide_read_receipts = [{ participant_fbid: '7000000000000002', watermark_timestamp_ms: '1000000000999' }]),
+      'dois recibos que podem ser da conta': (t) => t.slide_read_receipts.push({ participant_fbid: '7000000000000008', watermark_timestamp_ms: '1000000000999' }),
+      'recibo de antes da última atividade': (t) => (t.last_activity_timestamp_ms = '1000000000351'),
+      'recibo sem hora': (t) => (t.slide_read_receipts[0].watermark_timestamp_ms = null),
+      'sem saber quem é a outra pessoa': (t) => delete t.users[0].interop_messaging_user_fbid,
+      'sem nenhuma hora': (t) => Object.assign(t, { last_activity_timestamp_ms: null, slide_messages: { edges: [] } }),
+    };
+    for (const [why, change] of Object.entries(doubts)) expect(second(change), why).toBe(true);
+  });
+
+  it('sem saber quem escreveu, não atribui a ninguém', () => {
+    const t = inbox((x) => delete x.users[0].interop_messaging_user_fbid).threads.find((x) => x.id.endsWith('2'))!;
+    expect(t.messages[0]!.senderId).toBeNull();
+  });
+
+  it('solicitações: as da lista e as ocultas; mais de 30 dias; e se há mais conversas', () => {
+    const { value, warnings } = parseDirectInbox(fx('direct-requests'));
+    expect(warnings).toEqual([]);
+    expect(value).toMatchObject({ main: { threads: [], olderRequests: true }, hidden: { olderRequests: false, threads: [{ id: '8000000000000007', unread: true, users: [{ id: '2000000007' }] }] } });
+    expect(inbox((_, box) => (box.threads_by_folder.page_info.has_next_page = true)).hasMore).toBe(true);
+    expect(inbox((_, box) => delete box.threads_by_folder.page_info).hasMore).toBe(true);
+    // Uma fixada que não está nas outras listas entra também.
+    expect(inbox((t, box) => box.pinned_threads_v2.push({ as_ig_direct_thread: { ...t, id: '8000000000000009' } })).threads.map((t) => t.id)).toContain('8000000000000009');
+  });
+
+  it('um formato desconhecido não inventa uma lista vazia', () => {
+    expect(parseDirectInbox({ data: {} })).toMatchObject({ value: null, warnings: [{ path: 'data.' + KEY }] });
+    for (const bad of [null, {}, { data: null }, { data: { [KEY]: null } }, { data: { [KEY]: { id: 'x' } } }, { data: { [KEY]: { threads_by_folder: {} } } }]) expect(parseDirectInbox(bad).value).toBeNull();
+    const j = fx('direct-inbox');
+    j.data[KEY].threads_by_folder.edges.push({ node: { outra: 1 } });
+    expect(parseDirectInbox(j).warnings.length).toBeGreaterThan(0);
   });
 });
 

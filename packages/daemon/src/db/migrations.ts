@@ -596,8 +596,39 @@ const campanhas: Migration = {
   },
 };
 
+/**
+ * Respostas às DMs (sessão 6.3): só de quem é lead ou recebeu uma mensagem daqui, por conta. A conversa e as horas (epoch ms, as do Instagram; seen_at: quando
+ * se viu aqui), nunca o texto. first_at: a primeira que se viu. Não aponta para leads nem users: a retenção apaga a linha junto com o lead.
+ */
+const respostas: Migration = {
+  version: 16,
+  name: 'respostas',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE dm_replies (
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        first_at INTEGER NOT NULL,
+        last_at INTEGER NOT NULL,
+        seen_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, account_id)
+      ) STRICT;
+    `);
+  },
+};
+
+/** dm_replies.shown_at (sessão 6.3): até que resposta (last_at) o usuário já foi avisado. null = de nenhuma: ela é nova até uma tool a mostrar. */
+const respostasMostradas: Migration = {
+  version: 17,
+  name: 'respostas_mostradas',
+  up(sql) {
+    sql.exec('ALTER TABLE dm_replies ADD COLUMN shown_at INTEGER;');
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens, campanhas,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens, campanhas, respostas, respostasMostradas,
 ];
 
 /** Última versão que este código conhece. */

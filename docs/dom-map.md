@@ -37,6 +37,7 @@ Cuidado: o "Postar" da navegação **cria um post**; não é o "Postar" de comen
 
 - **Rede depois de abrir:** `PolarisDirectInboxQuery` (lista), uma `IGDThreadDetailQuery` por conversa visível (13 de prefetch), `useIGDSystemFolderUnreadThreadCountQuery`, `IGDInboxTrayQuery`. As mensagens em tempo real chegam por WebSocket/MQTT, que o hook não vê.
 - **Página vazia:** título e botão "Enviar mensagem" (mesmo texto do botão do perfil).
+- **A lista é lida pela rede** (sessão 6.3): nenhum seletor daqui é usado por `check_inbox` e `read_thread`, e nada é clicado. Carregar `/direct/inbox/` ou `/direct/requests/` não abre conversa nenhuma: visto ao vivo em 2026-12-23, a aba fica na lista e a conversa não lida continuou não lida depois de várias cargas.
 - **Cuidado: estado de leitura.** Abrir uma conversa não lida a marca como lida para o outro lado ver. A sondagem só abriu uma conversa já lida e antiga; o efeito de abrir uma não lida **não foi observado** e deve ser tratado como "marca como lida".
 - **Não confundir:** o tempo relativo ("há 4 semanas") é um elemento com `aria-label`; não é um botão.
 

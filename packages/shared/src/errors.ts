@@ -101,6 +101,13 @@ export const ErrorCode = {
   IN_CAMPAIGN: 'IN_CAMPAIGN',
   /** O texto não serve como primeira mensagem (link, tamanho, campo por preencher) ou é igual ao de outra pessoa. */
   TEXT_REJECTED: 'TEXT_REJECTED',
+  // Inbox e respostas (sessão 6.3)
+  /** A conversa tem mensagens não lidas, ou só daria para saber abrindo, e o usuário não autorizou: nada foi aberto nem mostrado. */
+  THREAD_UNREAD: 'THREAD_UNREAD',
+  /** A pessoa respondeu: o que esperava para sair para ela numa campanha não sai mais. */
+  REPLIED: 'REPLIED',
+  /** A página de conversas abriu sem a lista, ou a conversa sem as mensagens: a página demorou, ou o formato mudou. */
+  INBOX_UNAVAILABLE: 'INBOX_UNAVAILABLE',
   /** O clique em seguir ou curtir não mudou o controle no prazo. */
   NOT_CHANGED: 'NOT_CHANGED',
   // Busca (sessão 2.4)

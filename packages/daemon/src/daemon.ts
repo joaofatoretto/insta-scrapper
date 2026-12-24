@@ -34,6 +34,8 @@ import { loadTyping } from './outbound/config';
 import { registerOutboundMethods } from './outbound/methods';
 import { registerCampaignMethods } from './campaigns/methods';
 import { CampaignScheduler } from './campaigns/scheduler';
+import { InboxMemory } from './inbox/memory';
+import { registerInboxMethods } from './inbox/methods';
 import { Outbox } from './outbound/outbox';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
@@ -213,7 +215,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   // Sessão 5.1: leads_retention; sessão 5.2: leads_save, leads_list, leads_get, leads_update e leads_export.
   // Sessão 6.1: outbound_* (mensagens a enviar), thread_open, follow_set e like_set.
   // Sessão 6.2: campaign_*.
-  const methods = registerCampaignMethods(registerOutboundMethods(registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))))))));
+  // Sessão 6.3: inbox_get, thread_start, thread_get e suppression_*.
+  const methods = registerInboxMethods(registerCampaignMethods(registerOutboundMethods(registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())))))))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
   const clock = options.clock ?? systemClock;
@@ -241,6 +244,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     extension, governor, breaker, scanner: new EntryScanner(breaker), store, jobs,
     likesHalt: { on: false }, connectionsHalt: { code: null }, connectionsUnread: { on: false }, audienceWeights,
     audit: (input) => void audit.write(input),
+    inbox: new InboxMemory(clock),
     typing: () => loadTyping(options.configDir),
     customerProfile: () => loadCustomerProfile(options.configDir),
     leadRetentionDays: () => loadLeadRetentionDays(options.configDir),
@@ -417,6 +421,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
       await campaigns.stop();
       // O job rodando vira paused ('restart'), com o cursor salvo.
       await jobs.stop();
+      ctx.inbox.close();
       extension.shutdown();
       wss.close();
       if (server.listening) {

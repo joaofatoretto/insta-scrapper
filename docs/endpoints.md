@@ -82,9 +82,9 @@ De onde sai cada dado do Instagram Web que o projeto usa: tela e ação que disp
 | Buscas recentes | focar a caixa | `PolarisSearchNullStateQuery` | 38466302779627407 | sem parser |
 | Explorar | abrir `/explore/` | `GET /api/v1/discover/topical_explore/` | n/a | sem parser |
 | Cartão de perfil | passar o mouse num nome | `PolarisUserHoverCardContentV2Query` | 28949219061332276 | `parseUserHoverCard` |
-| Inbox | abrir `/direct/inbox/` | `PolarisDirectInboxQuery` + `IGDThreadDetailQuery` por conversa | 41975842702002867 / 29373939912287140 | sem parser (só mapa) |
-| Conversa | abrir `/direct/t/<thread_id>/` | `IGDThreadDetailQuery` (já pré-carregado pelo inbox) | 29373939912287140 | sem parser (só mapa) |
-| Solicitações de mensagem | aba "Pedidos" (`/direct/requests/`) | `PolarisDirectMessageRequestQuery`, `IGDMessageRequestOlderRequestsListOffMsysQuery` | 29868172466152931 / 28689216734086175 | sem parser (só mapa) |
+| Inbox | abrir `/direct/inbox/` | `PolarisDirectInboxQuery` + `IGDThreadDetailQuery` por conversa | 41975842702002867 / 29373939912287140 | `parseDirectInbox`, `parseDirectThread` |
+| Conversa | abrir `/direct/t/<id>/` | `IGDThreadDetailQuery` (já pré-carregado pelo inbox) | 29373939912287140 | `parseDirectThread` |
+| Solicitações de mensagem | aba "Pedidos" (`/direct/requests/`) | `PolarisDirectMessageRequestQuery`, `IGDMessageRequestOlderRequestsListOffMsysQuery` | 29868172466152931 / 28689216734086175 | `parseDirectInbox` (só a primeira) |
 
 ## Perfil (User)
 - **Tela:** abrir `/<handle>/` (por `goto`/F5 ou clicando num link). **Nada do perfil vem embutido no HTML** (nenhum `follower_count` no HTML): a consulta sempre passa pela rede.
@@ -381,7 +381,10 @@ Na sondagem da 1.3, só mapa. Na sessão 6.1 uma mensagem de teste foi enviada �
 - **Raiz:** `data.get_slide_mailbox_for_iris_subscription`: `threads_by_folder.edges[]` (13 conversas) e `threads_by_system_folder_and_ig_inbox_folder.edges[]`; `pinned_threads_v2[]`. A relação entre as duas listas e as abas "Primary"/"General" não foi verificada.
 - **Item** (`edges[].node.as_ig_direct_thread`): `thread_id`, `thread_key`, `thread_fbid`, `id`, `thread_title`, `is_group`, `named`, `is_muted`, `is_pin`, `marked_as_unread`, `folder`, `system_folder`, `messaging_folder_tag`, `last_activity_timestamp_ms` (string), `users[]` (`id`, `username`, `full_name`, `is_verified`, `profile_pic_url`, `friendship_status`), `usersWithoutViewer[].id`, `viewer.id`, `viewer_id`, `slide_read_receipts[]` (`participant_fbid`, `watermark_timestamp_ms`), e a última mensagem em `slide_messages.edges[].node`.
 - **Cursor:** `threads_by_folder.page_info.{end_cursor,has_next_page}` e, por conversa, `slide_messages.page_info`. Paginar a lista de conversas **não foi exercitado** (variável não registrada).
-- **Qual campo é o da URL:** `/direct/t/<thread_id>/`; qual dos ids (`thread_id`, `thread_key`, `thread_fbid`) é o do caminho não foi verificado. O id da conversa **não está no DOM da lista** (cada conversa é um `div[role=button]` sem link).
+- **Visto de novo em 2026-12-23 (sessão 6.3), ao carregar a página:** tudo vem pela rede, nada embutido. As duas listas trouxeram as mesmas 14 conversas (`has_next_page` `false`: todas as da conta), com 1 a 5 mensagens cada, da mais nova à mais velha, e uma `IGDThreadDetailQuery` para cada uma das 14.
+- **Mensagem na lista:** `sender_fbid` sem `sender` (na conversa, `sender.igid` é o id do Instagram). O `interop_messaging_user_fbid` de `users[]` diz de quem é; numa conversa a dois, o que sobra é a conta. `content.__typename`: `SlideMessageText`, `SlideMessageXMAContent` (post, story, link) ou `SlideMessageAdminText` (um aviso do Instagram, que mesmo assim traz um remetente).
+- **Não lida:** `marked_as_unread`, ou o `watermark_timestamp_ms` da conta em `slide_read_receipts[]` antes de `last_activity_timestamp_ms`. O recibo da conta é o que não é de ninguém de `users[]`. Visto numa conversa não lida e em 13 lidas.
+- **Qual campo é o da URL:** `/direct/t/<id>/` com o `id` da conversa (igual a `thread_fbid`, 15 a 17 dígitos; é o que `messages.thread_id` guarda). Visto ao vivo em 2026-12-23. O id da conversa **não está no DOM da lista** (cada conversa é um `div[role=button]` sem link).
 
 ### Conversa
 - **Tela e ação:** abrir `/direct/t/<thread_id>/`. Ao abrir uma conversa já pré-carregada **não há consulta nova de conteúdo**: ele veio no `IGDThreadDetailQuery` do inbox. Só chegam `IGDInboxHeaderOffMsysQuery`, `IGDSafetyNoticeOpportunityQuery`, `PolarisViewerSettingsQuery` (ruído).
@@ -532,13 +535,14 @@ O formato das respostas do Instagram é conhecido **somente** por `packages/shar
 | `parseKeywordSearch` | `PolarisKeywordSearchExplorePageRelayQuery`, `..._PaginationQuery` | [Hashtag](#hashtag), [Busca](#busca) |
 | `parseSuggestedUsers` | `PolarisProfileSuggestedUsersWithPreloadableQuery` (lista única: `hasMore` sempre `false`; vazia = sem sugestões) | [Contas sugeridas](#contas-sugeridas-de-um-perfil) |
 | `parseUserTagged` | `PolarisProfileTaggedTabContentQuery`, `..._connection` | [Marcações](#marcações-aba-de-marcados) |
+| `parseDirectInbox` | `PolarisDirectInboxQuery` (o inbox) e `PolarisDirectMessageRequestQuery` (as solicitações, e as ocultas em `spamMailbox`): cada conversa com as últimas mensagens, quem escreveu e se está não lida (na dúvida, sim) | [Inbox](#inbox) |
 | `parseDirectThread`, `parseCreatedThread` | `IGDThreadDetailQuery` e `IGDChatTabRootOffMsysQuery`; `POST /api/v1/direct_v2/create_group_thread/` | [Conversa](#conversa) |
 | `parseDirectSend`, `parseCommentCreate` | `IGDirectTextSendMutation`, `usePolarisCommentCreateMutation` → `{ ok, id, at }`: sem id e sem um erro claro = `null`, nunca "não foi" | [Conversa](#conversa) |
 | `parseClipsFeed` | JSON embutido `xdt_api__v1__clips__home__connection_v2` (entrada `kind: 'embedded'`) e `PolarisClipsTabDesktopPaginationQuery` | [Feed de reels](#feed-de-reels-reelsshortcode) |
 
 **Entradas embedded (sessão 1.6):** `parseNetEntry` com `kind: 'embedded'` lê o corpo `{ data }` e chama `parseEmbedded` (escolhe o parser pela chave de `data`, em `IG_DATA_KEYS`). Sem zod, para o content script: `ig/embedded.ts` (`IG_DATA_KEYS`, `extractEmbeddedData`; o `registry.ts` reexporta a mesma lista) e `ig/viewer.ts` (`viewerIdOfBody`, `viewerIdOfData`), cada um num subpath próprio de `@insta/shared`. Testes: `packages/shared/test/embedded.test.ts` (blocos inventados em volta das fixtures `embedded-post` e `embedded-reels`).
 
-**Sem parser nesta sessão:** DMs (inbox, conversa, solicitações: só o mapa acima), explorar, `show_many`, buscas recentes, destaques, e a grade relacionada embutida em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
+**Sem parser:** solicitações com mais de 30 dias, explorar, `show_many`, buscas recentes, destaques, e a grade relacionada embutida em `/p/<shortcode>/`. Se o nome de um parser mudar, atualize a tabela junto com o código.
 
 ## Como atualizar
 Quando uma tool devolver aviso de formato, um parser falhar, ou o Instagram parecer ter mudado:

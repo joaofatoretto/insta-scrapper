@@ -140,6 +140,8 @@ export const JOB_RPC_METHODS: readonly string[] = [
   'search_open',
   // Escrever e agir na aba (sessão 6.1): os jobs 'outbound' e 'engage'.
   'outbound_get', 'outbound_fail', 'outbound_write', 'thread_open', 'follow_set', 'like_set',
+  // Inbox (sessão 6.3): os jobs 'inbox' e 'thread' entregam o que leram à memória do daemon, nunca ao resultado do job.
+  'inbox_seen', 'thread_target', 'thread_seen',
 ];
 
 export interface StepContext {

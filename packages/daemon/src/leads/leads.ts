@@ -195,6 +195,19 @@ export class Leads {
     if (status === 'descartado') this.setStatus(userId, 'descartado', 'já estava descartado quando houve o contato');
   }
 
+  /**
+   * A pessoa respondeu a uma DM: passa a respondeu, também sem contatado antes (a conta pode ter escrito por fora daqui); um descartado continua descartado, com
+   * a resposta no histórico. Quem já respondeu ou converteu não muda. true = mudou.
+   */
+  markReplied(userId: string, reason: string): boolean {
+    const status = this.status(userId);
+    const reached = this.contactReached(userId);
+    if (status === null || reached === 'respondeu' || reached === 'convertido') return false;
+    this.setStatus(userId, 'respondeu', reason);
+    if (status === 'descartado') this.setStatus(userId, 'descartado', 'já estava descartado quando respondeu');
+    return true;
+  }
+
   /** O id da lista com este nome (sem diferença de maiúscula), criada se não existe; null = nome inválido. */
   list(name: string): number | null {
     const clean = leadName(name);

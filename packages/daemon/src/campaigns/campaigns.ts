@@ -23,7 +23,7 @@ type Result<T> = ({ ok: true } & T) | CampaignError;
 const no = (code: ErrorCodeValue, message: string): CampaignError => ({ ok: false, code, message });
 
 /** Pulados, não falhos: a pessoa não devia receber, e nada foi tentado de verdade. */
-const SKIP_CODES: readonly string[] = [ErrorCode.SUPPRESSED, ErrorCode.ALREADY_CONTACTED, ErrorCode.DUPLICATE_MESSAGE];
+const SKIP_CODES: readonly string[] = [ErrorCode.SUPPRESSED, ErrorCode.ALREADY_CONTACTED, ErrorCode.REPLIED, ErrorCode.DUPLICATE_MESSAGE];
 /** Um lead ainda por resolver, com a mensagem m dele. */
 const OPEN = "(e.code IS NULL AND (e.message_id IS NULL OR m.status IN ('draft', 'approved', 'sending')))";
 

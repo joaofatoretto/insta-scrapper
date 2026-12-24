@@ -162,6 +162,21 @@ export const Method = {
   /** Pausa ou, com end, encerra. */
   campaign_pause: 'campaign_pause',
   campaign_resume: 'campaign_resume',
+  // Inbox e respostas (sessão 6.3). O que uma conversa diz fica na memória do daemon, nunca no banco.
+  /** O que um job 'inbox' leu, da memória (tool check_inbox). */
+  inbox_get: 'inbox_get',
+  /** As respostas destas conversas já foram mostradas ao usuário: não são mais novas. */
+  inbox_shown: 'inbox_shown',
+  /** Começa um job 'thread' para ler uma conversa (tool read_thread). */
+  thread_start: 'thread_start',
+  /** O que um job 'thread' leu, da memória (tool read_thread). */
+  thread_get: 'thread_get',
+  /** Os motivos de supressão de uma pessoa (pnpm -s insta suppress e unsuppress). */
+  suppression_get: 'suppression_get',
+  /** Põe uma pessoa na supressão e cancela o que esperava por ela (tool suppress, pnpm -s insta suppress). */
+  suppression_add: 'suppression_add',
+  /** Tira uma pessoa da supressão. Nenhuma tool chama: é do usuário, num terminal (pnpm -s insta unsuppress). */
+  suppression_remove: 'suppression_remove',
   // Escrever e agir na aba (sessão 6.1): só os jobs 'outbound' e 'engage' os chamam.
   /** Escreve a mensagem na caixa já aberta e, se for um envio, confere tudo de novo, envia e confirma. Uma licença dm_new, dm_reply ou comment. */
   outbound_write: 'outbound_write',

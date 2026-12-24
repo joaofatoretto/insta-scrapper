@@ -88,6 +88,11 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.SEND_UNCERTAIN]:
     'A mensagem pode ter ido. Nunca mande de novo, nem outra igual: peça ao usuário para olhar a conversa e rodar pnpm -s insta resolve <id>. Até lá nada mais sai para essa pessoa.',
   [ErrorCode.ALREADY_CONTACTED]: 'Esta pessoa já foi contatada, ou já conversa com a conta: não recebe outra primeira mensagem, de campanha nenhuma. Não tente por outro caminho.',
+  [ErrorCode.THREAD_UNREAD]:
+    'A conversa tem mensagens não lidas, ou não dá para saber sem abri-la, e abrir a marcaria como lida. Nada foi aberto. Diga ao usuário quem é e o que check_inbox mostra dela; só se ELE pedir para ler ' +
+    'esta conversa, chame de novo com allow_unread: true.',
+  [ErrorCode.REPLIED]: 'A pessoa já respondeu: nenhuma mensagem de campanha sai mais para ela. Quem responde é o usuário.',
+  [ErrorCode.INBOX_UNAVAILABLE]: 'A página de conversas abriu sem os dados: confira a aba do Instagram e tente de novo em alguns minutos. Se repetir, o formato pode ter mudado (docs/endpoints.md, DMs).',
   [ErrorCode.CAMPAIGN_STOPPED]: 'Acompanhe com campaign_status; pause_campaign e resume_campaign param e retomam a campanha.',
   [ErrorCode.TEXT_REJECTED]: 'Escreva outro texto para esta pessoa: curto, sem link, e com algo só dela (o nome não conta).',
   [ErrorCode.DUPLICATE_MESSAGE]: 'Esta pessoa (ou este post) já recebeu este mesmo texto: ninguém recebe a mesma mensagem duas vezes.',

@@ -1,0 +1,93 @@
+{
+  "data": {
+    "get_slide_mailbox_for_iris_subscription": {
+      "threads_by_folder": {
+        "edges": [],
+        "page_info": {
+          "end_cursor": null,
+          "has_next_page": false
+        }
+      },
+      "older_requests": {
+        "edges": [
+          {
+            "node": {
+              "id": "8000000000000008"
+            }
+          }
+        ]
+      },
+      "id": "caixa_inventada"
+    },
+    "spamMailbox": {
+      "threads_by_folder": {
+        "edges": [
+          {
+            "node": {
+              "as_ig_direct_thread": {
+                "id": "8000000000000007",
+                "folder": "PRIMARY",
+                "last_activity_timestamp_ms": "1000000000600",
+                "thread_key": "7000000000000007",
+                "thread_fbid": "8000000000000007",
+                "thread_subtype": "IG_ONE_TO_ONE",
+                "is_group": false,
+                "system_folder": "PENDING",
+                "users": [
+                  {
+                    "id": "2000000007",
+                    "username": "conta_exemplo_7",
+                    "full_name": "Pessoa Exemplo 7",
+                    "interop_messaging_user_fbid": "7000000000000007",
+                    "is_verified": false
+                  }
+                ],
+                "marked_as_unread": false,
+                "slide_read_receipts": [],
+                "viewer_id": "9000000001",
+                "thread_id": "300000000000000000000000000000000000007",
+                "slide_messages": {
+                  "edges": [
+                    {
+                      "node": {
+                        "sender_fbid": "7000000000000007",
+                        "timestamp_ms": "1000000000600",
+                        "id": "n7",
+                        "__typename": "SlideMessage",
+                        "content_type": "TEXT",
+                        "text_body": "Pedido inventado",
+                        "igd_snippet": "Prévia inventada",
+                        "content": {
+                          "__typename": "SlideMessageText",
+                          "text_body": "Pedido inventado"
+                        }
+                      },
+                      "cursor": "cn7"
+                    }
+                  ],
+                  "page_info": {
+                    "end_cursor": null,
+                    "has_next_page": false
+                  }
+                }
+              },
+              "id": "8000000000000007"
+            },
+            "cursor": "t7"
+          }
+        ],
+        "page_info": {
+          "end_cursor": null,
+          "has_next_page": false
+        }
+      },
+      "older_requests": {
+        "edges": []
+      },
+      "id": "caixa_inventada_2"
+    }
+  },
+  "extensions": {
+    "is_final": true
+  }
+}

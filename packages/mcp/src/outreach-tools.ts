@@ -25,7 +25,7 @@ function waitOf(given: number | undefined): number | string {
 const textRule = 'text tem de 1 a ' + MESSAGE_MAX_CHARS + ' caracteres, sem caracteres de controle (quebras de linha valem).';
 
 /** Acompanha o job igual que ainda anda, ou começa um. */
-async function runJob(client: DaemonClient, type: string, params: Record<string, string>, waitMs: number): Promise<JobView | CallToolResult> {
+export async function runJob(client: DaemonClient, type: string, params: Record<string, string | boolean>, waitMs: number): Promise<JobView | CallToolResult> {
   const listed = await client.rpc(Method.job_list, { status: ['queued', 'running', 'waiting', 'paused'], fields: ['status', 'params'], limit: 100 });
   if (!listed.ok) return failed(listed);
   const jobs = jobListResultSchema.safeParse(listed.result).data?.jobs ?? [];
@@ -45,14 +45,14 @@ async function runJob(client: DaemonClient, type: string, params: Record<string,
   return full.ok ? (jobGetResultSchema.safeParse(full.result).data?.job ?? invalid()) : failed(full);
 }
 
-function jobOut(j: JobView): Record<string, unknown> {
+export function jobOut(j: JobView): Record<string, unknown> {
   return {
     id: j.id, status: j.status, ...(j.pauseReason ? { pauseReason: j.pauseReason } : {}), ...(j.errorCode ? { errorCode: j.errorCode } : {}),
     ...(typeof j.retryAt === 'number' ? { retryAt: iso(j.retryAt) } : {}),
   };
 }
 /** O que fazer com um job que não terminou (ou falhou). */
-function stateHints(j: JobView, tool: string): string[] {
+export function stateHints(j: JobView, tool: string): string[] {
   const h = jobHint(j);
   if (h !== undefined) return [h];
   return j.status === 'queued' || j.status === 'running' ? ['Ainda em andamento: acompanhe com get_job, ou chame ' + tool + ' de novo com os mesmos parâmetros (acompanha o mesmo job).'] : [];

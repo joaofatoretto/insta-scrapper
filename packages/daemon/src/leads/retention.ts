@@ -11,6 +11,7 @@
 //   - messages (sessão 6.1): das que foram enviadas, o id da pessoa, as datas e o hash do texto (sem o texto nem o handle), para ninguém receber a
 //     mesma mensagem duas vezes; as outras saem inteiras;
 //   - campaign_entries (sessão 6.2): das mensagens que foram, só o id da pessoa e o motivo; as outras saem com a mensagem, e quem nem tinha texto sai;
+//     (a linha de dm_replies, sessão 6.3, com a hora da resposta, sai);
 //   - lead_past_contacts: quem já foi contatado (só id, até onde e se estava descartado), para não voltar como novo;
 //   - o perfil e os dados de quem também é um criador que outra leitura usa (creatorsAmong): desses sai só o lead;
 //   - ids numéricos soltos (cursores de jobs, coautores), e o que outras pessoas escreveram (uma menção numa legenda ou num comentário) ou já
@@ -114,6 +115,8 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
       run(`UPDATE messages SET text = NULL, handle = NULL WHERE status = 'sent' AND text IS NOT NULL AND ${old}`, ...whose);
     run('UPDATE message_approvals SET text = NULL WHERE message_id IN (SELECT id FROM messages WHERE text IS NULL)');
     run('DELETE FROM campaign_entries WHERE message_id IS NULL AND user_id IN (SELECT value FROM json_each(?))', JSON.stringify(cold.map((l) => l.id)));
+    // As respostas a DMs (sessão 6.3): até onde o contato foi já ficou em lead_past_contacts.
+    run('DELETE FROM dm_replies WHERE user_id IN (SELECT value FROM json_each(?)) OR (seen_at < ? AND user_id NOT IN (SELECT user_id FROM leads))', ...whose);
     const creators = creatorsAmong(store, cold.map((l) => l.id));
     const gone = new Set(cold.map((l) => l.id).filter((id) => !creators.has(id)));
     run('INSERT INTO temp.purged (id) SELECT value FROM json_each(?)', JSON.stringify([...gone]));

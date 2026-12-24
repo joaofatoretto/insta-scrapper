@@ -46,6 +46,8 @@ export class FakeOutboundTab {
   engage: 'ok' | 'refused' | 'silent' = 'ok';
   follow = 'follow';
   liked = false;
+  /** O que mais uma página baixa ao carregar (o inbox, sessão 6.3). */
+  pages: ((url: string) => { body: string; friendlyName: string }[]) | null = null;
   /** Chamado antes de responder cada método. */
   before: ((method: string, n: number) => void | Promise<void>) | null = null;
   url = 'https://www.instagram.com/';
@@ -111,6 +113,7 @@ export class FakeOutboundTab {
         this.#seq = 0;
         this.#buffer = [];
         this.box = '';
+        for (const r of this.pages?.(params.url) ?? []) this.#push(r.body, r.friendlyName);
         const [a, b] = new URL(params.url).pathname.split('/').filter((s) => s !== '');
         if (a === 'p' && b !== undefined) {
           this.#push(postBody({ n: 1, pages: [[]], owner: AUTHOR }), undefined, this.url, 'embedded');

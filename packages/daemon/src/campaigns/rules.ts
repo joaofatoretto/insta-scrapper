@@ -56,9 +56,25 @@ export function lastDmAt(store: Store, userId: string): number | null {
  * vez (leads/methods.ts), perdoa o que é de antes dela. Sem DM nossa no banco, uma conversa que já existe na tela sempre conta.
  */
 export function contactSince(store: Store, userId: string): number {
-  const fixed = one<{ at: number }>(store, 'SELECT at FROM lead_status_history WHERE lead_id = ? AND correction = 1 ORDER BY id DESC LIMIT 1', userId)?.at ?? 0;
+  const fixed = correctedAt(store, userId);
   const last = lastDmAt(store, userId);
   return last !== null && fixed > last ? fixed : 0;
+}
+
+/** Quando o histórico do lead foi corrigido pela última vez (epoch ms); 0 = nunca. */
+export const correctedAt = (store: Store, userId: string): number =>
+  one<{ at: number }>(store, 'SELECT at FROM lead_status_history WHERE lead_id = ? AND correction = 1 ORDER BY id DESC LIMIT 1', userId)?.at ?? 0;
+
+/** Quando a pessoa respondeu a uma DM pela última vez (sessão 6.3), sem contar o que é de antes de uma correção no histórico dela; null = não respondeu. */
+export function repliedAt(store: Store, userId: string): number | null {
+  const at = one<{ at: number | null }>(store, 'SELECT MAX(last_at) AS at FROM dm_replies WHERE user_id = ?', userId)?.at ?? null;
+  return at !== null && at > correctedAt(store, userId) ? at : null;
+}
+
+/** A pessoa já respondeu, pelo que se viu no inbox ou pelo que o histórico do lead diz (também o que o usuário anotou)? */
+export function hasReplied(store: Store, userId: string): boolean {
+  const reached = new Leads(store).contactReached(userId);
+  return reached === 'respondeu' || reached === 'convertido' || repliedAt(store, userId) !== null;
 }
 
 /** Já houve contato com esta pessoa? except: a mensagem que pergunta. */
@@ -85,6 +101,8 @@ export function campaignRefusal(store: Store, messageId: string, personId: strin
   const { campaign, entry } = found;
   if (campaign.status !== 'active') return { code: ErrorCode.CAMPAIGN_STOPPED, message: 'A campanha desta mensagem não está enviando (' + campaign.status + ').' };
   if (store.now() >= campaign.deadline) return { code: ErrorCode.CAMPAIGN_STOPPED, message: 'O prazo da campanha desta mensagem acabou.' };
+  // Antes das regras da primeira mensagem: vale para qualquer mensagem de campanha, também o follow-up.
+  if (hasReplied(store, personId)) return { code: ErrorCode.REPLIED, message: 'Esta pessoa já respondeu: nenhuma mensagem de campanha sai para ela.' };
   if (alreadyContacted(store, personId, messageId)) return { code: ErrorCode.ALREADY_CONTACTED, message: 'Esta pessoa já foi contatada: não recebe outra primeira mensagem.' };
   if (entry.job_id === null || entry.job_id !== by.jobId) return { code: ErrorCode.CAMPAIGN_STOPPED, message: 'Quem envia a mensagem de uma campanha é o agendador dela, na hora certa.' };
   if (by.accountId !== campaign.account_id) return { code: ErrorCode.ACCOUNT_CHANGED, message: 'A conta ativa não é a da campanha.' };
