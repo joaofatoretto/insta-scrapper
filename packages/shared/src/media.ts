@@ -179,11 +179,10 @@ export const MCP_DOWNLOAD_TOOL_INPUT = {
     .max(DOWNLOAD_MAX_POSTS)
     .optional()
     .describe(
-      'Posts a baixar (até ' + DOWNLOAD_MAX_POSTS + '): URL do post ou reel (https://www.instagram.com/p/<shortcode>/, /reel/, /reels/), ' +
-        'shortcode ou id do post. Precisam estar no banco (lidos antes por list_posts, get_post ou ig_search).',
+      'Posts a baixar (até ' + DOWNLOAD_MAX_POSTS + '): URL, shortcode ou id.',
     ),
-  handle: z.string().max(2_048).optional().describe('Em vez de items: os posts desta conta que estão no banco, do mais novo ao mais velho ("@handle", "handle" ou a URL do perfil).'),
-  job_id: z.string().max(64).optional().describe('Em vez de items: os posts do resultado de um job (list_posts, ig_search, get_post), na ordem dele.'),
+  handle: z.string().max(2_048).optional().describe('Ou os posts desta conta que estão no banco, do mais novo ao mais velho.'),
+  job_id: z.string().max(64).optional().describe('Ou os posts de um job (list_posts, ig_search, get_post), na ordem dele.'),
   limit: z.number().optional().describe('Com handle ou job_id: quantos posts (1 a ' + DOWNLOAD_MAX_POSTS + ', padrão ' + DOWNLOAD_MAX_POSTS + ').'),
   types: z
     .array(z.string().max(16))
@@ -193,6 +192,6 @@ export const MCP_DOWNLOAD_TOOL_INPUT = {
   wait_s: z
     .number()
     .optional()
-    .describe('Quanto esperar pelo download antes de devolver o parcial e o id do job, em segundos (0 a ' + DOWNLOAD_WAIT_MAX_S + ', padrão ' + DOWNLOAD_WAIT_DEFAULT_S + ').'),
-  offset: z.number().optional().describe('Pula os primeiros posts da lista da resposta (paginação; padrão 0).'),
+    .describe('Segundos a esperar pelo resultado (0 a ' + DOWNLOAD_WAIT_MAX_S + ', padrão ' + DOWNLOAD_WAIT_DEFAULT_S + ').'),
+  offset: z.number().optional().describe('Pula os primeiros posts da resposta (padrão 0). Com o job já terminado, a chamada começa outro, que pula o que já baixou.'),
 };

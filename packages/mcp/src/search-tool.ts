@@ -205,7 +205,7 @@ function hintsOf(view: { type: SearchType; kind: SearchKind | null; limit: numbe
     h.push('kind posts numa busca por palavra costuma trazer poucos: os resultados por palavra são quase só reels.');
   }
   if (viewsMissing) {
-    h.push('views vêm null na busca (a página de resultados não traz a contagem): para as views, use list_posts (kind reels) do dono ou get_post.');
+    h.push('views vêm null na busca (a página de resultados não traz a contagem): para as views, use list_posts (kind reels) do dono, ou get_post com views: true.');
   }
   return h;
 }

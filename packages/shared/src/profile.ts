@@ -87,11 +87,11 @@ export type ProfileField = (typeof PROFILE_FIELDS)[number];
 export const MCP_PROFILE_TOOL_INPUT = {
   handles: z
     .union([z.string().max(2_048), z.array(z.string().max(2_048)).max(200)])
-    .describe('Um ou uma lista (até ' + PROFILE_MAX_HANDLES + ') de "@handle", "handle" ou URL do perfil (https://www.instagram.com/<handle>/).'),
-  refresh: z.boolean().optional().describe('Lê de novo no Instagram mesmo o que foi lido há menos de 24 h.'),
-  fields: z.array(z.string().max(32)).max(20).optional().describe('Campos de cada perfil (handle e id sempre vêm): ' + PROFILE_FIELDS.join(', ') + '.'),
+    .describe('Um ou uma lista (até ' + PROFILE_MAX_HANDLES + ') de "@handle", "handle" ou URL do perfil.'),
+  refresh: z.boolean().optional().describe('true: ignora o cache de 24 h.'),
+  fields: z.array(z.string().max(32)).max(20).optional().describe('Além de handle e id: ' + PROFILE_FIELDS.join(', ') + '.'),
   wait_s: z
     .number()
     .optional()
-    .describe('Quanto esperar pela leitura antes de devolver o id do job, em segundos (0 a ' + PROFILE_WAIT_MAX_S + ', padrão ' + PROFILE_WAIT_DEFAULT_S + ').'),
+    .describe('Segundos a esperar pelo resultado (0 a ' + PROFILE_WAIT_MAX_S + ', padrão ' + PROFILE_WAIT_DEFAULT_S + ').'),
 };

@@ -150,16 +150,15 @@ export const MCP_EXPORT_TOOL_INPUT = {
     .max(VIDEO_SCRIPT_MAX_POSTS)
     .optional()
     .describe(
-      'Posts a exportar (até ' + VIDEO_SCRIPT_MAX_POSTS + '): URL do post ou reel, shortcode ou id do post. Precisam estar no banco ' +
-        '(lidos antes por list_posts, get_post ou ig_search).',
+      'Posts a exportar (até ' + VIDEO_SCRIPT_MAX_POSTS + '): URL, shortcode ou id.',
     ),
-  handle: z.string().max(2_048).optional().describe('Em vez de ids: os posts desta conta que estão no banco, do mais novo ao mais velho ("@handle", "handle" ou a URL do perfil).'),
-  job_id: z.string().max(64).optional().describe('Em vez de ids: os posts do resultado de um job (list_posts, ig_search, get_post, download_media), na ordem dele.'),
+  handle: z.string().max(2_048).optional().describe('Ou os posts desta conta que estão no banco, do mais novo ao mais velho.'),
+  job_id: z.string().max(64).optional().describe('Ou os posts de um job (list_posts, ig_search, get_post; não o de download_media), na ordem dele.'),
   limit: z.number().optional().describe('Com handle ou job_id: quantos posts (1 a ' + VIDEO_SCRIPT_MAX_POSTS + ', padrão ' + VIDEO_SCRIPT_MAX_POSTS + ').'),
-  run: z.string().max(200).optional().describe('Run do video-script (minúsculas, dígitos, ponto, hífen e sublinhado, ex.: 2026-12-20-teste): os ids exportados entram em runs/<run>/reels.txt.'),
+  run: z.string().max(200).optional().describe('Run do video-script que recebe os ids, em runs/<run>/reels.txt (ex.: 2026-12-20-teste).'),
   mode: z
     .string()
     .max(32)
     .optional()
-    .describe('source.mode de todos os posts: ' + VIDEO_SCRIPT_MODES.join(', ') + '. Padrão: inferido dos jobs que leram cada post (list_posts = ig-reels/ig-posts, busca por hashtag = ig-tag, get_post sozinho = ig-urls).'),
+    .describe('source.mode de todos os posts: ' + VIDEO_SCRIPT_MODES.join(', ') + '. Padrão: inferido de como cada post foi lido.'),
 };

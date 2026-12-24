@@ -106,6 +106,13 @@ describe('tools de job no MCP', () => {
     expect(body.jobs.map((j: { id: string }) => j.id)).toEqual([b, a]);
     expect(body.jobs[0]).toMatchObject({ type: 'semente', status: 'done', progress: { done: 1, total: 2, unit: 'passos' } });
     expect(body.more).toBe(false);
+    // Enxuta: sem campos null, sem rev, e a conta (a mesma nos dois jobs) uma vez só, no topo.
+    expect(body.account).toEqual({ id: TEST_ACCOUNT.id, handle: TEST_ACCOUNT.handle });
+    for (const j of body.jobs) {
+      expect(Object.values(j)).not.toContain(null);
+      expect(j).not.toHaveProperty('rev');
+      expect(j).not.toHaveProperty('account');
+    }
     const one = JSON.parse((await call(mcp, 'list_jobs', { limit: 1, fields: ['summary', 'times'] })).text);
     expect(one.jobs).toHaveLength(1);
     expect(one.more).toBe(true);

@@ -31,3 +31,4 @@ export * from './inbox';
 export * from './review';
 export * from './media';
 export * from './video-script';
+export * from './tool-schema';

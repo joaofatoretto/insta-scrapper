@@ -260,7 +260,7 @@ export const MCP_CREATE_FOLLOW_UP_TOOL_INPUT = z.object({
   after_days: z.number().optional().describe('Dias entre a primeira mensagem de cada pessoa e o follow-up dela (' + FOLLOW_UP_MIN_DAYS + ' a ' + FOLLOW_UP_MAX_DAYS + ', padrão ' + FOLLOW_UP_DEFAULT_DAYS + ').'),
   days: z.number().optional().describe('Prazo desta campanha em dias, a partir de agora (1 a ' + CAMPAIGN_MAX_DAYS + ', padrão ' + CAMPAIGN_DEFAULT_DAYS + ').'),
   name: z.string().max(1_000).optional().describe('Nome (até ' + LEAD_NAME_MAX_CHARS + ' caracteres); padrão: o da campanha, com "(follow-up)".'),
-  open_unlisted: z.boolean().optional().describe('true só se o USUÁRIO disser que pode: abre também a conversa de quem não está na primeira página do inbox. Se houver ali uma resposta não lida, ela fica lida, e o follow-up não sai.'),
+  open_unlisted: z.boolean().optional().describe('true só se o USUÁRIO disser que pode: abre também a conversa de quem não está na primeira página do inbox (sem isso, essas pessoas são puladas). Se houver ali uma resposta não lida, ela fica lida, e o follow-up não sai.'),
 }).strict();
 export const MCP_WRITE_MESSAGES_TOOL_INPUT = z.object({
   campaign,

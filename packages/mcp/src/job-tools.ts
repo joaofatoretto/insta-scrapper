@@ -74,6 +74,13 @@ function viewOut(job: JobView, caps: { params: number; summary: number } = JOB_F
   return o;
 }
 
+/** Um job em list_jobs: sem os campos null e sem rev (que só serve com get_job), e sem a conta quando ela já está no topo. */
+function listed(o: Record<string, unknown>, sharedAccount: boolean): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(o).filter(([k, v]) => k !== 'rev' && (k === 'account' && sharedAccount ? v === null || v === undefined : v !== null && v !== undefined)),
+  );
+}
+
 function checkId(id: unknown): string | null {
   return typeof id === 'string' && JOB_ID_PATTERN.test(id) ? id : null;
 }
@@ -162,13 +169,17 @@ export function listJobsHandler(client: DaemonClient, args: ListJobsArgs): Promi
     const parsed = jobListResultSchema.safeParse(r.result);
     if (!parsed.success) return failure(ErrorCode.INVALID_RESPONSE, 'O daemon respondeu fora do formato.');
     const cutFields = { fields: [] as string[] };
-    const jobs = parsed.data.jobs.map((j) => viewOut(j, JOB_FIELD_CAPS.list, cutFields));
+    const all = parsed.data.jobs;
+    // Quase todo job é da mesma conta: ela vai uma vez, no topo, e só um job sem conta registrada diz account: null.
+    const accounts = all.flatMap((j) => (j.account ? [j.account] : []));
+    const shared = accounts.length > 1 && accounts.every((a) => a.id === accounts[0]!.id && a.handle === accounts[0]!.handle) ? accounts[0]! : null;
+    const jobs = all.map((j) => listed(viewOut(j, JOB_FIELD_CAPS.list, cutFields), shared !== null));
     const fieldsCut = [...new Set(cutFields.fields)];
     const build = (n: number) => {
       const truncated: Record<string, unknown> = {};
       if (fieldsCut.length > 0) truncated.fields = fieldsCut;
       if (n < jobs.length) truncated.jobs = { shown: n, of: jobs.length };
-      return { jobs: jobs.slice(0, n), more: parsed.data.more || n < jobs.length, ...(Object.keys(truncated).length > 0 ? { truncated } : {}) };
+      return { ...(shared !== null ? { account: shared } : {}), jobs: jobs.slice(0, n), more: parsed.data.more || n < jobs.length, ...(Object.keys(truncated).length > 0 ? { truncated } : {}) };
     };
     return out(fitList(jobs.length, build).text);
   });

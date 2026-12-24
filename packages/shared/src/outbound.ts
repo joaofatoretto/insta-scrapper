@@ -155,11 +155,11 @@ export const OUTBOUND_WAIT_MAX_S = 120;
 export const ENGAGE_ACTIONS = [...FOLLOW_ACTIONS, ...LIKE_ACTIONS, 'comment'] as const;
 export type EngageAction = (typeof ENGAGE_ACTIONS)[number];
 
-const waitS = z.number().optional().describe('Quanto esperar antes de devolver o id do job, em segundos (0 a ' + OUTBOUND_WAIT_MAX_S + ', padrão ' + OUTBOUND_WAIT_DEFAULT_S + ').');
+const waitS = z.number().optional().describe('Segundos a esperar pelo resultado (0 a ' + OUTBOUND_WAIT_MAX_S + ', padrão ' + OUTBOUND_WAIT_DEFAULT_S + ').');
 const text = z.string().max(MESSAGE_MAX_CHARS * 4).describe('O texto, até ' + MESSAGE_MAX_CHARS + ' caracteres; quebras de linha valem.');
 // Tipos largos de propósito: o MCP valida e responde BAD_REQUEST com o que vale.
 export const MCP_DRAFT_DM_TOOL_INPUT = {
-  handle: z.string().max(2_048).describe('Para quem: "@handle", "handle" ou a URL do perfil, de alguém já lido (get_profile).'),
+  handle: z.string().max(2_048).describe('"@handle", "handle" ou URL do perfil.'),
   text,
   wait_s: waitS,
 };
