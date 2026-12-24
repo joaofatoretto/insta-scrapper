@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Revisão de mensagens</title>
+    <link rel="icon" href="/revisao/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/revisao/style.css" />
+    <script src="/revisao/app.js" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="side" id="side" aria-label="Campanhas e envios"></aside>
+      <main id="main" tabindex="-1">
+        <div id="alerts"></div>
+        <header id="head"></header>
+        <div id="feed"></div>
+      </main>
+    </div>
+    <footer class="bar" id="bar" hidden></footer>
+    <p class="sr" id="live" role="status" aria-live="polite"></p>
+    <dialog id="dialog"></dialog>
+    <noscript>Esta página precisa de JavaScript.</noscript>
+  </body>
+</html>

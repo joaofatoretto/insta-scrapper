@@ -73,6 +73,7 @@ const approve = onMessage(outboundApproveParamsSchema, (box, { id, text, by, via
   return box.approve(id, text, by, via);
 });
 const cancel = onMessage(outboundIdParamsSchema, (box, { id }) => box.cancel(id));
+const reopen = onMessage(outboundIdParamsSchema, (box, { id }, ctx) => (campaignOf(ctx.store, id) === null ? box.reopen(id) : new Campaigns(ctx.store).reopen(id)));
 const resolve = onMessage(outboundResolveParamsSchema, (box, { id, sent }) =>
   sent ? box.sent(id, 'user') : box.get(id)?.status === 'uncertain' ? box.failed(id, ErrorCode.SEND_REFUSED) : { ok: false, code: ErrorCode.WRONG_STATUS, message: 'Só uma mensagem sem resposta certa (uncertain) se confere.' });
 
@@ -97,6 +98,7 @@ export function registerOutboundMethods(registry: MethodRegistry): MethodRegistr
     .register(Method.outbound_edit, edit)
     .register(Method.outbound_approve, approve)
     .register(Method.outbound_cancel, cancel)
+    .register(Method.outbound_reopen, reopen)
     .register(Method.outbound_resolve, resolve)
     .register(OUTBOUND_FAIL, fail)
     .register(Method.outbound_write, outboundWrite)

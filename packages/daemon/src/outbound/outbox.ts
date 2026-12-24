@@ -148,6 +148,18 @@ export class Outbox {
     });
   }
 
+  /**
+   * Desfaz a aprovação, ou a desistência do próprio usuário (sem código), enquanto nada saiu: volta a rascunho, e só uma nova aprovação a envia. Quem está em
+   * sending, ou já passou por ali, nunca volta.
+   */
+  reopen(id: string): OutboxResult {
+    return this.#change(id, ['approved', 'cancelled'], (m, now) => {
+      if (m.status === 'cancelled' && (m.code !== null || m.text === null)) return no(ErrorCode.WRONG_STATUS, 'Esta mensagem não foi rejeitada por você, ou o texto dela já foi apagado: não volta.');
+      this.#revoke(id, now);
+      this.#run("UPDATE messages SET status = 'draft', code = NULL, updated_at = ? WHERE id = ?", now, id);
+    });
+  }
+
   /** Há aprovação que vale agora? */
   approved(id: string): boolean {
     return this.#all(`SELECT 1 FROM messages m JOIN message_approvals a ON ${VALID} WHERE m.id = ? AND m.status = 'approved'`, id).length > 0;

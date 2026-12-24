@@ -36,6 +36,7 @@ import { registerCampaignMethods } from './campaigns/methods';
 import { CampaignScheduler } from './campaigns/scheduler';
 import { InboxMemory } from './inbox/memory';
 import { registerInboxMethods } from './inbox/methods';
+import { ReviewPage } from './review/server';
 import { Outbox } from './outbound/outbox';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
@@ -45,7 +46,7 @@ import { resolveVideoScriptDir } from './video-script/config';
 import { registerVideoScriptMethods } from './video-script/method';
 import { join } from 'node:path';
 import { existsSync, unlinkSync } from 'node:fs';
-import { EXTENSION_RELOAD_PENDING_FILE } from '@insta/shared';
+import { EXTENSION_RELOAD_PENDING_FILE, Method, REVIEW_PATH } from '@insta/shared';
 import { stateDir } from './state-file';
 
 export interface DaemonOptions {
@@ -83,6 +84,8 @@ export interface DaemonOptions {
    * imagens para jpg (padrão: o ffmpeg; null = sem conversão).
    */
   videoScript?: { dir?: string | null; convert?: ImageConverter | null };
+  /** A pasta dos arquivos da página de revisão (sessão 6.4), feita pelo build; ausente = a página responde que falta o build. */
+  reviewDir?: string;
 }
 
 export interface Daemon {
@@ -260,6 +263,10 @@ export function createDaemon(options: DaemonOptions): Daemon {
   });
   ctx.campaigns = campaigns;
 
+  // Página de revisão (sessão 6.4), neste mesmo servidor. Só usa os métodos do registro.
+  const review = new ReviewPage({ dir: options.reviewDir ?? null, store, log, dispatch: (method, params) => methods.dispatch(method, params, ctx), extensionConnected: () => extension.connected });
+  methods.register(Method.review_hold, (params) => review.hold(params));
+
   function sendJson(res: http.ServerResponse, status: number, body: unknown, closeAfter = false): void {
     const data = JSON.stringify(body);
     res.writeHead(status, {
@@ -335,7 +342,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
     // O nome do método passou pela regex do schema; nunca loga params nem resultado.
     const name = methods.has(method) ? method : '(desconhecido)';
     const outcome = out.ok ? 'ok' : isErrorCode(out.error.code) ? out.error.code : '(erro desconhecido)';
-    log('rpc ' + name + ' -> ' + outcome + ' em ' + (Date.now() - started) + ' ms');
+    // Quem mantém a página de revisão aberta avisa a cada poucos segundos: só interessa quando não dá certo.
+    if (method !== Method.review_hold || !out.ok) log('rpc ' + name + ' -> ' + outcome + ' em ' + (Date.now() - started) + ' ms');
     return reply(res, out);
   }
 
@@ -350,6 +358,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
       return sendJson(res, 200, body);
     }
     if (path === '/rpc') return handleRpc(req, res);
+    if (path === REVIEW_PATH || path?.startsWith(REVIEW_PATH + '/')) return review.handle(req, res, path, () => readBody(req));
     return reply(res, rpcErr(ErrorCode.NOT_FOUND, 'Rota inexistente.'));
   }
 

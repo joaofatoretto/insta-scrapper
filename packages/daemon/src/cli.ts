@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { resolveConfigDir, resolveDataDir, resolveExtensionId, resolvePort, tokenPath } from '@insta/shared/node';
 import { createDaemon } from './daemon';
 import { GovernorConfigError, loadGovernorConfig } from './governor/config';
@@ -53,7 +54,7 @@ try {
 
 let daemon: ReturnType<typeof createDaemon>;
 try {
-  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say, download: { libraryDir }, videoScript: { dir: videoScriptDir } });
+  daemon = createDaemon({ port, configDir, dataDir, extensionId, governorConfig, logger: say, download: { libraryDir }, videoScript: { dir: videoScriptDir }, reviewDir: fileURLToPath(new URL('./review', import.meta.url)) });
 } catch (err) {
   if (err instanceof StateFileError) say('estado inválido: ' + err.message);
   else if (err instanceof AudienceConfigError) say(err.message);

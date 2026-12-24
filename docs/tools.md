@@ -766,9 +766,19 @@ Escrever e agir (sessão 6.1; schemas em `packages/shared/src/outbound.ts`): **s
 
 `box_type` e `box_submit` vão só do daemon para a extensão: não existem no `/rpc`. `box_submit` responde `refused` só quando é certo que nada foi clicado; um erro dele quer dizer "não se sabe", e a mensagem fica `uncertain`.
 
-Só do banco: `outbound_create` (`{ kind: 'dm', userId | handle, text }` ou `{ kind: 'comment', shortcode, text }`), `outbound_get`, `outbound_edit` (derruba a aprovação; numa campanha, com as checagens de `write_messages`), `outbound_approve` (`{ id, text, by, via }`: `text` é o que quem aprova viu, e tem de ser o guardado; `via` `terminal` ou `page`), `outbound_cancel` e `outbound_resolve` (`{ id, sent }`).
+Só do banco: `outbound_create` (`{ kind: 'dm', userId | handle, text }` ou `{ kind: 'comment', shortcode, text }`), `outbound_get`, `outbound_edit` (derruba a aprovação; numa campanha, com as checagens de `write_messages`), `outbound_approve` (`{ id, text, by, via }`: `text` é o que quem aprova viu, e tem de ser o guardado; `via` `terminal` ou `page`), `outbound_cancel`, `outbound_reopen` (`{ id }`, sessão 6.4: desfaz uma aprovação, ou uma desistência do usuário, enquanto nada saiu; volta a rascunho, e uma rejeitada de campanha passa de novo pelas checagens de `write_messages`) e `outbound_resolve` (`{ id, sent }`).
 
 Campanhas (sessão 6.2; schemas em `packages/shared/src/campaigns.ts`), só do banco, menos `campaign_create`, que pergunta à aba a conta ativa: `campaign_create`, `campaign_write`, `campaign_get` (`{ campaign, show?, offset?, limit? }`; com `show: "draft"` registra o que mostrou e devolve o `review`), `campaign_approve` (`{ campaign, reviews, select, by, via }`, `select` `{ ids }`, `{ all: true }` ou `{ filter }`), `campaign_list`, `campaign_pause` (`{ campaign, end? }`) e `campaign_resume`.
+
+## Página de revisão (sessão 6.4)
+
+`pnpm review` abre a página em que o usuário revisa as mensagens das campanhas (`http://127.0.0.1:47822/revisao`, ou a porta de `INSTA_PORT`) e a mantém aberta enquanto roda. Com o daemon já no ar, só o avisa; sem daemon, começa um, que para junto. É o que o card do Jarvis roda: o endereço sai na saída dele. A segurança e as decisões estão em [arquitetura.md](arquitetura.md#página-de-revisão-sessão-64).
+
+- **Teclas:** `J` e `K` andam, `A` aprova, `R` rejeita, `E` edita (`Ctrl Enter` salva, `Esc` desiste), `Z` desfaz a última decisão, `Shift A` aprova, depois de perguntar, os rascunhos que já apareceram na tela.
+- **Rejeitar** pula o lead nesta campanha (`skipped`, `CANCELLED`). Se era o último por resolver, a campanha termina; desfazer a traz de volta **pausada** (`code: "REOPENED"`), e só o usuário a retoma.
+- `campaign_status` mostra o que foi feito na página, com `approvedVia: "page"`.
+
+`review_hold` (`{ holder, on }`, no `/rpc`, sem tool) é o aviso de `pnpm review`. As rotas da página, `POST /revisao/api/<operação>`, não são do `/rpc`: só a página as usa, com uma sessão própria. Operações, com os tipos em `packages/daemon/src/review/types.ts`: `overview` (o painel), `messages`, `message`, `approve`, `edit`, `reject`, `undo`, `resolve`, `pause` e `resume`.
 
 ## Métodos de job no `/rpc`
 

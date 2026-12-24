@@ -147,7 +147,7 @@ export const campaignViewSchema = z.object({
   id: z.string(),
   name: z.string(),
   status: z.enum(CAMPAIGN_STATUSES),
-  /** Por que está pausada ou acabou: USER, BREAKER, DEADLINE, ENDED, COMPLETED ou o código do que a parou. */
+  /** Por que está pausada ou acabou: USER, REOPENED (tinha acabado, e o usuário desfez uma rejeição), DEADLINE, ENDED, COMPLETED ou o código do que a parou. */
   code: z.string().nullable(),
   baseText: z.string(),
   warmup: z.enum(CAMPAIGN_WARMUPS),

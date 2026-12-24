@@ -147,6 +147,8 @@ export const Method = {
   /** Grava quem aprovou, quando e exatamente que texto para que pessoa (pnpm -s insta approve). */
   outbound_approve: 'outbound_approve',
   outbound_cancel: 'outbound_cancel',
+  /** Desfaz uma aprovação ou uma desistência do usuário, enquanto nada saiu: volta a rascunho (página de revisão, sessão 6.4). */
+  outbound_reopen: 'outbound_reopen',
   /** O usuário diz se uma mensagem uncertain foi ou não (pnpm -s insta resolve). */
   outbound_resolve: 'outbound_resolve',
   // Campanhas (sessão 6.2), resolvidos pelo daemon; só campaign_create pergunta algo à aba (a conta ativa). Quem envia é o agendador, por jobs 'outbound'.
@@ -177,6 +179,9 @@ export const Method = {
   suppression_add: 'suppression_add',
   /** Tira uma pessoa da supressão. Nenhuma tool chama: é do usuário, num terminal (pnpm -s insta unsuppress). */
   suppression_remove: 'suppression_remove',
+  // Página de revisão (sessão 6.4).
+  /** Quem abriu a página (pnpm review) diz, de tempo em tempo, que ela continua aberta: só assim ela ganha uma sessão. */
+  review_hold: 'review_hold',
   // Escrever e agir na aba (sessão 6.1): só os jobs 'outbound' e 'engage' os chamam.
   /** Escreve a mensagem na caixa já aberta e, se for um envio, confere tudo de novo, envia e confirma. Uma licença dm_new, dm_reply ou comment. */
   outbound_write: 'outbound_write',

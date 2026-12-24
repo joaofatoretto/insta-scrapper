@@ -15,7 +15,8 @@
     "net-probe": "node packages/daemon/dist/net-probe.js",
     "breaker": "node packages/daemon/dist/breaker-cli.js",
     "insta": "node packages/daemon/dist/insta-cli.js",
-    "chrome": "node scripts/insta-chrome.mjs"
+    "chrome": "node scripts/insta-chrome.mjs",
+    "review": "node packages/daemon/dist/review-cli.js"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

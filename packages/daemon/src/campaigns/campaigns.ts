@@ -24,6 +24,9 @@ const no = (code: ErrorCodeValue, message: string): CampaignError => ({ ok: fals
 
 /** Pulados, não falhos: a pessoa não devia receber, e nada foi tentado de verdade. */
 const SKIP_CODES: readonly string[] = [ErrorCode.SUPPRESSED, ErrorCode.ALREADY_CONTACTED, ErrorCode.REPLIED, ErrorCode.DUPLICATE_MESSAGE];
+/** Por que uma campanha terminou sozinha, sem ninguém por resolver; e por que voltou (reopen). */
+const COMPLETED = 'COMPLETED';
+const REOPENED = 'REOPENED';
 /** Um lead ainda por resolver, com a mensagem m dele. */
 const OPEN = "(e.code IS NULL AND (e.message_id IS NULL OR m.status IN ('draft', 'approved', 'sending')))";
 
@@ -179,6 +182,32 @@ export class Campaigns {
   rewrite(messageId: string, text: string): OutboxResult {
     const found = campaignOf(this.#store, messageId);
     return found === null ? no(ErrorCode.NOT_FOUND, 'Mensagem não encontrada.') : this.write(found.campaign, found.entry.user_id, text);
+  }
+
+  /**
+   * Desfaz a aprovação ou a rejeição de uma mensagem de campanha. Uma rejeitada volta com as checagens de um texto novo, porque nesse meio tempo a pessoa pode
+   * ter sido contatada e outra pode ter ficado com o mesmo texto. Se era a última, a campanha tinha terminado: volta pausada, e só o usuário a retoma.
+   */
+  reopen(messageId: string): OutboxResult {
+    return this.#store.transaction((): OutboxResult => {
+      const found = campaignOf(this.#store, messageId);
+      const box = new Outbox(this.#store);
+      const m = box.get(messageId);
+      if (found === null || m === null) return no(ErrorCode.NOT_FOUND, 'Mensagem não encontrada.');
+      const { campaign: c, entry: e } = found;
+      if (m.status === 'cancelled' && m.text !== null) {
+        if ((c.status === 'done' && c.code !== COMPLETED) || this.#store.now() >= c.deadline) return no(ErrorCode.WRONG_STATUS, 'A campanha já acabou: a mensagem não volta.');
+        const why = this.#unfit(e.user_id, c.id);
+        if (why !== null) return no(why.code, why.message);
+        const k = this.#textKey(c, e, m.text);
+        if (!k.ok) return k;
+        const conflict = box.conflict({ id: m.id, personId: e.user_id, shortcode: null, text: m.text });
+        if (conflict !== null) return conflict;
+      }
+      const r = box.reopen(messageId);
+      if (r.ok) this.#run("UPDATE campaigns SET status = 'paused', code = ?, updated_at = ? WHERE id = ? AND status = 'done' AND code = ?", REOPENED, this.#store.now(), c.id, COMPLETED);
+      return r;
+    });
   }
 
   writeAll(c: CampaignRow, messages: readonly { lead: string; text: string }[]): { saved: number; failed: number; failures: CampaignFailure[] } {
