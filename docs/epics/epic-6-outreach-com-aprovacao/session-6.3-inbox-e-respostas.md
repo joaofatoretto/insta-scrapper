@@ -96,3 +96,7 @@ Sem ver respostas a campanha fica cega. Mesmo cuidado do Zap com conversas não 
 - Varredura do branch contra o banco local: nada real.
 - **Pendente:** a resposta da outra conta ainda não chegou, então "uma resposta de conta de teste muda o lead para `respondeu`" está provado só com a aba simulada. Falta o usuário responder; depois, rodo `check_inbox` de novo.
 - Levada à `main` por fast-forward.
+
+### 2026-12-23 — Claude (coordenador)
+
+**Verificação pendente, segunda tentativa:** `check_inbox` de novo às 23:07 de 23/12/2026, com o código final do épico: a resposta da outra conta do usuário ainda não chegou. Continua faltando ver ao vivo um lead passar a `respondeu`.

@@ -99,3 +99,14 @@ Vale a decisão mais nova do usuário (`discardedSince`). **Descartado depois da
 
 #### Próximo passo (fora desta sessão)
 - **O toque de aquecimento** (curtir ou seguir): o agendador não começa um para quem está descartado, mas um que já estava na fila ou na pausa não confere o descarte antes do clique.
+
+### 2026-12-23 — Claude (coordenador)
+
+**Revisão do coordenador: sessão aceita, depois de uma volta.**
+
+- Li as regras do follow-up, o job, o agendador, o relatório, a migração 18, as mudanças no `Outbox` e a lista de testes, e olhei as telas do relatório e dos follow-ups. Um follow-up por pessoa, para sempre; só depois de uma primeira mensagem confirmada, da mesma conta; o inbox e a conversa aberta são lidos antes, e na dúvida ele não sai.
+- **Devolvi uma vez:** um lead descartado depois de aprovado ainda recebia a primeira mensagem (vinha da 6.2). Corrigido e coberto por testes: a regra está em `contactRefusal`, conferida na aprovação, no agendador, durante a digitação e na transação do clique; uma DM avulsa aprovada antes do descarte também não sai.
+- `pnpm -r build` e `pnpm -r typecheck` com código 0; testes: shared 283, extension 754, daemon 880, mcp 166. O preparo do Chromium em `hook-browser.test.ts` estourou o prazo com a máquina carregada; sozinho, passou.
+- **No banco real**, pelo servidor MCP compilado: `campaign_report` diz 1 enviada, 0 respostas, 0 conversões, como no SQL. Continuam só as duas DMs de teste (6.1 e 6.2); nada foi enviado nesta sessão; nenhuma campanha ativa, nenhuma mensagem à espera, nenhum sinal de bloqueio.
+- Varredura do que entra no commit contra o banco local: nada real.
+- **Fica aberto:** o toque de aquecimento já na fila não confere o descarte antes do clique (só curtir ou seguir, nunca uma mensagem).
