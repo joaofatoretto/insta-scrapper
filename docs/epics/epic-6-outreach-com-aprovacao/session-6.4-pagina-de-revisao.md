@@ -91,3 +91,7 @@ Aprovar dezenas de mensagens no chat é ruim; a página mostra a ficha do lead a
 - No worktree: `pnpm -r build`, `pnpm -r typecheck` e `pnpm -r test` com código 0 (shared 283, extension 754, daemon 825, mcp 164).
 - **T4:** levada à `main` por fast-forward, compilada, e o daemon reiniciado da `main`. `pnpm review` achou o daemon no ar e disse o endereço; a página abriu (200, com a política fechada); sem Origin, com outro Origin e sem token as rotas recusaram; com a sessão, o painel trouxe a campanha de teste. Card "Revisão de mensagens" fixado no Highlights (script `review`). O clique no card, dentro do Jarvis, fica para o usuário: testei o mesmo comando que ele roda.
 - Varredura do branch contra o banco local: nada real.
+
+### 2026-12-23 — Claude (coordenador)
+
+**Card do Jarvis:** o usuário clicou no card "Revisão de mensagens" e disse que está feito. Era o que faltava ver da T4.

@@ -100,3 +100,10 @@ Sem ver respostas a campanha fica cega. Mesmo cuidado do Zap com conversas não 
 ### 2026-12-23 — Claude (coordenador)
 
 **Verificação pendente, segunda tentativa:** `check_inbox` de novo às 23:07 de 23/12/2026, com o código final do épico: a resposta da outra conta do usuário ainda não chegou. Continua faltando ver ao vivo um lead passar a `respondeu`.
+
+### 2026-12-23 — Claude (coordenador)
+
+**Verificação pendente feita: o "Pronto quando" está completo.**
+
+- O usuário respondeu da outra conta à DM de teste. `check_inbox`, pelo servidor MCP compilado, mostrou 1 resposta nova e o lead passou de `contatado` a `respondeu`, com o motivo no histórico. A conversa continua não lida: nada foi aberto.
+- `dm_replies` tem só a pessoa, a conta, a conversa e as horas. `campaign_report` passou a dizer 1 resposta em 1 enviada.
