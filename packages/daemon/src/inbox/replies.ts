@@ -5,13 +5,10 @@ import { ErrorCode } from '@insta/shared';
 import type { ErrorCodeValue } from '@insta/shared';
 import type { DirectMessage } from '@insta/shared/ig';
 import type { Store } from '../db/store';
-import { correctedAt } from '../campaigns/rules';
+import { CLOCK_SKEW_MS, correctedAt } from '../campaigns/rules';
 import { Leads } from '../leads/leads';
 import { Outbox } from '../outbound/outbox';
 import type { SeenReply } from './memory';
-
-/** Quanto o relógio daqui pode estar adiantado em relação ao do Instagram. */
-const CLOCK_SKEW_MS = 5 * 60_000;
 
 /** Já saiu daqui, ou pode ter saído, uma DM para esta pessoa? */
 export const messagedFromHere = (store: Store, userId: string): boolean =>

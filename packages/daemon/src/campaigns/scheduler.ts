@@ -25,7 +25,7 @@ import type { JobRecord } from '../jobs/types';
 import { suppressionOf } from '../leads/suppression';
 import { Outbox } from '../outbound/outbox';
 import { Campaigns } from './campaigns';
-import { alreadyContacted } from './rules';
+import { contactRefusal, followUpDueAt } from './rules';
 import type { CampaignRow, EntryRow } from './rules';
 
 /** De quanto em quanto tempo confere de novo o que não avisa quando muda: a aba, a conta, um envio terminando. */
@@ -213,7 +213,8 @@ export class CampaignScheduler {
       this.#space(id);
       this.#pause(id, ErrorCode.SEND_UNCERTAIN);
     } else if (e.m_status === 'failed') {
-      this.#space(id);
+      // Um follow-up que parou antes de escrever a alguém não atrasa os envios de ninguém.
+      if (e.m_code !== ErrorCode.REPLY_UNKNOWN) this.#space(id);
       if (e.m_code === ErrorCode.SEND_REFUSED) this.#pause(id, ErrorCode.SEND_REFUSED);
     } else if (on) this.#notSent(e, job);
     this.#drop(job);
@@ -319,7 +320,7 @@ export class CampaignScheduler {
       const r = this.#startNext(c, entries);
       if (r === 'started') return idle(POLL_MS);
       if (r === 'again') return 0;
-      wait([c], 'WARMUP', r);
+      wait([c], c.follow_up_of === null ? 'WARMUP' : ErrorCode.TOO_EARLY, r);
       later = later === null ? r : Math.min(later, r);
     }
     return idle((later ?? now + POLL_MS) - now);
@@ -340,10 +341,12 @@ export class CampaignScheduler {
   /** Começa o próximo passo desta campanha. 'again' = alguém foi pulado, escolha de novo; um número = só depois dessa hora. */
   #startNext(c: CampaignRow, entries: readonly Pending[]): 'started' | 'again' | number {
     const now = this.#o.clock.now();
-    const due = (e: Pending) => c.warmup === 'none' || (e.warmed_at !== null && e.warmed_at + CAMPAIGN_WARMUP_LEAD_MS <= now);
-    const e = entries.find(due) ?? entries.find((x) => x.warmed_at === null);
-    if (e === undefined) return Math.min(...entries.map((x) => x.warmed_at! + CAMPAIGN_WARMUP_LEAD_MS));
     const { store } = this.#o;
+    // A partir de quando cada uma pode sair; null = falta o toque. Num follow-up, os dias desde a primeira (sem ela, é pulado abaixo).
+    const from = (e: Pending) => (c.follow_up_of !== null ? (followUpDueAt(store, c, e.user_id) ?? 0) : c.warmup === 'none' ? 0 : e.warmed_at === null ? null : e.warmed_at + CAMPAIGN_WARMUP_LEAD_MS);
+    const due = (e: Pending) => (from(e) ?? Infinity) <= now;
+    const e = entries.find(due) ?? entries.find((x) => from(x) === null);
+    if (e === undefined) return Math.min(...entries.map((x) => from(x)!));
     return store.transaction(() => {
       // Enquanto a aba respondia, tudo pode ter mudado.
       const m = this.#box.get(e.message_id!);
@@ -351,7 +354,7 @@ export class CampaignScheduler {
       // O que se sabe só pelo banco se resolve aqui, sem abrir o perfil de ninguém. O job confere tudo de novo.
       const handle = store.getUser(e.user_id)?.username ?? m.handle ?? undefined;
       const skip = suppressionOf(store, { userId: e.user_id, ...(handle !== undefined ? { handle } : {}) }).length > 0 ? ErrorCode.SUPPRESSED
-        : alreadyContacted(store, e.user_id, m.id) ? ErrorCode.ALREADY_CONTACTED : null;
+        : (contactRefusal(store, c, e.user_id, m.id)?.code ?? null);
       if (skip !== null) {
         this.#box.failed(m.id, skip);
         return 'again';

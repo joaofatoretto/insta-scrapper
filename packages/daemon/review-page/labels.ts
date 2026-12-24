@@ -1,11 +1,14 @@
 // O que os códigos, as datas e os números viram na tela da página de revisão. Sem DOM: testado à parte.
-import type { BlockCode, CampaignEntryStatus, CampaignView } from '@insta/shared';
+import type { BlockCode, CampaignEntryStatus, CampaignStatus, CampaignView, LeadInteraction, ReportNumbers } from '@insta/shared';
 
 /** Por que uma mensagem não foi, foi pulada ou não pôde ser aprovada. */
 const REASONS: Record<string, string> = {
   SUPPRESSED: 'Está na lista de supressão: nunca recebe mensagem.',
-  ALREADY_CONTACTED: 'Esta pessoa já foi contatada: não recebe outra primeira mensagem.',
+  ALREADY_CONTACTED: 'Já houve outro contato com esta pessoa: esta mensagem não sai para ela.',
   REPLIED: 'Esta pessoa já respondeu: nenhuma mensagem de campanha sai para ela.',
+  WRONG_STATUS: 'O lead foi descartado, ou não está mais no funil: a mensagem não sai.',
+  TOO_EARLY: 'Ainda não passaram os dias pedidos desde a primeira mensagem.',
+  REPLY_UNKNOWN: 'Não deu para ter certeza de que esta pessoa não respondeu: o follow-up não sai.',
   DUPLICATE_MESSAGE: 'Este mesmo texto já foi enviado para esta pessoa.',
   IN_CAMPAIGN: 'Esta pessoa já está em outra campanha.',
   CANCELLED: 'Rejeitada por você.',
@@ -91,6 +94,25 @@ const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFra
 export const short = (n: number): string => compact.format(n).replace(/\s/g, ' ');
 export const plural = (n: number, one: string, many: string): string => n + ' ' + (n === 1 ? one : many);
 
+// O relatório (sessão 6.5) ---------------------------------------------------------------------------------------------------------
+
+/** REPORT_SMALL_SAMPLE e REPORT_RECENT_DAYS, só para as frases: quem decide o que é pouco é o daemon (small). Um teste confere que são iguais. */
+export const SMALL_SAMPLE = 30;
+export const RECENT_DAYS = 7;
+
+const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+/** Quantas responderam, sempre com o total ao lado. A porcentagem só existe com gente bastante, e nunca sem a faixa dela. */
+export function replies(n: ReportNumbers): { count: string; rate: string | null } {
+  const r = n.small ? null : n.replyRate;
+  return { count: n.replied + ' de ' + n.sent, rate: r === null ? null : percent.format(r.value) + ' (de ' + percent.format(r.low) + ' a ' + percent.format(r.high) + ')' };
+}
+export const conversions = (n: ReportNumbers): string => n.converted + ' de ' + n.sent;
+
+export const INTERACTION: Record<LeadInteraction, string> = {
+  commented: 'Comentou num post', liked: 'Curtiu um post', follower: 'Segue um criador', following: 'É seguido por um criador', suggested: 'Sugerido pelo Instagram', manual: 'Adicionado por você',
+};
+export const CAMPAIGN_STATUS: Record<CampaignStatus, string> = { active: 'Ativa', paused: 'Pausada', done: 'Terminada' };
+
 const time = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short' });
 const dayYear = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -145,6 +167,7 @@ export function waitingText(w: CampaignView['waiting'], now: number): string | n
     case 'GAP': return w.until === null ? 'Esperando o intervalo entre envios.' : 'Próximo envio só depois das ' + clock(w.until, now) + '.';
     case 'IN_PROGRESS': return 'Um envio está em andamento.';
     case 'WARMUP': return 'Esperando o tempo entre o toque de aquecimento e a mensagem.';
+    case 'TOO_EARLY': return w.until === null ? 'Esperando os dias desde a primeira mensagem de cada pessoa.' : 'O próximo follow-up pode sair ' + moment(w.until, now) + ', quando completar os dias desde a primeira mensagem.';
     case 'NOT_APPROVED': return 'Nenhuma mensagem aprovada à espera.';
     case 'BUDGET_EXHAUSTED': return 'O limite de envios acabou por agora' + back;
     case 'OUTSIDE_ACTIVE_HOURS': return 'Fora do horário ativo' + back;

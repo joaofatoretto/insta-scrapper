@@ -12,7 +12,7 @@ import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Method } from '@insta/shared';
 import { teardown } from './comments-setup';
-import { openReview, person, textOf } from './review-setup';
+import { followUpTextOf, openReview, person, textOf } from './review-setup';
 import type { Review } from './review-setup';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -330,6 +330,97 @@ describe.skipIf(!CHROME)('a página de revisão num navegador', () => {
     await expect.poll(() => tab.text('.card .bubble')).toBe('Ana, um texto só para você.');
     expect((await s.drafts()).entries[0]!.text).toBe('Ana, um texto só para você.');
     expect(await s.counts()).toMatchObject({ approved: 0, draft: 3 });
+  });
+
+  const report = async (tab: Tab): Promise<void> => {
+    await tab.run('document.querySelector("[data-k=view-report]").click()');
+    await expect.poll(() => tab.text('.report .figures')).not.toBeNull();
+  };
+
+  it('relatório: com pouca gente só a conta, sem porcentagem; e nenhuma tecla decide nada com ele aberto', async () => {
+    const { s, tab } = await open({ before: (r) => {
+      for (const i of [0, 1]) r.sent(i);
+      r.leads.markReplied(person(0).id, 'respondeu');
+    }, cards: 1 });
+    await report(tab);
+    const text = (await tab.text('.report'))!;
+    expect(text).toContain('1 de 2');
+    expect(text).toContain('amostra pequena');
+    expect(text).not.toContain('%');
+    expect(text).toContain('nunca foi lido por inteiro');
+    expect(await tab.text('[data-k=view-report]')).toBe('Relatório');
+    for (const [k, shift] of [['j'], ['k'], ['a'], ['r'], ['e'], ['a', true], ['z']] as [string, boolean?][]) await tab.key(k, { shift: shift === true });
+    await later();
+    expect(await tab.run('[document.querySelector("dialog").open, document.querySelectorAll(".card, .foot, textarea").length, document.querySelector("#bar").hidden]')).toEqual([false, 0, true]);
+    expect(await s.counts()).toMatchObject({ draft: 1, approved: 0, skipped: 0, sent: 2 });
+    // Outro envio aparece sozinho; todas as campanhas, a um clique.
+    s.sent(2);
+    await expect.poll(() => tab.text('.report .figures'), { timeout: 10_000 }).toContain('1 de 3');
+    expect(await tab.text('.report')).not.toContain('Por campanha');
+    await tab.run('document.querySelector("[data-k=rep-all]").click()');
+    await expect.poll(() => tab.text('.report')).toContain('Por campanha');
+    expect(tab.problems).toEqual([]);
+  });
+
+  it('relatório: um texto pela metade não se perde, e de volta à revisão as teclas valem de novo', async () => {
+    const { s, tab } = await open({ people: 2, before: (r) => r.sent(0), cards: 1 });
+    await tab.key('e');
+    await tab.send('Input.insertText', { text: ' Mais um pedaço.' });
+    await tab.run('document.querySelector("[data-k=view-report]").click()');
+    expect(await tab.run('document.querySelector("textarea").value')).toBe(textOf(1) + ' Mais um pedaço.');
+    expect(await tab.text('.report')).toBeNull();
+    await tab.key('Escape');
+    await report(tab);
+    await tab.run('document.querySelector("[data-k=view-draft]").click()');
+    await expect.poll(tab.states).toEqual(['draft']);
+    await later();
+    await tab.key('a');
+    await expect.poll(async () => (await s.counts()).approved).toBe(1);
+  });
+
+  it('relatório: com 30 pessoas ou mais, a taxa vem com a faixa e a conta; sem envio nenhum, ele diz isso', async () => {
+    const { tab } = await open({ people: 40, before: (r) => {
+      for (let i = 0; i < 40; i++) r.sent(i);
+      for (const i of [0, 1, 2]) r.leads.markReplied(person(i).id, 'respondeu');
+    }, cards: 0 });
+    await report(tab);
+    expect(await tab.text('.report .figures')).toContain('3 de 40');
+    expect(await tab.text('.report .figures')).toContain('7,5% (de 2,6% a 19,9%)');
+    expect(await tab.text('.report .figures')).not.toContain('amostra pequena');
+  });
+
+  it('relatório vazio: diz que nada saiu, sem número nenhum', async () => {
+    const { tab } = await open();
+    await tab.run('document.querySelector("[data-k=view-report]").click()');
+    await expect.poll(() => tab.text('.report .empty h3')).toBe('Nenhuma mensagem enviada ainda');
+    expect(await tab.text('.report .figures')).toBeNull();
+  });
+
+  it('follow-up: o cartão mostra os dois textos, também na edição, diz quando pode sair, e A aprova só o novo', async () => {
+    let id = '';
+    const { s, tab } = await open({ people: 2, before: (r) => {
+      r.sent(0, 1);
+      r.sent(1, 6);
+      // A retenção já apagou o texto da segunda.
+      id = r.followUp([0, 1]);
+      r.store.db.sql.prepare("UPDATE messages SET text = NULL WHERE user_id = ? AND status = 'sent'").run(person(1).id);
+    } });
+    expect(await tab.text('#head')).toContain('Follow-up de Teste');
+    expect(await tab.text('.card .earlier blockquote')).toBe(textOf(0));
+    expect(await tab.text('.card .earlier')).toContain('já enviada');
+    expect(await tab.text('.card .bubble')).toBe(followUpTextOf(0));
+    expect(await tab.text('.card .which')).toBe('Follow-up para aprovar');
+    expect(await tab.text('.card .msg')).toMatch(/Só sai .* ou depois/);
+    expect(await tab.text('.card:nth-child(2) .earlier')).toContain('já foi apagado');
+    expect(await tab.text('.card:nth-child(2) .msg')).not.toContain('Só sai');
+    await tab.key('e');
+    expect(await tab.text('.card .earlier blockquote')).toBe(textOf(0));
+    await tab.key('Escape');
+    await later();
+    await tab.key('a');
+    await expect.poll(async () => (await s.rpc(Method.campaign_get, { campaign: id })).result.campaign.counts.approved).toBe(1);
+    await report(tab);
+    expect(await tab.text('.report')).toContain('Este é o relatório de Teste');
   });
 
   it('fechada a revisão, a tela para e diz como voltar; aberta de novo, segue de onde estava', async () => {

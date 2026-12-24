@@ -158,12 +158,15 @@ export const outboundWrite: MethodHandler = async (params, ctx) => {
     forwardToExtension<unknown, R>(method, { ...schema, timeoutMs: timeoutMs + SCROLL_DAEMON_MARGIN_MS })(body, ctx);
 
   const send = action === 'send';
+  const campaign = campaignOf(ctx.store, id);
   /** Tudo o que pode ter mudado enquanto a pessoa "digitava". null = pode seguir. */
   const stop = (): RpcResponse | null => {
     if (ctx.signal?.aborted) return rpcErr(ErrorCode.TIMEOUT, 'O job foi interrompido: nada foi enviado.');
     const b = ctx.breaker.status();
     if (b.open) return rpcErr(ErrorCode.BLOCKED, 'Disjuntor aberto (' + b.code + '): nada foi enviado.', { retryAt: b.closesAt });
     if (suppressionOf(ctx.store, { userId: person.id, handle: person.handle }).length > 0) return rpcErr(ErrorCode.SUPPRESSED, 'A pessoa está na lista de supressão: não recebe mensagens nem comentários.');
+    // Um follow-up só sai do job que acabou de ler o inbox: o que ele leu ainda está na memória (sessão 6.5).
+    if (send && campaign?.campaign.follow_up_of != null && ctx.inbox.inbox(ctx.jobId!) === null) return rpcErr(ErrorCode.INBOX_UNAVAILABLE, 'O inbox não foi lido agora: não dá para saber se a pessoa respondeu. Nada foi enviado.');
     const no = send ? box.refusal(id, sending) : box.conflict({ id, personId: person.id, shortcode: m.shortcode, text });
     return no === null ? null : rpcErr(no.code, no.message);
   };
@@ -192,8 +195,8 @@ export const outboundWrite: MethodHandler = async (params, ctx) => {
   if (!send) return (await type()) ?? done(m.status);
 
   if (accountId === null) return rpcErr(ErrorCode.ACCOUNT_UNKNOWN, 'A conta ativa não pôde ser lida: nada foi enviado.');
-  // A primeira mensagem de uma campanha conta sempre como DM nova, também para quem escreveu antes de uma correção.
-  const cls = m.kind === 'comment' ? 'comment' : reply && campaignOf(ctx.store, id) === null ? 'dm_reply' : 'dm_new';
+  // A mensagem de uma campanha conta sempre como DM nova: a primeira, também para quem escreveu antes de uma correção, e o follow-up, a quem não respondeu.
+  const cls = m.kind === 'comment' ? 'comment' : reply && campaign === null ? 'dm_reply' : 'dm_new';
   return licensed(ctx, cls, person.id, async () => {
     const no = await type();
     if (no !== null) return no;

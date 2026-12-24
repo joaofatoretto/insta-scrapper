@@ -8,7 +8,7 @@ import { ErrorCode, Method, outboundApproveParamsSchema, outboundCreateParamsSch
 import type { RpcResponse } from '@insta/shared';
 import { z } from 'zod';
 import { Campaigns } from '../campaigns/campaigns';
-import { campaignOf } from '../campaigns/rules';
+import { campaignOf, followUpDueAt } from '../campaigns/rules';
 import { Leads } from '../leads/leads';
 import { suppressionOf } from '../leads/suppression';
 import { parseParams } from '../methods';
@@ -91,6 +91,34 @@ const fail: MethodHandler = (params, ctx) => {
   })(params, ctx);
 };
 
+/**
+ * follow_ups_seen (só do job de um follow-up, sessão 6.5): as conversas a dois que estavam agora na lista do inbox. Tira da fila todo follow-up desta conta que já podia
+ * sair e de que não dá para saber se a pessoa respondeu: a conversa está não lida, que nunca é aberta, ou não está na lista (a página só traz as mais novas) e o
+ * usuário não deixou abrir.
+ */
+const seenParamsSchema = z.object({ listed: z.array(z.object({ userId: z.string(), unread: z.boolean() }).strict()) }).strict();
+export const FOLLOW_UPS_SEEN = 'follow_ups_seen';
+const followUpsSeen: MethodHandler = (params, ctx) => {
+  if (ctx.jobId === undefined) return rpcErr(ErrorCode.FORBIDDEN, 'Só um job chama este método.');
+  const p = parseParams(seenParamsSchema, params);
+  if (!p.ok) return p.error;
+  const { store } = ctx;
+  const unread = new Map(p.data.listed.map((t) => [t.userId, t.unread]));
+  const box = new Outbox(store);
+  const waiting = store.db.sql.prepare(
+    `SELECT m.id AS id FROM campaign_entries e JOIN campaigns c ON c.id = e.campaign_id JOIN messages m ON m.id = e.message_id
+     WHERE c.follow_up_of IS NOT NULL AND c.status = 'active' AND c.account_id = ? AND m.status = 'approved'`,
+  ).all(store.getJob(ctx.jobId)?.accountId ?? null) as { id: string }[];
+  store.transaction(() => {
+    for (const { id } of waiting) {
+      const { campaign, entry } = campaignOf(store, id)!;
+      if ((followUpDueAt(store, campaign, entry.user_id) ?? 0) > store.now()) continue;
+      if (unread.get(entry.user_id) ?? campaign.follow_up_open === 0) box.failed(id, ErrorCode.REPLY_UNKNOWN);
+    }
+  });
+  return rpcOk({});
+};
+
 export function registerOutboundMethods(registry: MethodRegistry): MethodRegistry {
   return registry
     .register(Method.outbound_create, create)
@@ -101,6 +129,7 @@ export function registerOutboundMethods(registry: MethodRegistry): MethodRegistr
     .register(Method.outbound_reopen, reopen)
     .register(Method.outbound_resolve, resolve)
     .register(OUTBOUND_FAIL, fail)
+    .register(FOLLOW_UPS_SEEN, followUpsSeen)
     .register(Method.outbound_write, outboundWrite)
     .register(Method.thread_open, threadOpen)
     .register(Method.follow_set, followSet)

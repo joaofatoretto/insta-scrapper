@@ -5,103 +5,16 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CAMPAIGN_GAP, CAMPAIGN_WARMUP_LEAD_MS, ErrorCode, Method, coldMessageProblem, hasLink, messageKey } from '@insta/shared';
-import type { CampaignEntryStatus, CampaignGetResult, CampaignView } from '@insta/shared';
-import { Leads, Outbox, runRetention, suppress } from '../src/index';
-import type { GovernorConfig, JobType } from '../src/index';
-import { FakeClock, TEST_ACCOUNT, TEST_ACCOUNT_B, connectFakeExtension, rpcCall, seededRng, startTestDaemon, testGovernorConfig } from '../src/testing';
-import { tempDir, teardown, until } from './comments-setup';
+import { Outbox, runRetention, suppress } from '../src/index';
+import type { JobType } from '../src/index';
+import { FakeClock, TEST_ACCOUNT, TEST_ACCOUNT_B } from '../src/testing';
+import { BASE, DAY, HOUR, MIN, approveAll, closeAll, code, create, jobsOf, lead, ok, page, pass, ready, rpc, sentAt, sentTo, settle, setup, textOf, view, write } from './campaign-setup';
+import { until } from './comments-setup';
 import { AUTHOR, FakeOutboundTab } from './fake-outbound-tab';
 import { media, post, user } from './ig-builders';
 
 vi.setConfig({ testTimeout: 60_000 });
-const MIN = 60_000;
-const HOUR = 60 * MIN;
-const DAY = 24 * HOUR;
-const BASE = 'Oi {nome}! Vi seu trabalho e queria te mostrar uma ideia.';
-const closers: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  for (const c of closers.splice(0).reverse()) await c();
-  await teardown();
-});
-
-const NAMES = ['ana', 'bia', 'caio', 'davi', 'eva', 'fabio', 'gil', 'hugo'];
-const lead = (i: number) => ({ id: String(2_000_000_010 + i), username: NAMES[i]! + '_exemplo', fullName: NAMES[i]![0]!.toUpperCase() + NAMES[i]!.slice(1) + ' Exemplo' });
-const TOPICS = ['cerâmica', 'violão', 'bordado', 'marcenaria', 'jardinagem', 'aquarela', 'panificação', 'fotografia'];
-const textOf = (i: number) => 'Oi, ' + lead(i).fullName.split(' ')[0] + '! Adorei seus vídeos de ' + TOPICS[i] + '. Posso te mostrar uma ideia?';
-
-interface Opts { config?: (c: GovernorConfig) => void; clock?: FakeClock; dirs?: { configDir: string; dataDir: string }; people?: number; jobTypes?: JobType<any>[]; seed?: number }
-
-async function setup(tab = new FakeOutboundTab(), opts: Opts = {}) {
-  const clock = opts.clock ?? new FakeClock();
-  const dirs = opts.dirs ?? { configDir: tempDir(), dataDir: tempDir() };
-  const governorConfig = testGovernorConfig();
-  opts.config?.(governorConfig);
-  const td = await startTestDaemon({ ...dirs, governorConfig, clock, rng: seededRng(opts.seed ?? 7), ...(opts.jobTypes ? { jobTypes: opts.jobTypes } : {}) });
-  const { store } = td.daemon;
-  const leads = new Leads(store);
-  for (let i = 0; i < (opts.people ?? 3); i++) {
-    const p = lead(i);
-    tab.handles[p.username] = p.id;
-    if (store.getUser(p.id) !== null) continue;
-    store.upsertUser(user(p.id, p.username, { fullName: p.fullName }));
-    leads.save(p.id, { interaction: 'manual' });
-    leads.addToList(p.id, leads.list('Lista')!);
-  }
-  const close = async () => {
-    const i = closers.indexOf(close);
-    if (i < 0) return;
-    closers.splice(i, 1);
-    await td.close();
-  };
-  closers.push(close);
-  await connectFakeExtension(td.port, { token: td.token, handlers: tab.handlers() });
-  return { td, tab, clock, dirs, store, leads, close };
-}
-type S = Awaited<ReturnType<typeof setup>>;
-
-const rpc = async (s: S, method: string, params: unknown = {}): Promise<any> => (await rpcCall(s.td.port, s.td.token, method, params)).json;
-async function ok(s: S, method: string, params: unknown = {}): Promise<any> {
-  const r = await rpc(s, method, params);
-  if (!r.ok) throw new Error(method + ': ' + r.error.code + ' ' + r.error.message);
-  return r.result;
-}
-const code = async (s: S, method: string, params: unknown = {}): Promise<string> => (await rpc(s, method, params)).error?.code ?? 'ok';
-const create = (s: S, more: Record<string, unknown> = {}) => ok(s, Method.campaign_create, { name: 'Teste', baseText: BASE, target: { filter: { list: 'Lista' } }, ...more });
-const write = (s: S, who: number[], campaign = 'Teste', text = textOf) => ok(s, Method.campaign_write, { campaign, messages: who.map((i) => ({ lead: lead(i).id, text: text(i) })) });
-const page = (s: S, show: CampaignEntryStatus = 'draft', more: Record<string, unknown> = {}): Promise<CampaignGetResult> => ok(s, Method.campaign_get, { campaign: 'Teste', show, ...more });
-const view = async (s: S, campaign = 'Teste'): Promise<CampaignView> => (await ok(s, Method.campaign_get, { campaign })).campaign;
-/** O que o usuário faz: vê os rascunhos e diz que sim. */
-async function approveAll(s: S, campaign = 'Teste') {
-  const { review } = await page(s, 'draft', { campaign, limit: 30 });
-  return ok(s, Method.campaign_approve, { campaign, reviews: [review], select: { all: true }, by: 'usuário de teste', via: 'chat' });
-}
-async function ready(s: S, who: number[], more: Record<string, unknown> = {}) {
-  await create(s, more);
-  await write(s, who);
-  await approveAll(s);
-}
-
-/** Espera (tempo real) a fila parar: nada rodando nem à espera da vez. */
-async function settle(s: S): Promise<void> {
-  let quiet = 0;
-  for (let i = 0; i < 4_000 && quiet < 3; i++) {
-    await new Promise((r) => setTimeout(r, 1));
-    quiet = s.td.daemon.jobs.runningId === null && s.td.daemon.jobs.list({ status: 'queued', limit: 1 }).length === 0 ? quiet + 1 : 0;
-  }
-}
-/** Anda o relógio, minuto a minuto, até a condição valer ou o tempo acabar; true = valeu. */
-async function pass(s: S, ms: number, cond: () => boolean = () => false, step = MIN): Promise<boolean> {
-  for (const end = s.clock.now() + ms; s.clock.now() < end; ) {
-    await settle(s);
-    if (cond()) return true;
-    await s.clock.advance(Math.min(step, end - s.clock.now()));
-  }
-  await settle(s);
-  return cond();
-}
-const sentTo = (s: S) => s.tab.to.map((h) => h.split('_')[0]);
-const sentAt = (s: S) => (s.td.daemon.db.sql.prepare("SELECT sent_at AS at FROM messages WHERE status = 'sent' ORDER BY sent_at").all() as { at: number }[]).map((r) => r.at);
-const jobsOf = (s: S, type: string) => s.td.daemon.jobs.list({ limit: 1_000 }).filter((j) => j.type === type);
+afterEach(closeAll);
 
 describe('o texto da primeira mensagem', () => {
   it('sem link, dentro do tamanho, sem campo por preencher', () => {
@@ -431,6 +344,80 @@ describe('agendador', () => {
     free();
     await settle(s);
     expect(order).toEqual(['antes', 'envio', 'depois']);
+  });
+});
+
+describe('um lead descartado', () => {
+  it('depois de aprovada a mensagem: pulado na vez dele, sem abrir o perfil, e os outros seguem', async () => {
+    const s = await setup();
+    s.tab.visible = false;
+    await ready(s, [0, 1]);
+    s.leads.setStatus(lead(0).id, 'descartado', 'não é o perfil');
+    s.tab.visible = true;
+    expect(await pass(s, 2 * HOUR, () => s.tab.to.length === 1)).toBe(true);
+    await pass(s, 2 * HOUR, undefined, 5 * MIN);
+    expect(sentTo(s)).toEqual(['bia']);
+    expect(await view(s)).toMatchObject({ counts: { sent: 1, skipped: 1, failed: 0, approved: 0 }, codes: { WRONG_STATUS: 1 } });
+    expect(s.tab.of('navigate').some((p) => p.url.includes(lead(0).username))).toBe(false);
+    expect([s.leads.status(lead(0).id), s.leads.contactReached(lead(0).id)]).toEqual(['descartado', null]);
+    // Desfeito o descarte depois disso, é um lead como outro: entra noutra campanha, sem correção no histórico.
+    await ok(s, Method.campaign_pause, { campaign: 'Teste', end: true });
+    expect(s.leads.setStatus(lead(0).id, 'novo', 'mudei de ideia').ok).toBe(true);
+    await ok(s, Method.campaign_create, { name: 'Outra', baseText: 'Outro começo', target: { ids: [lead(0).id] } });
+    expect(await write(s, [0], 'Outra')).toMatchObject({ saved: 1 });
+  });
+
+  it('desfeito antes da vez dele, a aprovação continua valendo', async () => {
+    const s = await setup();
+    s.tab.visible = false;
+    await ready(s, [0]);
+    s.leads.setStatus(lead(0).id, 'descartado', 'engano');
+    s.leads.setStatus(lead(0).id, 'novo', 'era engano');
+    s.tab.visible = true;
+    expect(await pass(s, 2 * HOUR, () => s.tab.to.length === 1)).toBe(true);
+  });
+
+  it('enquanto a mensagem é digitada: nada é enviado, conta como pulado, e a campanha não pausa nem tenta de novo', async () => {
+    const s = await setup();
+    let hit = false;
+    s.tab.before = (m) => {
+      if (m !== 'box_type' || hit) return;
+      hit = true;
+      s.leads.setStatus(lead(0).id, 'descartado', 'não é o perfil');
+    };
+    await ready(s, [0], { target: { ids: [lead(0).id] } });
+    await pass(s, 3 * HOUR, undefined, 5 * MIN);
+    expect([hit, s.tab.count('box_submit'), s.tab.delivered]).toEqual([true, 0, []]);
+    expect(await view(s)).toMatchObject({ status: 'done', code: 'COMPLETED', counts: { sent: 0, skipped: 1, failed: 0 }, codes: { WRONG_STATUS: 1 } });
+    expect(jobsOf(s, 'outbound')).toHaveLength(1);
+  });
+
+  it('antes da aprovação: nem o lote nem o terminal a aprovam, com o motivo; e quem não é mais lead também não', async () => {
+    const s = await setup();
+    s.tab.visible = false;
+    await create(s);
+    await write(s, [0, 1, 2]);
+    const { entries } = await page(s);
+    s.leads.setStatus(lead(0).id, 'descartado', 'não é o perfil');
+    s.store.db.sql.prepare('DELETE FROM leads WHERE user_id = ?').run(lead(1).id);
+    const terminal = (i: number) => rpc(s, Method.outbound_approve, { id: entries[i]!.messageId, text: entries[i]!.text, by: 'eu', via: 'terminal' });
+    expect((await terminal(0)).error).toMatchObject({ code: ErrorCode.WRONG_STATUS, message: expect.stringContaining('descartado') });
+    expect((await terminal(1)).error).toMatchObject({ code: ErrorCode.WRONG_STATUS, message: expect.stringContaining('Não é mais um lead') });
+    expect(await approveAll(s)).toMatchObject({ approved: 1, failed: 2, failures: [{ leadId: lead(0).id, code: ErrorCode.WRONG_STATUS }, { leadId: lead(1).id }] });
+    expect((await view(s)).counts).toMatchObject({ draft: 2, approved: 1 });
+  });
+
+  it('claim recusa sozinho, na transação do clique', async () => {
+    const s = await setup();
+    s.tab.visible = false;
+    await ready(s, [0]);
+    const { messageId } = (await page(s, 'approved')).entries[0]!;
+    s.store.db.sql.prepare("UPDATE campaign_entries SET job_id = 'j' WHERE message_id = ?").run(messageId);
+    const claim = () => new Outbox(s.store).claim(messageId!, { text: textOf(0), personId: lead(0).id, jobId: 'j', accountId: TEST_ACCOUNT.id }, 'dm_new', TEST_ACCOUNT.id);
+    s.leads.setStatus(lead(0).id, 'descartado', 'não é o perfil');
+    expect(claim()).toMatchObject({ ok: false, code: ErrorCode.WRONG_STATUS });
+    s.leads.setStatus(lead(0).id, 'novo', 'era engano');
+    expect(claim().ok).toBe(true);
   });
 });
 

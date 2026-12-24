@@ -12,7 +12,8 @@ export const AUTHOR = { id: '1000000001', username: 'conta_exemplo' };
 export const SC = code(1);
 export { code };
 
-type Msg = { from: string; text: string; at?: number };
+/** with: só na conversa com este handle (padrão: em todas). */
+type Msg = { from: string; text: string; at?: number; with?: string };
 interface Entry { seq: number; kind: 'embedded' | 'xhr'; method: 'GET' | 'POST'; url: string; status: number; friendlyName?: string; startedAt: number; endedAt: number; body: string }
 const STATS = { count: 0, bytes: 0, dropped: 0, rejected: 0, skipped: 0, invalid: 0 };
 const DM_SEND = 'IGDirectTextSendMutation';
@@ -78,7 +79,7 @@ export class FakeOutboundTab {
     const tpl = t.slide_messages.edges[0];
     t.viewer_id = TEST_ACCOUNT.id;
     t.users = [{ ...t.users[0], id: p.id, pk: p.id, username: p.username }];
-    t.slide_messages.edges = [...this.history, ...this.delivered.filter((_, i) => this.to[i] === p.username).map((text): Msg => ({ from: TEST_ACCOUNT.id, text }))].map((m, i) => ({
+    t.slide_messages.edges = [...this.history.filter((m) => m.with === undefined || m.with === p.username), ...this.delivered.filter((_, i) => this.to[i] === p.username).map((text): Msg => ({ from: TEST_ACCOUNT.id, text }))].map((m, i) => ({
       ...tpl, node: { ...tpl.node, message_id: 'mid.$' + i, text_body: m.text, content: { ...tpl.node.content, text_body: m.text }, ...(m.at !== undefined ? { timestamp_ms: String(m.at) } : {}), sender: { ...tpl.node.sender, igid: m.from } },
     }));
     Object.assign(t, this.thread);

@@ -383,11 +383,44 @@ describe('ninguém recebe a mesma mensagem duas vezes', () => {
     const leads = new Leads(s.store);
     leads.save(PERSON.id, { interaction: 'manual' });
     leads.setStatus(PERSON.id, 'descartado', 'sem perfil');
+    await s.clock.advance(1_000);
     const m = await approved(s);
     await act(s, m.id, 'send', 'failed');
     expect(leads.contactReached(PERSON.id)).toBeNull();
     await msg(s, Method.outbound_resolve, { id: m.id, sent: true });
     expect([leads.contactReached(PERSON.id), leads.status(PERSON.id)]).toEqual(['contatado', 'descartado']);
+  });
+
+  it('uma DM avulsa a um lead descartado: o descarte depois da aprovação a derruba, também no meio da digitação; aprovar depois dele vale', async () => {
+    const tab = new FakeOutboundTab();
+    const s = await setup(tab);
+    const leads = new Leads(s.store);
+    leads.save(PERSON.id, { interaction: 'manual' });
+    const discard = () => leads.setStatus(PERSON.id, 'descartado', 'não é o perfil');
+    const before = await approved(s, 'Aprovada antes do descarte');
+    await s.clock.advance(1_000);
+    discard();
+    expect((await act(s, before.id, 'send', 'failed')).errorCode).toBe(ErrorCode.WRONG_STATUS);
+    expect([now(s, before.id).status, now(s, before.id).code, tab.count('box_type')]).toEqual(['failed', ErrorCode.WRONG_STATUS, 0]);
+    // Reaberto, aprovado, e descartado de novo com o texto já na caixa.
+    leads.setStatus(PERSON.id, 'novo', 'vou escrever');
+    const during = await approved(s, 'Descartada durante a digitação');
+    let hit = false;
+    tab.before = (m) => {
+      if (m !== 'box_type' || hit) return;
+      hit = true;
+      discard();
+    };
+    expect((await act(s, during.id, 'send', 'failed')).errorCode).toBe(ErrorCode.WRONG_STATUS);
+    expect([hit, tab.count('box_submit'), now(s, during.id).status]).toEqual([true, 0, 'failed']);
+    // O usuário aprova sabendo do descarte: é a decisão mais nova, e o lead continua descartado.
+    tab.before = null;
+    tab.box = '';
+    await s.clock.advance(1_000);
+    expect((await draft(s, 'Aprovada depois do descarte')).discarded).toBe(true);
+    const after = await approved(s, 'Aprovada depois do descarte');
+    await act(s, after.id, 'send');
+    expect([tab.delivered, leads.status(PERSON.id)]).toEqual([['Aprovada depois do descarte'], 'descartado']);
   });
 
   it('o usuário confere: "foi" fecha como enviada e o texto continua proibido; "não foi" libera uma mensagem nova', async () => {

@@ -26,6 +26,7 @@ export * from './leads';
 export * from './text';
 export * from './outbound';
 export * from './campaigns';
+export * from './report';
 export * from './inbox';
 export * from './review';
 export * from './media';

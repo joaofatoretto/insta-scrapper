@@ -63,6 +63,7 @@ export async function runMessageCli(cmd: 'approve' | 'resolve' | 'cancel', args:
     show(m, io);
     if (cmd === 'approve') {
       if (m.status !== 'draft') throw new Error('só um rascunho se aprova.');
+      if (m.discarded) io.out(m.kind === 'dm' && m.campaign === null ? 'Atenção: este lead está descartado no funil. Se você aprovar, a mensagem sai mesmo assim.' : 'Atenção: este lead está descartado no funil.');
       if ((await io.ask('Digite ' + APPROVE_WORD + ' para aprovar exatamente este texto: ')).trim() !== APPROVE_WORD) {
         io.err('insta: não confirmado; nada mudou.');
         return 1;

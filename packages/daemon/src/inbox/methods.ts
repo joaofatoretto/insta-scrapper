@@ -26,6 +26,7 @@ const GROUP_PEOPLE = 5;
 export const INBOX_SEEN = 'inbox_seen';
 export const THREAD_TARGET = 'thread_target';
 export const THREAD_SEEN = 'thread_seen';
+export const REPLY_SEEN = 'reply_seen';
 
 const GONE = () => rpcErr(ErrorCode.NOT_FOUND, 'O que este job leu não está mais na memória (passou o tempo, ou o daemon reiniciou): leia de novo.');
 const onlyJobs = () => rpcErr(ErrorCode.FORBIDDEN, 'Só um job chama este método.');
@@ -216,6 +217,17 @@ const threadSeen: MethodHandler = (params, ctx) => {
   return rpcOk({});
 };
 
+/** reply_seen (sessão 6.5): o job de um follow-up abriu a conversa e viu nela a resposta. Grava só que houve e quando; ela fica nova até uma tool a mostrar. */
+const replySeen: MethodHandler = (params, ctx) => {
+  if (ctx.jobId === undefined) return onlyJobs();
+  const { userId, threadId, viewerId, messages } = params as { userId: string; threadId: string; viewerId: string | null; messages: DirectMessage[] };
+  const accountId = accountOf(ctx, [viewerId]);
+  if (accountId === null) return WRONG_ACCOUNT();
+  const r = recordReply(ctx.store, { userId, accountId, threadId, messages });
+  if (r !== null && r.cancelled > 0) ctx.campaigns?.release();
+  return rpcOk({});
+};
+
 // Supressão ---------------------------------------------------------------------------------------------------------------------
 
 /** Um método sobre a supressão de uma pessoa: fn muda, e devolve quantas mensagens cancelou. one: precisa saber quem é; um handle de mais de uma pessoa não serve. */
@@ -268,6 +280,7 @@ export function registerInboxMethods(registry: MethodRegistry): MethodRegistry {
     .register(INBOX_SEEN, inboxSeen)
     .register(THREAD_TARGET, threadTarget)
     .register(THREAD_SEEN, threadSeen)
+    .register(REPLY_SEEN, replySeen)
     .register(Method.suppression_get, suppressionGet)
     .register(Method.suppression_add, suppressionAdd)
     .register(Method.suppression_remove, suppressionRemove);

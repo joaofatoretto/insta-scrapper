@@ -35,6 +35,16 @@ const threadIn = (e: NetEntry): DirectThread | null => {
   return p !== null && p.kind === 'directThread' ? p.result.value : null;
 };
 
+/** Lê a lista principal e entrega o que viu à memória do daemon, que grava as respostas: o começo do job 'inbox', e de um follow-up (sessão 6.5). */
+export async function readInbox(ctx: StepContext, which: keyof typeof PAGES, fresh: boolean): Promise<{ threads: InboxThread[]; more: ReadonlyMap<string, DirectThread>; warnings: number; replies: number; lost: boolean }> {
+  const list = await openList(ctx, which);
+  const threads = list.pages.flatMap((p) => p.threads);
+  const more = await prefetched(ctx, list.at, new Set(threads.filter((t) => !t.isGroup).map((t) => t.id)));
+  const seen: InboxSeen = { fresh, pages: list.pages, more: Object.fromEntries([...more].map(([id, t]) => [id, t.messages!])) };
+  const { replies, lost } = (await ctx.call('inbox_seen', seen)) as { replies: number; lost: boolean };
+  return { threads, more, warnings: list.warnings, replies, lost };
+}
+
 /** Carrega uma das listas e a lê. A aba tem de continuar nela: com uma conversa aberta sozinha, ela já teria sido marcada como lida. */
 async function openList(ctx: StepContext, which: keyof typeof PAGES): Promise<{ at: CaptureAt; pages: InboxPage[]; warnings: number }> {
   const { url, query } = PAGES[which];
@@ -77,14 +87,10 @@ export const inboxJob: JobType<InboxJobParams> = {
   async step(ctx, job): Promise<StepResult> {
     const from = inboxCursorSchema.safeParse(job.cursor).data ?? null;
     const which = from === null ? 'inbox' : 'requests';
-    const list = await openList(ctx, which);
-    const threads = list.pages.flatMap((p) => p.threads);
-    const more = await prefetched(ctx, list.at, new Set(threads.filter((t) => !t.isGroup).map((t) => t.id)));
-    const seen: InboxSeen = { fresh: from === null, pages: list.pages, more: Object.fromEntries([...more].map(([id, t]) => [id, t.messages!])) };
-    const { replies, lost } = (await ctx.call('inbox_seen', seen)) as { replies: number; lost: boolean };
+    const { threads, warnings, replies, lost } = await readInbox(ctx, which, from === null);
     const progress = (done: number) => ({ done, total: null, unit: 'conversas' });
     const counts = {
-      conversations: (from?.conversations ?? 0) + threads.length, unread: (from?.unread ?? 0) + threads.filter((t) => t.unread).length, warnings: (from?.warnings ?? 0) + list.warnings,
+      conversations: (from?.conversations ?? 0) + threads.length, unread: (from?.unread ?? 0) + threads.filter((t) => t.unread).length, warnings: (from?.warnings ?? 0) + warnings,
     };
     if (which === 'inbox' && job.params.requests) return { cursor: { next: 'requests', ...counts }, progress: progress(counts.conversations) };
     return { cursor: null, progress: { ...progress(counts.conversations), total: counts.conversations }, done: { ...counts, replies, ...(lost ? { partial: true } : {}) } };

@@ -1,13 +1,14 @@
 // Tools de campanha (sessão 6.2) com o daemon real, a aba simulada e um cliente MCP de verdade. Pessoas, ids e textos inventados.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { Leads, suppress } from '@insta/daemon';
+import { Leads, Store, suppress } from '@insta/daemon';
 import { connectFakeExtension, startTestDaemon } from '@insta/daemon/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DaemonClient } from '../src/client';
 import { createMcpServer } from '../src/server';
 import { AUTHOR, FakeOutboundTab, OTHER, PERSON } from '../../daemon/test/fake-outbound-tab';
 import { user } from '../../daemon/test/ig-builders';
+import { F1, seedReport } from '../../daemon/test/report-seed';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -129,6 +130,50 @@ describe('campanha pelo MCP', () => {
     expect((await call('approve_messages', { campaign: 'Muitos', reviews: reviews.slice(1), all_pending: true })).text).toContain('NOT_APPROVED');
     expect(sql.prepare("SELECT COUNT(*) AS n FROM messages WHERE status = 'approved'").get()).toEqual({ n: 0 });
     expect((await call('approve_messages', { campaign: 'Muitos', reviews, all_pending: true })).body.approved).toBe(12);
+  });
+
+  it('follow-up: quem fica de fora e por quê, a primeira mensagem para escrever e para aprovar, e o que o usuário precisa saber', async () => {
+    const { store, call, messages } = await setup();
+    await call('create_campaign', { name: 'Teste', base_text: BASE, list: 'lista' });
+    await call('write_messages', { campaign: 'Teste', messages: messages([PERSON.id, OTHER.id]) });
+    await call('pause_campaign', { campaign: 'Teste' });
+    const FU = 'Oi {nome}, passando para saber se minha mensagem chegou.';
+    expect((await call('create_follow_up', { campaign: 'Teste', base_text: FU })).text).toContain('NOT_FOUND');
+    store.db.sql.prepare("UPDATE messages SET status = 'sent', sent_at = ?, account_id = (SELECT account_id FROM campaigns)").run(store.now() - 3 * 86_400_000);
+    const leads = new Leads(store);
+    leads.markContacted(PERSON.id, 'DM enviada');
+    leads.markReplied(OTHER.id, 'respondeu');
+    const made = await call('create_follow_up', { campaign: 'Teste', base_text: FU, after_days: 4 });
+    expect(made.isError, made.text).toBe(false);
+    expect(made.body).toMatchObject({ campaign: { name: 'Teste (follow-up)', followUpOf: 'Teste', afterDays: 4, openUnlisted: false, counts: { to_write: 1 } }, leftOut: { REPLIED: 1 }, leftOutLeads: [{ handle: OTHER.username }] });
+    expect(made.body.hints.join(' ')).toMatch(/REPLY_UNKNOWN/);
+    const todo = await call('campaign_status', { campaign: 'Teste (follow-up)', show: 'to_write' });
+    expect(todo.body.to_write).toMatchObject([{ lead: PERSON.id, firstMessage: { text: TEXTS[PERSON.id], sentAt: expect.any(String) }, notBefore: expect.any(String) }]);
+    expect((await call('write_messages', { campaign: 'Teste (follow-up)', messages: messages([PERSON.id]) })).body.failures[0].error).toContain('DUPLICATE_MESSAGE');
+    await call('write_messages', { campaign: 'Teste (follow-up)', messages: [{ lead: PERSON.id, text: 'Oi! Conseguiu pensar no forno de cerâmica?' }] });
+    expect((await call('campaign_status', { campaign: 'Teste (follow-up)', show: 'draft' })).body).toMatchObject({ draft: [{ text: 'Oi! Conseguiu pensar no forno de cerâmica?', firstMessage: { text: TEXTS[PERSON.id] } }], review: expect.any(String) });
+    for (const bad of [{ after_days: 1 }, { after_days: 2.5 }, { days: 0 }, { name: '' }]) expect((await call('create_follow_up', { campaign: 'Teste', base_text: 'Outra coisa', ...bad })).text, JSON.stringify(bad)).toContain('BAD_REQUEST');
+  });
+
+  it('campaign_report: uma amostra pequena nunca vem com taxa; uma grande, com a faixa; e nenhuma pessoa', async () => {
+    const { td, store, call } = await setup();
+    expect((await call('campaign_report')).body).toMatchObject({ totals: { sent: 0, small: true }, hints: [expect.stringMatching(/Nenhuma mensagem/)] });
+    const clock = { t: store.now() };
+    seedReport(new Store(td.daemon.db, { now: () => clock.t, sleep: async () => {} }), clock);
+    const r = await call('campaign_report', { rows: 50 });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.body.totals).toMatchObject({ sent: 51, replied: 14, replyRate: '27,5%', range: '17,1% a 40,9%', converted: 4, followUps: { sent: 15, replied: 3, small: true }, uncertain: 1, recent: 9 });
+    expect(r.body.byText.find((x: any) => x.text === F1)).toEqual({ kind: 'follow_up', text: F1, sent: 15, replied: 3, small: true, converted: 1 });
+    // Toda linha tem a taxa com a faixa, ou o aviso; nunca os dois, nem uma taxa sozinha.
+    for (const row of [...r.body.campaigns, ...r.body.byInteraction, ...r.body.byCreator, ...r.body.byPost, ...r.body.byText]) {
+      expect(row.sent < 30 ? [row.small, row.replyRate, row.range] : [row.small, typeof row.replyRate, typeof row.range], JSON.stringify(row)).toEqual(row.sent < 30 ? [true, undefined, undefined] : [undefined, 'string', 'string']);
+    }
+    expect(r.body.inboxReadAt.conta_teste_b).toBeNull();
+    expect(r.body.hints.join(' ')).toMatch(/conta_teste_b: pode haver respostas/);
+    expect(r.text).not.toMatch(/pessoa\d+_exemplo|200000\d{4}/);
+    expect((await call('campaign_report', { campaign: 'outubro', rows: 1 })).body).toMatchObject({ campaign: 'Outubro', totals: { sent: 36, replied: 9 }, truncated: { byPost: { shown: 1, of: 3 } } });
+    expect((await call('campaign_report', { campaign: 'Não existe' })).text).toContain('NOT_FOUND');
+    expect((await call('campaign_report', { rows: 0 })).text).toContain('BAD_REQUEST');
   });
 
   it('parâmetros errados não fazem nada, e a descrição de approve_messages diz de quem é a decisão', async () => {

@@ -627,8 +627,24 @@ const respostasMostradas: Migration = {
   },
 };
 
+/**
+ * Follow-up (sessão 6.5): uma campanha só de follow-ups. follow_up_of: a campanha das primeiras mensagens; follow_up_days: dias entre a primeira mensagem de cada
+ * pessoa e o follow-up dela; follow_up_open: o usuário deixou abrir uma conversa que não está na primeira página do inbox. As mensagens dela têm kind follow_up.
+ */
+const followUp: Migration = {
+  version: 18,
+  name: 'follow_up',
+  up(sql) {
+    sql.exec(`
+      ALTER TABLE campaigns ADD COLUMN follow_up_of TEXT REFERENCES campaigns (id);
+      ALTER TABLE campaigns ADD COLUMN follow_up_days INTEGER;
+      ALTER TABLE campaigns ADD COLUMN follow_up_open INTEGER NOT NULL DEFAULT 0;
+    `);
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens, campanhas, respostas, respostasMostradas,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens, campanhas, respostas, respostasMostradas, followUp,
 ];
 
 /** Última versão que este código conhece. */

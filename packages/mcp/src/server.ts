@@ -7,7 +7,8 @@ import {
   COMMENTS_MAX_LIMIT, CONNECTIONS_DEFAULT_LIMIT, CONNECTIONS_MAX_LIMIT, CONNECTIONS_PER_DAY, MCP_CONNECTIONS_TOOL_INPUT, LIKERS_DEFAULT_LIMIT, LIKERS_MAX_LIMIT, MCP_AUDIENCE_TOOL_INPUT, MCP_COMMENTS_TOOL_INPUT, MCP_LIKERS_TOOL_INPUT,
   LEADS_MAX_IDS, LEAD_STATUSES, MCP_EXPORT_LEADS_TOOL_INPUT, MCP_LEAD_TOOL_INPUT, MCP_LIST_LEADS_TOOL_INPUT, MCP_NOTE_LEAD_TOOL_INPUT, MCP_SAVE_LEADS_TOOL_INPUT,
   MCP_SET_STATUS_TOOL_INPUT, MCP_TAG_LEAD_TOOL_INPUT,
-  CAMPAIGN_MAX_LEADS, COLD_MESSAGE_MAX_CHARS, MCP_APPROVE_MESSAGES_TOOL_INPUT, MCP_CAMPAIGN_STATUS_TOOL_INPUT, MCP_CREATE_CAMPAIGN_TOOL_INPUT, MCP_PAUSE_CAMPAIGN_TOOL_INPUT, MCP_RESUME_CAMPAIGN_TOOL_INPUT,
+  CAMPAIGN_MAX_LEADS, COLD_MESSAGE_MAX_CHARS, FOLLOW_UP_DEFAULT_DAYS, MCP_APPROVE_MESSAGES_TOOL_INPUT, MCP_CAMPAIGN_REPORT_TOOL_INPUT, MCP_CAMPAIGN_STATUS_TOOL_INPUT, MCP_CREATE_CAMPAIGN_TOOL_INPUT,
+  MCP_CREATE_FOLLOW_UP_TOOL_INPUT, MCP_PAUSE_CAMPAIGN_TOOL_INPUT, MCP_RESUME_CAMPAIGN_TOOL_INPUT,
   MCP_WRITE_MESSAGES_TOOL_INPUT, MCP_DRAFT_DM_TOOL_INPUT, MCP_ENGAGE_TOOL_INPUT, MCP_SEND_APPROVED_TOOL_INPUT, OUTBOUND_WAIT_DEFAULT_S, MCP_CHECK_INBOX_TOOL_INPUT, MCP_READ_THREAD_TOOL_INPUT, MCP_SUPPRESS_TOOL_INPUT,
   ENRICH_DEFAULT_PEOPLE, ENRICH_MAX_PEOPLE, ENRICH_PER_DAY, MCP_ENRICH_TOOL_INPUT, MCP_FILTER_TOOL_INPUT, PEOPLE_MAX_HANDLES,
   DISCOVER_WAIT_DEFAULT_S, MCP_SIMILAR_TOOL_INPUT, MCP_TAGGED_TOOL_INPUT, SIMILAR_DEFAULT_LIMIT, SIMILAR_DEFAULT_PROFILES, SIMILAR_MAX_ACCOUNTS,
@@ -15,7 +16,7 @@ import {
   SEARCH_ACCOUNTS_DEFAULT_LIMIT, SEARCH_ACCOUNTS_MAX_LIMIT, SEARCH_MEDIA_DEFAULT_LIMIT, SEARCH_MEDIA_MAX_LIMIT, SEARCH_WAIT_DEFAULT_S,
 } from '@insta/shared';
 import { engagedAudienceHandler, getCommentsHandler } from './comments-tool';
-import { approveMessagesHandler, campaignStatusHandler, createCampaignHandler, pauseCampaignHandler, resumeCampaignHandler, writeMessagesHandler } from './campaign-tools';
+import { approveMessagesHandler, campaignReportHandler, campaignStatusHandler, createCampaignHandler, createFollowUpHandler, pauseCampaignHandler, resumeCampaignHandler, writeMessagesHandler } from './campaign-tools';
 import { getConnectionsHandler } from './connections-tool';
 import { getTaggedHandler, similarAccountsHandler } from './discover-tools';
 import { downloadMediaHandler } from './download-tool';
@@ -470,6 +471,18 @@ export function createMcpServer(client: DaemonClient): McpServer {
     (args) => createCampaignHandler(client, args),
   );
   server.registerTool(
+    'create_follow_up',
+    {
+      description:
+        'Cria os follow-ups de uma campanha: uma segunda e última mensagem para quem recebeu a primeira e não respondeu depois de after_days dias (padrão ' + FOLLOW_UP_DEFAULT_DAYS + '). Um por pessoa, para sempre, da mesma ' +
+        'conta, e nunca o mesmo texto. Fica de fora quem respondeu, converteu, foi descartado ou está na supressão, e quem a primeira pode não ter alcançado (leftOut). É uma campanha à parte, com o ' +
+        'seu prazo, também depois de a primeira acabar. Não envia nada: escreva cada texto com write_messages (campaign_status, "to_write", traz a primeira mensagem de cada um), mostre-os, e o ' +
+        'usuário aprova como os outros. Antes de cada envio o daemon lê o inbox e a conversa; na dúvida, não envia. Só se o usuário pedir.',
+      inputSchema: MCP_CREATE_FOLLOW_UP_TOOL_INPUT,
+    },
+    (args) => createFollowUpHandler(client, args),
+  );
+  server.registerTool(
     'write_messages',
     {
       description:
@@ -520,6 +533,17 @@ export function createMcpServer(client: DaemonClient): McpServer {
       inputSchema: MCP_RESUME_CAMPAIGN_TOOL_INPUT,
     },
     (args) => resumeCampaignHandler(client, args),
+  );
+  server.registerTool(
+    'campaign_report',
+    {
+      description:
+        'O relatório das campanhas, ou de uma: quantas pessoas receberam, quantas responderam e quantas converteram, no total, por campanha, por origem (interação, criador, post) e por texto-base, ' +
+        'com os follow-ups. Só contas: nenhuma pessoa. Uma resposta só conta depois de check_inbox a ver, e uma conversão, depois de set_status. small marca uma amostra pequena demais para dizer ' +
+        'algo: nunca a apresente como taxa nem tire dela uma conclusão. Não toca no Instagram.',
+      inputSchema: MCP_CAMPAIGN_REPORT_TOOL_INPUT,
+    },
+    (args) => campaignReportHandler(client, args),
   );
   // Inbox e respostas (sessão 6.3).
   server.registerTool(

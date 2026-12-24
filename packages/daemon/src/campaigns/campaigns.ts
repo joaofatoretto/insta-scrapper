@@ -1,9 +1,9 @@
-// Campanhas (sessão 6.2): os leads, o texto de cada um, a aprovação em lote e o estado. Só o banco; quem escolhe a hora é scheduler.ts, e quem aprova e
+// Campanhas (sessão 6.2; as de follow-up, 6.5): os leads, o texto de cada um, a aprovação em lote e o estado. Só o banco; quem escolhe a hora é scheduler.ts, e quem aprova e
 // envia é o Outbox. Textos e handles nunca vão para log.
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  CAMPAIGN_DEFAULT_DAYS, CAMPAIGN_ENTRY_STATUSES, CAMPAIGN_MAX_LEADS, CAMPAIGN_MAX_SHOWN, CAMPAIGN_PAGE_CHARS, CAMPAIGN_PAGE_DEFAULT, ErrorCode, coldMessageProblem, leadName, messageKey,
-  messageText,
+  CAMPAIGN_DEFAULT_DAYS, CAMPAIGN_ENTRY_STATUSES, CAMPAIGN_MAX_LEADS, CAMPAIGN_MAX_SHOWN, CAMPAIGN_PAGE_CHARS, CAMPAIGN_PAGE_DEFAULT, ErrorCode, FOLLOW_UP_DEFAULT_DAYS, LEAD_NAME_MAX_CHARS, coldMessageProblem,
+  leadName, messageKey, messageText,
 } from '@insta/shared';
 import type {
   ApprovalVia, CampaignEntry, CampaignEntryStatus, CampaignFailure, CampaignSelect, CampaignView, CampaignWarmup, ErrorCodeValue, MessageStatus,
@@ -15,7 +15,7 @@ import { leadView, searchLeads } from '../leads/search';
 import { suppressionOf } from '../leads/suppression';
 import { Outbox, textHash } from '../outbound/outbox';
 import type { OutboxResult } from '../outbound/outbox';
-import { alreadyContacted, campaignOf, lastDmAt } from './rules';
+import { campaignOf, contactRefusal, firstOf, followUpDueAt, lastDmAt } from './rules';
 import type { CampaignRow, EntryRow } from './rules';
 
 export type CampaignError = { ok: false; code: ErrorCodeValue; message: string };
@@ -23,7 +23,7 @@ type Result<T> = ({ ok: true } & T) | CampaignError;
 const no = (code: ErrorCodeValue, message: string): CampaignError => ({ ok: false, code, message });
 
 /** Pulados, não falhos: a pessoa não devia receber, e nada foi tentado de verdade. */
-const SKIP_CODES: readonly string[] = [ErrorCode.SUPPRESSED, ErrorCode.ALREADY_CONTACTED, ErrorCode.REPLIED, ErrorCode.DUPLICATE_MESSAGE];
+const SKIP_CODES: readonly string[] = [ErrorCode.SUPPRESSED, ErrorCode.ALREADY_CONTACTED, ErrorCode.REPLIED, ErrorCode.DUPLICATE_MESSAGE, ErrorCode.REPLY_UNKNOWN, ErrorCode.WRONG_STATUS];
 /** Por que uma campanha terminou sozinha, sem ninguém por resolver; e por que voltou (reopen). */
 const COMPLETED = 'COMPLETED';
 const REOPENED = 'REOPENED';
@@ -78,21 +78,21 @@ export class Campaigns {
     );
   }
 
-  /** Por que esta pessoa não pode entrar numa campanha (ou continuar na campaignId); null = pode. */
-  #unfit(userId: string, campaignId: string | null): { code: ErrorCodeValue; message: string } | null {
+  /** Por que esta pessoa não pode entrar na campanha c (ou, já dentro dela, continuar); null = pode. id null = c ainda não existe. */
+  #unfit(userId: string, c: Pick<CampaignRow, 'follow_up_of' | 'account_id'> & { id: string | null }): { code: ErrorCodeValue; message: string } | null {
     const status = new Leads(this.#store).status(userId);
     const handle = this.#store.getUser(userId)?.username ?? null;
     if (status === null || handle === null) return no(ErrorCode.NOT_FOUND, 'Não é um lead com o perfil no banco.');
     if (suppressionOf(this.#store, { userId, handle }).length > 0) return no(ErrorCode.SUPPRESSED, 'Está na lista de supressão: nunca recebe DM.');
-    if (alreadyContacted(this.#store, userId)) return no(ErrorCode.ALREADY_CONTACTED, 'Já foi contatado: não recebe outra primeira mensagem.');
-    if (status === 'descartado') return no(ErrorCode.WRONG_STATUS, 'Está descartado no funil.');
+    const contact = contactRefusal(this.#store, c, userId);
+    if (contact !== null) return no(contact.code, contact.message);
     const loose = this.#all<{ id: string }>("SELECT id FROM messages WHERE kind = 'dm' AND user_id = ? AND status = 'approved' AND id NOT IN (SELECT message_id FROM campaign_entries WHERE message_id IS NOT NULL)", userId);
     if (loose.length > 0) return no(ErrorCode.WRONG_STATUS, 'Já tem uma DM avulsa aprovada, à espera de sair (o usuário desiste dela com pnpm -s insta cancel ' + loose[0]!.id + ').');
     const other = this.#all(
       `SELECT 1 FROM campaign_entries e JOIN campaigns c ON c.id = e.campaign_id LEFT JOIN messages m ON m.id = e.message_id
-       WHERE e.user_id = ? AND e.campaign_id IS NOT ? AND c.status <> 'done' AND ${OPEN} LIMIT 1`, userId, campaignId,
+       WHERE e.user_id = ? AND e.campaign_id IS NOT ? AND c.status <> 'done' AND ${OPEN} LIMIT 1`, userId, c.id,
     );
-    return other.length > 0 ? no(ErrorCode.IN_CAMPAIGN, 'Já está noutra campanha: cada pessoa recebe uma primeira mensagem só.') : null;
+    return other.length > 0 ? no(ErrorCode.IN_CAMPAIGN, 'Já está à espera noutra campanha.') : null;
   }
 
   #failure(userId: string, r: { code: string; message: string }): CampaignFailure {
@@ -101,15 +101,30 @@ export class Campaigns {
 
   /** Uma campanha com quem pode receber; quem não pode fica de fora, com o motivo. */
   create(p: { name: string; baseText: string; leads: readonly string[]; warmup?: CampaignWarmup | undefined; days?: number | undefined; accountId: string }): Result<{ campaign: CampaignRow; leftOut: Record<string, number>; failures: CampaignFailure[] }> {
-    const problem = coldMessageProblem(p.baseText.replace(/[{}[\]]/g, ''));
-    if (problem !== null) return no(ErrorCode.TEXT_REJECTED, 'O texto-base: ' + problem);
+    const problem = this.#baseProblem(p.baseText);
+    if (problem !== null) return problem;
     if (p.leads.length > CAMPAIGN_MAX_LEADS) return no(ErrorCode.BAD_REQUEST, 'Uma campanha tem até ' + CAMPAIGN_MAX_LEADS + ' leads; estes são ' + p.leads.length + '.');
     if (this.#all('SELECT 1 FROM campaigns WHERE key = ?', p.name.toLowerCase()).length > 0) return no(ErrorCode.BAD_REQUEST, 'Já existe uma campanha com este nome.');
+    return this.#start({ ...p, warmup: p.warmup ?? 'none', followUp: null });
+  }
+
+  #baseProblem(baseText: string): CampaignError | null {
+    const problem = coldMessageProblem(baseText.replace(/[{}[\]]/g, ''));
+    return problem === null ? null : no(ErrorCode.TEXT_REJECTED, 'O texto-base: ' + problem);
+  }
+
+  #start(p: {
+    name: string; baseText: string; leads: readonly string[]; warmup: CampaignWarmup; days?: number | undefined; accountId: string; followUp: { of: string; afterDays: number; openUnlisted: boolean } | null;
+  }): Result<{ campaign: CampaignRow; leftOut: Record<string, number>; failures: CampaignFailure[] }> {
     return this.#store.transaction(() => {
+      const now = this.#store.now();
+      const deadline = now + (p.days ?? CAMPAIGN_DEFAULT_DAYS) * DAY_MS;
+      const c = { id: null, follow_up_of: p.followUp?.of ?? null, follow_up_days: p.followUp?.afterDays ?? null, account_id: p.accountId };
       const leftOut: Record<string, number> = {};
       const failures: CampaignFailure[] = [];
       const fit = p.leads.filter((userId) => {
-        const why = this.#unfit(userId, null);
+        const why = this.#unfit(userId, c)
+          ?? (p.followUp !== null && followUpDueAt(this.#store, c, userId)! >= deadline ? no(ErrorCode.TOO_EARLY, 'Os dias desde a primeira mensagem só passam depois do prazo desta campanha.') : null);
         if (why === null) return true;
         leftOut[why.code] = (leftOut[why.code] ?? 0) + 1;
         if (failures.length < CAMPAIGN_MAX_SHOWN) failures.push(this.#failure(userId, why));
@@ -117,16 +132,43 @@ export class Campaigns {
       });
       if (fit.length === 0) {
         const why = Object.entries(leftOut).map(([code, n]) => code + ': ' + n).join(', ');
-        return no(ErrorCode.NOT_FOUND, 'Nenhum destes leads pode receber uma primeira mensagem' + (why === '' ? '' : ' (' + why + ')') + ': nenhuma campanha foi criada.');
+        return no(ErrorCode.NOT_FOUND, 'Nenhum destes leads pode receber ' + (p.followUp === null ? 'uma primeira mensagem' : 'um follow-up') + (why === '' ? '' : ' (' + why + ')') + ': nenhuma campanha foi criada.');
       }
-      const now = this.#store.now();
       const id = randomUUID();
       this.#run(
-        "INSERT INTO campaigns (id, key, name, base_text, account_id, warmup, status, deadline, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
-        id, p.name.toLowerCase(), p.name, p.baseText, p.accountId, p.warmup ?? 'none', now + (p.days ?? CAMPAIGN_DEFAULT_DAYS) * DAY_MS, now, now,
+        `INSERT INTO campaigns (id, key, name, base_text, account_id, warmup, status, deadline, created_at, updated_at, follow_up_of, follow_up_days, follow_up_open)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+        id, p.name.toLowerCase(), p.name, p.baseText, p.accountId, p.warmup, deadline, now, now, c.follow_up_of, c.follow_up_days, p.followUp?.openUnlisted === true ? 1 : 0,
       );
-      for (const userId of fit) this.#run('INSERT INTO campaign_entries (campaign_id, user_id, created_at) VALUES (?, ?, ?)', id, userId, now);
+      for (const userId of fit) this.#run('INSERT INTO campaign_entries (campaign_id, user_id, kind, created_at) VALUES (?, ?, ?, ?)', id, userId, p.followUp === null ? 'first' : 'follow_up', now);
       return { ok: true, campaign: this.find(id)!, leftOut, failures };
+    });
+  }
+
+  /**
+   * Uma campanha de follow-ups para quem recebeu a primeira mensagem de parent e não respondeu, da mesma conta. Tem o seu prazo e a sua aprovação; a primeira pode já
+   * ter acabado, e o prazo dela não conta mais. Quem ainda não completou os dias entra e espera, se eles cabem no prazo.
+   */
+  followUp(parent: CampaignRow, p: { baseText: string; name?: string | undefined; afterDays?: number | undefined; days?: number | undefined; openUnlisted?: boolean | undefined }): Result<{ campaign: CampaignRow; leftOut: Record<string, number>; failures: CampaignFailure[] }> {
+    if (parent.follow_up_of !== null) return no(ErrorCode.WRONG_STATUS, 'Esta campanha já é de follow-ups: cada pessoa recebe no máximo um.');
+    const problem = this.#baseProblem(p.baseText);
+    if (problem !== null) return problem;
+    if (messageKey(p.baseText) === messageKey(parent.base_text)) return no(ErrorCode.TEXT_REJECTED, 'É o texto-base da primeira mensagem: o follow-up diz outra coisa.');
+    const taken = (name: string) => this.#all('SELECT 1 FROM campaigns WHERE key = ?', name.toLowerCase()).length > 0;
+    if (p.name !== undefined && taken(p.name)) return no(ErrorCode.BAD_REQUEST, 'Já existe uma campanha com este nome.');
+    let name = p.name;
+    for (let n = 1; name === undefined; n++) {
+      const end = n === 1 ? ' (follow-up)' : ' (follow-up ' + n + ')';
+      const free = [...parent.name].slice(0, LEAD_NAME_MAX_CHARS - end.length).join('').trimEnd() + end;
+      if (!taken(free)) name = free;
+    }
+    const leads = this.#all<{ id: string }>(
+      "SELECT e.user_id AS id FROM campaign_entries e JOIN messages m ON m.id = e.message_id WHERE e.campaign_id = ? AND e.kind = 'first' AND m.status IN ('sent', 'sending', 'uncertain') ORDER BY e.id", parent.id,
+    ).map((r) => r.id);
+    if (leads.length === 0) return no(ErrorCode.NOT_FOUND, 'Ninguém recebeu a primeira mensagem desta campanha ainda.');
+    return this.#start({
+      name, baseText: p.baseText, leads, warmup: 'none', days: p.days, accountId: parent.account_id,
+      followUp: { of: parent.id, afterDays: p.afterDays ?? FOLLOW_UP_DEFAULT_DAYS, openUnlisted: p.openUnlisted === true },
     });
   }
 
@@ -142,6 +184,7 @@ export class Campaigns {
     if (bare === messageKey(c.base_text.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' '), person)) return no(ErrorCode.TEXT_REJECTED, 'É o texto-base sem nada desta pessoa: personalize.');
     // A chave guardada alcança também os textos que a retenção já apagou; com os que ainda existem, saem os nomes das duas pessoas dos dois lados.
     const key = sha(bare);
+    if (c.follow_up_of !== null && this.#toldBefore(e, bare, person)) return no(ErrorCode.DUPLICATE_MESSAGE, 'É o que esta pessoa já recebeu: o follow-up diz outra coisa.');
     const same: unknown[] = this.#all(
       "SELECT 1 FROM campaign_entries e JOIN messages m ON m.id = e.message_id WHERE e.text_key = ?1 AND e.user_id <> ?2 AND m.status NOT IN ('failed', 'cancelled') " +
       "UNION ALL SELECT 1 FROM messages WHERE kind = 'dm' AND user_id <> ?2 AND text_hash = ?3 AND status NOT IN ('failed', 'cancelled') LIMIT 1", key, e.user_id, textHash(text),
@@ -153,6 +196,14 @@ export class Campaigns {
     return same.length > 0 ? no(ErrorCode.TEXT_REJECTED, 'Outra pessoa já tem este mesmo texto (o nome não conta): cada mensagem é escrita para uma pessoa.') : { ok: true, key };
   }
 
+  /** Esta pessoa já recebeu, ou pode ter recebido, estas mesmas palavras? O hash exato fica com o Outbox; aqui, sem o nome, a caixa e a pontuação. */
+  #toldBefore(e: EntryRow, bare: string, person: { handle: string | null; fullName: string | null }): boolean {
+    return this.#all<{ text: string | null; key: string | null }>(
+      "SELECT m.text AS text, e.text_key AS key FROM messages m LEFT JOIN campaign_entries e ON e.message_id = m.id WHERE m.kind = 'dm' AND m.user_id = ? AND m.id IS NOT ? AND m.status IN ('sending', 'sent', 'uncertain')",
+      e.user_id, e.message_id,
+    ).some((m) => m.key === sha(bare) || (m.text !== null && messageKey(m.text, person) === bare));
+  }
+
   /** Guarda o texto de um lead como rascunho. Trocar um texto aprovado o faz voltar a rascunho. */
   write(c: CampaignRow, userId: string, raw: string): OutboxResult {
     const text = messageText(raw);
@@ -162,7 +213,7 @@ export class Campaigns {
       if (e === undefined) return no(ErrorCode.NOT_FOUND, 'Este lead não está na campanha.');
       const status = entryStatus(e);
       if (c.status === 'done' || !['to_write', 'draft', 'approved'].includes(status)) return no(ErrorCode.WRONG_STATUS, 'A mensagem deste lead já está resolvida (' + (c.status === 'done' ? 'a campanha acabou' : status) + ').');
-      const why = this.#unfit(userId, c.id);
+      const why = this.#unfit(userId, c);
       if (why !== null) return no(why.code, why.message);
       const k = this.#textKey(c, e, text);
       if (!k.ok) return k;
@@ -197,7 +248,7 @@ export class Campaigns {
       const { campaign: c, entry: e } = found;
       if (m.status === 'cancelled' && m.text !== null) {
         if ((c.status === 'done' && c.code !== COMPLETED) || this.#store.now() >= c.deadline) return no(ErrorCode.WRONG_STATUS, 'A campanha já acabou: a mensagem não volta.');
-        const why = this.#unfit(e.user_id, c.id);
+        const why = this.#unfit(e.user_id, c);
         if (why !== null) return no(why.code, why.message);
         const k = this.#textKey(c, e, m.text);
         if (!k.ok) return k;
@@ -255,7 +306,7 @@ export class Campaigns {
           already++;
           continue;
         }
-        const why = e.m_status === 'draft' ? this.#unfit(e.user_id, c.id) : no(ErrorCode.WRONG_STATUS, 'A mensagem está em ' + e.m_status + '.');
+        const why = e.m_status === 'draft' ? this.#unfit(e.user_id, c) : no(ErrorCode.WRONG_STATUS, 'A mensagem está em ' + e.m_status + '.');
         const r = why === null ? box.approve(e.message_id!, e.text!, p.by, p.via) : no(why.code, why.message);
         if (r.ok) approved++;
         else failures.push(this.#failure(e.user_id, r));
@@ -278,9 +329,11 @@ export class Campaigns {
     const box = new Outbox(this.#store);
     const entries = rows.map((e): CampaignEntry => {
       const m = e.message_id === null ? null : box.get(e.message_id);
+      const first = firstOf(this.#store, c, e.user_id);
       return {
         leadId: e.user_id, lead: leadView(this.#store, e.user_id), messageId: e.message_id, status: show, code: entryCode(e), text: e.text,
-        approval: m === null ? null : box.view(m).approval, sentAt: e.sent_at, warmup: e.warmup, lastDmAt: show === 'sent' ? null : lastDmAt(this.#store, e.user_id),
+        approval: m === null ? null : box.view(m).approval, sentAt: e.sent_at, warmup: e.warmup, lastDmAt: show === 'sent' || c.follow_up_of !== null ? null : lastDmAt(this.#store, e.user_id),
+        first: first?.sent_at == null ? null : { text: first.text, sentAt: first.sent_at, dueAt: followUpDueAt(this.#store, c, e.user_id)! },
       };
     });
     let review: string | null = null;
@@ -306,6 +359,7 @@ export class Campaigns {
     }
     return {
       id: c.id, name: c.name, status: c.status, code: c.code, baseText: c.base_text, warmup: c.warmup,
+      followUp: c.follow_up_of === null ? null : { of: { id: c.follow_up_of, name: this.find(c.follow_up_of)?.name ?? '' }, afterDays: c.follow_up_days!, openUnlisted: c.follow_up_open === 1 },
       account: { id: c.account_id, handle: this.#store.getAccount(c.account_id)?.username ?? null },
       createdAt: c.created_at, deadline: c.deadline, counts, codes, lastSentAt, waiting: c.status === 'active' ? waiting : null,
     };

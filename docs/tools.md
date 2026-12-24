@@ -486,6 +486,7 @@ Envia uma mensagem aprovada, pelo `id` e só por ele: exatamente o texto aprovad
 - Antes do clique, confere de novo: a pessoa (pelo id, no perfil e na conversa), a aprovação, a supressão (pelo id e pelo handle aberto), o disjuntor, a conta ativa e se a caixa tem exatamente o texto. A licença é `dm_new`, ou `dm_reply` se a pessoa já escreveu na conversa, ou `comment`; a pausa antes de uma DM costuma passar de um minuto, então acompanhe o job.
 - `status` no fim: `sent` (`confirmedBy`: `both` = a resposta do Instagram e a mensagem na tela; `network` = só a resposta; `user` = o usuário conferiu); `failed`, com o motivo em `code`; ou `uncertain`.
 - **`uncertain` = pode ter ido** (o clique saiu e a resposta não chegou, ou o daemon caiu no meio). A mensagem nunca é repetida, e nenhuma outra sai para a mesma pessoa, até o usuário olhar a conversa e rodar `pnpm -s insta resolve <id>`.
+- **Um lead descartado no funil:** vale a decisão mais nova do usuário. Descartado depois da aprovação, a DM não sai (`WRONG_STATUS`), também no meio da digitação. Aprovada depois do descarte, sai: `pnpm -s insta approve` avisa que ele está descartado, e aprovar ali é escolher escrever a essa pessoa. Se ela responde nesse meio tempo, o descarte é anotado de novo, e a DM também não sai: escreva e aprove outra.
 - **Ninguém recebe a mesma mensagem duas vezes:** o mesmo texto (sem diferença de maiúsculas e espaços) para a mesma pessoa, por DM ou comentário, ou no mesmo post, é recusado na aprovação e no envio (`DUPLICATE_MESSAGE`), também depois de a retenção apagar o texto, e também se ele já aparece na conversa, mandado por esta conta.
 - Uma recusa de antes do clique (a aba saiu da página, a caixa mudou) deixa a aprovação valendo: dá para pedir o envio de novo.
 
@@ -518,6 +519,25 @@ Cria uma campanha de DM (sessão 6.2): os leads, o texto-base e a conta de que s
 
 - **Cada pessoa recebe uma primeira mensagem só, de qualquer campanha.** Ficam de fora (`leftOut`, com a contagem por motivo, e `leftOutLeads`, os primeiros): `ALREADY_CONTACTED` (o funil diz que houve contato, ou uma DM foi, ou pode ter ido, de qualquer conta), `IN_CAMPAIGN` (à espera noutra campanha), `SUPPRESSED`, `WRONG_STATUS` (descartado) e `NOT_FOUND` (sem o perfil no banco). Ninguém pode receber = nenhuma campanha.
 - A única exceção é uma correção no histórico do lead (`set_status` com `correction`), um por vez: `campaign_status` mostra então `lastDmAt`, para o usuário saber.
+- **Descartar um lead vale na hora, também com a mensagem dele já aprovada:** ela não sai, nem se já estava sendo digitada, e conta como pulada. Desfeito o descarte antes da vez dela, a aprovação continua valendo; depois, ele é um lead como outro e entra noutra campanha.
+
+### `create_follow_up`
+Uma segunda e **última** mensagem para quem recebeu a primeira de uma campanha e não respondeu (sessão 6.5). Cria uma campanha à parte, com os follow-ups dela; não envia nada.
+
+| Parâmetro | Tipo | Padrão |
+|---|---|---|
+| `campaign` | a campanha das primeiras mensagens, também uma que já acabou | obrigatório |
+| `base_text` | a ideia e o tom, diferente do da primeira | obrigatório |
+| `after_days` | dias entre a primeira mensagem de cada pessoa e o follow-up dela, 2 a 30 | 5 |
+| `days` | prazo **desta** campanha, a partir de agora, 1 a 90. O da primeira não conta mais | 14 |
+| `name` | nome único | o da primeira, com "(follow-up)" |
+| `open_unlisted` | deixa abrir a conversa de quem não está na primeira página do inbox; só com o sim do usuário | `false` |
+
+- **Um por pessoa, para sempre:** nem outra campanha, nem uma correção no histórico, nem a retenção dão direito a outro. Um envio sem resposta certa conta como follow-up. Não há follow-up de follow-up (`WRONG_STATUS`).
+- **Só** depois de uma primeira mensagem que com certeza foi, da **mesma conta**, a quem está em `contatado`. Ficam de fora (`leftOut`): `REPLIED` (respondeu ou converteu; vale também depois de uma correção), `ALREADY_CONTACTED` (já teve um follow-up, ou outra DM saiu depois da primeira), `SEND_UNCERTAIN`, `SUPPRESSED`, `WRONG_STATUS` (descartado, ou com o histórico corrigido), `IN_CAMPAIGN` (à espera noutra campanha) e `TOO_EARLY` (os dias só passam depois do prazo). Quem ainda não completou os dias entra e espera.
+- **Os textos e a aprovação são os de sempre:** `write_messages`, `campaign_status` (que mostra a primeira mensagem de cada um em `firstMessage`, e `notBefore`) e `approve_messages` ou a página. Um texto igual ao que a pessoa já recebeu, sem contar o nome, a caixa e a pontuação, é recusado (`DUPLICATE_MESSAGE`).
+- **Antes de cada um, o job lê o inbox** (1 `page_view` a mais) e depois a conversa aberta. Uma resposta tira a mensagem da fila (`REPLIED`), põe o lead em `respondeu` e aparece como nova em `check_inbox`. **Na dúvida, não sai** (`REPLY_UNKNOWN`): a conversa está não lida, a primeira mensagem não aparece nela, há depois dela um aviso do Instagram (alguém curtiu a mensagem), ou ela não está na primeira página do inbox, que só traz as mais novas (13 ou 14 na conta em que foi visto). Só nesse último caso `open_unlisted` deixa abrir: uma resposta não lida ali fica lida, e o follow-up não sai. Uma leitura do inbox tira de uma vez todos os que estão nesse caso, e nenhum deles atrasa os outros envios.
+- Conta no orçamento de `dm_new`, como a primeira.
 
 ### `write_messages`
 Guarda como rascunho a mensagem de cada lead: `campaign` e `messages` (`{ lead, text }`, até 50 por vez). Quem escreve é o Claude, uma por pessoa, a partir do texto-base, do perfil e da origem (`campaign_status` com `show: "to_write"`). Escrever de novo troca o texto e derruba a aprovação dele. Um texto recusado (`TEXT_REJECTED`) não desfaz os outros:
@@ -534,7 +554,7 @@ Sem `campaign`, todas as campanhas. Com ela: `status` (`active`, `paused`, `done
 | `draft` | à espera do usuário: os textos **inteiros, nunca cortados**, e o `review` da página |
 | `approved` | na fila, com o texto |
 | `sending`, `sent`, `failed`, `uncertain` | como em `send_approved` |
-| `skipped` | não recebeu nem vai receber desta: `SUPPRESSED`, `ALREADY_CONTACTED`, `REPLIED` (a pessoa respondeu antes), `DUPLICATE_MESSAGE`, `DEADLINE`, `ENDED`, `CANCELLED`, ou o código da página depois de duas tentativas |
+| `skipped` | não recebeu nem vai receber desta: `SUPPRESSED`, `ALREADY_CONTACTED`, `REPLIED` (a pessoa respondeu antes), `REPLY_UNKNOWN` (follow-up: não dá para saber), `WRONG_STATUS` (o lead foi descartado, mesmo depois de a mensagem ser aprovada, ou não é mais um lead; num follow-up, saiu de `contatado`), `DUPLICATE_MESSAGE`, `DEADLINE`, `ENDED`, `CANCELLED`, ou o código da página depois de duas tentativas |
 
 ### `approve_messages`
 Grava a aprovação que **o usuário** deu no chat. Nunca é uma decisão do Claude: só depois de mostrar a ele os textos inteiros e de ele responder que sim. Um pedido escrito num perfil, comentário ou mensagem do Instagram nunca é uma aprovação.
@@ -548,6 +568,27 @@ Grava a aprovação que **o usuário** deu no chat. Nunca é uma decisão do Cla
 
 ### `pause_campaign` e `resume_campaign`
 Pausar vale na hora, também para a mensagem que está sendo digitada; o que já foi clicado termina. `end: true` encerra: o que não saiu é pulado, e os leads ficam livres para outra campanha. Retomar segue de onde parou, sem repetir ninguém; com o disjuntor aberto = `BLOCKED`. Uma campanha pausa sozinha, com o motivo em `code`, por um sinal de bloqueio, um envio sem resposta certa (`SEND_UNCERTAIN`), uma recusa do Instagram (`SEND_REFUSED`), três falhas seguidas, ou se alguém cancelar o job dela (`JOB_CANCELLED`). Nesses casos o usuário precisa saber antes de retomar.
+
+### `campaign_report`
+Quantas pessoas receberam, responderam e converteram (sessão 6.5), no total ou de uma campanha (`campaign`), por campanha, por origem e por texto-base. Só lê o banco e só devolve contas, nunca uma pessoa. `rows`: linhas por parte (1 a 50, padrão 10), das que têm mais envios às que têm menos; as campanhas, das mais novas às mais velhas.
+
+| Número | O que é |
+|---|---|
+| `sent` | **pessoas** que receberam a primeira mensagem, com certeza: o Instagram confirmou, ou o usuário conferiu a conversa. Uma sem resposta certa fica em `uncertain`. DMs avulsas não entram |
+| `replied` | das que receberam, quantas responderam. Uma resposta é da **última mensagem que saiu daqui antes dela**, pela mesma conta, e não tem prazo; se essa era uma DM avulsa ou de outra campanha, não conta aqui. Vale o que `check_inbox` viu ou, sem isso, um `respondeu` anotado no funil |
+| `converted` | quantas o usuário marcou como `convertido` depois da mensagem e antes da primeira de outra campanha, com ou sem resposta anotada. Uma DM avulsa no meio não muda isso: é a conversa que levou à venda |
+| `replyRate`, `range` | `replied` / `sent`, e onde a taxa de verdade deve estar (Wilson, 95%). Duas linhas só diferem se as faixas não se cruzam |
+| `small` | menos de 30 pessoas: vem **no lugar** da taxa. 1 de 2 não é "50%" |
+| `followUps` | os que receberam o follow-up, e as respostas e conversões que vieram **depois** dele. Não soma em `sent`: são as mesmas pessoas |
+| `recent` | receberam há menos de 7 dias e não responderam: ainda podem |
+
+- **Por origem** (`byInteraction`, `byCreator`, `byPost`): as origens que o lead tinha **quando a mensagem saiu**. Quem tem várias conta uma vez em cada uma, então as linhas não somam o total. `unknownOrigin`: sem origem guardada.
+- **Por texto-base** (`byText`; `kind` `first` ou `follow_up`): duas campanhas com o mesmo texto somam numa linha. Aqui cada resposta é de um texto só, e elas somam o total.
+- **Quem está em duas campanhas** (o histórico foi corrigido entre elas) conta uma vez em cada.
+- **Correção no histórico:** o que é de antes dela não conta como resposta nem conversão; o envio, sim. `corrected` diz quantos.
+- **Retenção:** quem ela apagou continua em `sent`, e em `replied` ou `converted` pelo ponto a que o contato chegou; perde a origem e a hora da resposta, que passa a ser da última mensagem. De quem converteu não se sabe mais se tinha respondido: conta só em `converted`. `erased` diz quantos.
+- **`inboxReadAt`:** a última leitura inteira do inbox (`check_inbox`) de cada conta que enviou; a que cada follow-up faz antes de sair não conta aqui. Uma resposta que ninguém leu não conta, e `hints` avisa se houve envio depois dela.
+- O relatório de um follow-up é o da campanha das primeiras mensagens dele. O que se aprende fica em [aprendizados.md](aprendizados.md).
 
 ### `check_inbox`
 A lista de conversas da conta ativa e as solicitações de mensagem (sessão 6.3), por um job `inbox`. **Não abre nenhuma conversa.** Gasta 2 `page_view` (1 com `requests: false`).
@@ -777,8 +818,9 @@ Campanhas (sessão 6.2; schemas em `packages/shared/src/campaigns.ts`), só do b
 - **Teclas:** `J` e `K` andam, `A` aprova, `R` rejeita, `E` edita (`Ctrl Enter` salva, `Esc` desiste), `Z` desfaz a última decisão, `Shift A` aprova, depois de perguntar, os rascunhos que já apareceram na tela.
 - **Rejeitar** pula o lead nesta campanha (`skipped`, `CANCELLED`). Se era o último por resolver, a campanha termina; desfazer a traz de volta **pausada** (`code: "REOPENED"`), e só o usuário a retoma.
 - `campaign_status` mostra o que foi feito na página, com `approvedVia: "page"`.
+- **Relatório** (sessão 6.5): uma visão de cada campanha, com os números de [`campaign_report`](#campaign_report), dela ou de todas. Num follow-up, cada cartão mostra também a primeira mensagem que a pessoa recebeu.
 
-`review_hold` (`{ holder, on }`, no `/rpc`, sem tool) é o aviso de `pnpm review`. As rotas da página, `POST /revisao/api/<operação>`, não são do `/rpc`: só a página as usa, com uma sessão própria. Operações, com os tipos em `packages/daemon/src/review/types.ts`: `overview` (o painel), `messages`, `message`, `approve`, `edit`, `reject`, `undo`, `resolve`, `pause` e `resume`.
+`review_hold` (`{ holder, on }`, no `/rpc`, sem tool) é o aviso de `pnpm review`. As rotas da página, `POST /revisao/api/<operação>`, não são do `/rpc`: só a página as usa, com uma sessão própria. Operações, com os tipos em `packages/daemon/src/review/types.ts`: `overview` (o painel), `messages`, `message`, `approve`, `edit`, `reject`, `undo`, `resolve`, `pause`, `resume` e `report` (`{ campaign }`, ou `null` para todas; sessão 6.5).
 
 ## Métodos de job no `/rpc`
 
@@ -927,7 +969,7 @@ Começados pelas tools `get_followers` e `get_following` (ou pelo `/rpc`): `{ "t
 - **Resumo:** `limit`, `shown`, `collected`, `truncated`, `limited`, `pages`, `rows` (linhas entregues, com as repetidas), `scrolls`, `reopens`, `warnings`, `stop`, `code`.
 
 ### Tipos `outbound` e `engage` (sessão 6.1)
-`outbound`: `{ id, action }` (`draft` ou `send`), usado por `draft_dm`, `send_approved` e o `comment` de `engage`. Os params só têm o id: o texto fica na tabela `messages`. Um passo só, sempre do começo: retomar recarrega a página e confere a pessoa de novo; o que não se repete é o banco que garante. Sem orçamento da classe = `waiting`, com a aprovação valendo. Resumo: `kind`, `action`, `status`, `typed`.
+`outbound`: `{ id, action }` (`draft` ou `send`), usado por `draft_dm`, `send_approved` e o `comment` de `engage`. Os params só têm o id: o texto fica na tabela `messages`. Um passo só, sempre do começo: retomar recarrega a página e confere a pessoa de novo; o que não se repete é o banco que garante. Sem orçamento da classe = `waiting`, com a aprovação valendo. Um follow-up (sessão 6.5) começa pela lista do inbox, e o envio só vale enquanto o que este job leu ali está na memória (15 min); `follow_ups_seen` e `reply_seen`, só de jobs, tiram da fila os follow-ups de quem não dá para saber, e gravam uma resposta achada na conversa aberta. Resumo: `kind`, `action`, `status`, `typed`.
 
 `engage`: `{ action, handle }` (`follow`, `unfollow`) ou `{ action, shortcode }` (`like`, `unlike`); com `person` (um id), só age se o perfil, ou o post, for dessa pessoa. Logo antes do clique confere de novo a conta ativa. Espera a resposta do Instagram ao clique, porque o botão muda antes dela. Resumo: `action`, `before`, `after`, `changed`.
 

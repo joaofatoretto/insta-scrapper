@@ -1,9 +1,10 @@
-// O que vale para a mensagem de uma campanha (sessão 6.2), conferido por Outbox.refusal antes de digitar e de novo, na mesma transação, logo antes do
+// O que vale para a mensagem de uma campanha (sessão 6.2; o follow-up, 6.5), conferido por Outbox.refusal antes de digitar e de novo, na mesma transação, logo antes do
 // clique. Ninguém recebe duas primeiras mensagens, seja de que campanha for: conta o status do lead, o que a retenção deixou anotado e toda DM que saiu ou
 // pode ter saído, de qualquer conta. Só uma correção no histórico do lead (Leads.setStatus com correction) faz o que é de antes dela deixar de contar.
 import { ErrorCode } from '@insta/shared';
 import type { CampaignStatus, CampaignWarmup, ErrorCodeValue } from '@insta/shared';
 import type { Store } from '../db/store';
+import { DAY_MS } from '../governor/governor';
 import { Leads } from '../leads/leads';
 
 export interface CampaignRow {
@@ -20,6 +21,10 @@ export interface CampaignRow {
   fails: number;
   created_at: number;
   updated_at: number;
+  /** Uma campanha de follow-ups: a das primeiras mensagens; null = esta é de primeiras mensagens. */
+  follow_up_of: string | null;
+  follow_up_days: number | null;
+  follow_up_open: number;
 }
 
 export interface EntryRow {
@@ -88,6 +93,95 @@ export function alreadyContacted(store: Store, userId: string, except: string | 
   ) !== null;
 }
 
+// Follow-up (sessão 6.5) ---------------------------------------------------------------------------------------------------------
+
+type Refusal = { code: ErrorCodeValue; message: string };
+const NOT_A_LEAD: Refusal = { code: ErrorCode.WRONG_STATUS, message: 'Não é mais um lead: nenhuma mensagem de campanha sai para esta pessoa.' };
+/** Quanto o relógio daqui pode estar adiantado em relação ao do Instagram, que dá a hora das respostas. */
+export const CLOCK_SKEW_MS = 5 * 60_000;
+
+export interface FirstMessage {
+  id: string;
+  account_id: string | null;
+  status: string;
+  sent_at: number | null;
+  remote_id: string | null;
+  /** null = apagado pela retenção. */
+  text: string | null;
+  text_hash: string;
+}
+
+/** A primeira mensagem que esta pessoa recebeu da campanha de que c é o follow-up; null = nenhuma. */
+export const firstOf = (store: Store, c: Pick<CampaignRow, 'follow_up_of'>, userId: string): FirstMessage | null =>
+  one<FirstMessage>(
+    store,
+    `SELECT m.id, m.account_id, m.status, m.sent_at, m.remote_id, m.text, m.text_hash FROM campaign_entries e JOIN messages m ON m.id = e.message_id
+     WHERE e.campaign_id = ? AND e.user_id = ? AND e.kind = 'first'`,
+    c.follow_up_of, userId,
+  );
+
+/** Antes de quando o follow-up desta pessoa não sai; null = a primeira mensagem não foi enviada. */
+export function followUpDueAt(store: Store, c: Pick<CampaignRow, 'follow_up_of' | 'follow_up_days'>, userId: string): number | null {
+  const at = firstOf(store, c, userId)?.sent_at ?? null;
+  return at === null ? null : at + c.follow_up_days! * DAY_MS;
+}
+
+/**
+ * Por que esta pessoa não pode receber um follow-up da campanha c; null = pode (falta só o dia dele, followUpDueAt). except: a mensagem que pergunta.
+ *
+ * Um por pessoa, para sempre: nem uma correção no histórico, nem a retenção, nem outra campanha dão direito a outro. Só depois de uma primeira mensagem que com
+ * certeza foi, da mesma conta, e se nada mais saiu daqui depois dela. A correção também não apaga uma resposta que se viu: na dúvida, não sai.
+ */
+export function followUpRefusal(store: Store, c: Pick<CampaignRow, 'follow_up_of' | 'account_id'>, userId: string, except: string | null = null): Refusal | null {
+  const first = firstOf(store, c, userId);
+  if (first === null || first.status !== 'sent' || first.sent_at === null) {
+    return first?.status === 'uncertain' || first?.status === 'sending'
+      ? { code: ErrorCode.SEND_UNCERTAIN, message: 'Não se sabe se a primeira mensagem foi: o usuário confere a conversa antes (pnpm -s insta resolve).' }
+      : { code: ErrorCode.NOT_FOUND, message: 'Esta pessoa não recebeu a primeira mensagem desta campanha.' };
+  }
+  if (first.account_id !== c.account_id) return { code: ErrorCode.ACCOUNT_CHANGED, message: 'A primeira mensagem saiu de outra conta.' };
+  if (hasReplied(store, userId) || one(store, 'SELECT 1 FROM dm_replies WHERE user_id = ? AND last_at >= ?', userId, first.sent_at - CLOCK_SKEW_MS) !== null) {
+    return { code: ErrorCode.REPLIED, message: 'Esta pessoa já respondeu: não recebe follow-up.' };
+  }
+  const followed = one(
+    store,
+    "SELECT 1 FROM campaign_entries e JOIN messages m ON m.id = e.message_id WHERE e.user_id = ? AND e.kind = 'follow_up' AND m.id IS NOT ? AND m.status IN ('sending', 'sent', 'uncertain')",
+    userId, except,
+  );
+  if (followed !== null) return { code: ErrorCode.ALREADY_CONTACTED, message: 'Esta pessoa já recebeu um follow-up, ou pode ter recebido: é um só, para sempre.' };
+  const later = one(
+    store,
+    "SELECT 1 FROM messages WHERE kind = 'dm' AND user_id = ? AND id <> ? AND id IS NOT ? AND (status IN ('sending', 'uncertain') OR (status = 'sent' AND COALESCE(sent_at, updated_at) >= ?))",
+    userId, first.id, except, first.sent_at,
+  );
+  if (later !== null) return { code: ErrorCode.ALREADY_CONTACTED, message: 'Outra mensagem já saiu para esta pessoa depois da primeira: não recebe follow-up.' };
+  const status = new Leads(store).status(userId);
+  if (status === null) return NOT_A_LEAD;
+  if (status !== 'contatado') return { code: ErrorCode.WRONG_STATUS, message: 'O lead está em ' + status + ' no funil: o follow-up é só para quem está em contatado.' };
+  return null;
+}
+
+/** Por que a pessoa não pode receber a mensagem desta campanha, seja a primeira ou o follow-up; null = pode. except: a mensagem que pergunta. */
+export function contactRefusal(store: Store, c: Pick<CampaignRow, 'follow_up_of' | 'account_id'>, userId: string, except: string | null = null): Refusal | null {
+  if (c.follow_up_of !== null) return followUpRefusal(store, c, userId, except);
+  if (alreadyContacted(store, userId, except)) return { code: ErrorCode.ALREADY_CONTACTED, message: 'Esta pessoa já foi contatada: não recebe outra primeira mensagem.' };
+  // O descarte vale também depois da aprovação: é a decisão mais nova do usuário. Desfeito antes da vez dela, a aprovação continua valendo.
+  const status = new Leads(store).status(userId);
+  if (status === null) return NOT_A_LEAD;
+  return status === 'descartado' ? { code: ErrorCode.WRONG_STATUS, message: 'O lead está descartado no funil: nenhuma mensagem de campanha sai para ele.' } : null;
+}
+
+/**
+ * Uma DM avulsa aprovada em approvedAt não sai mais porque o lead foi descartado depois? Vale a decisão mais nova: o descarte de depois derruba a aprovação; aprovar
+ * depois do descarte, num terminal que avisa dele, é o usuário escolhendo escrever a esta pessoa (responder a alguém que não virou cliente, por exemplo). Na mesma
+ * hora, ou se o descarte foi anotado de novo depois (a pessoa respondeu), não sai.
+ */
+export function discardedSince(store: Store, userId: string, approvedAt: number): boolean {
+  if (new Leads(store).status(userId) !== 'descartado') return false;
+  const at = one<{ at: number | null }>(store, "SELECT MAX(at) AS at FROM lead_status_history WHERE lead_id = ? AND to_status = 'descartado'", userId)?.at ?? null;
+  return at === null || at >= approvedAt;
+}
+
 /** Quem está enviando: o job e a conta ativa nele. */
 export interface Sender {
   jobId?: string | undefined;
@@ -103,7 +197,9 @@ export function campaignRefusal(store: Store, messageId: string, personId: strin
   if (store.now() >= campaign.deadline) return { code: ErrorCode.CAMPAIGN_STOPPED, message: 'O prazo da campanha desta mensagem acabou.' };
   // Antes das regras da primeira mensagem: vale para qualquer mensagem de campanha, também o follow-up.
   if (hasReplied(store, personId)) return { code: ErrorCode.REPLIED, message: 'Esta pessoa já respondeu: nenhuma mensagem de campanha sai para ela.' };
-  if (alreadyContacted(store, personId, messageId)) return { code: ErrorCode.ALREADY_CONTACTED, message: 'Esta pessoa já foi contatada: não recebe outra primeira mensagem.' };
+  const contact = contactRefusal(store, campaign, personId, messageId);
+  if (contact !== null) return contact;
+  if (campaign.follow_up_of !== null && store.now() < followUpDueAt(store, campaign, personId)!) return { code: ErrorCode.TOO_EARLY, message: 'Ainda não passaram os dias pedidos desde a primeira mensagem.' };
   if (entry.job_id === null || entry.job_id !== by.jobId) return { code: ErrorCode.CAMPAIGN_STOPPED, message: 'Quem envia a mensagem de uma campanha é o agendador dela, na hora certa.' };
   if (by.accountId !== campaign.account_id) return { code: ErrorCode.ACCOUNT_CHANGED, message: 'A conta ativa não é a da campanha.' };
   return null;

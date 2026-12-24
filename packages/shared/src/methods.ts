@@ -158,6 +158,10 @@ export const Method = {
   campaign_write: 'campaign_write',
   /** Grava a aprovação que o usuário deu ao que foi mostrado (tool approve_messages). */
   campaign_approve: 'campaign_approve',
+  /** Uma campanha de follow-up: quem recebeu a primeira mensagem de outra e não respondeu (tool create_follow_up, sessão 6.5). */
+  campaign_follow_up: 'campaign_follow_up',
+  /** Enviados, respostas e conversões, por campanha, origem e texto-base; só contas (tool campaign_report, sessão 6.5). */
+  campaign_report: 'campaign_report',
   /** O estado de uma campanha e uma página dos leads dela (tool campaign_status). */
   campaign_get: 'campaign_get',
   campaign_list: 'campaign_list',

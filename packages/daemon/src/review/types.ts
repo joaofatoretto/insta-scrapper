@@ -1,5 +1,5 @@
 // O que as rotas da página de revisão devolvem (sessão 6.4). A página importa só os tipos: ela e o daemon saem do mesmo build.
-import type { BreakerStatusResult, CampaignGetResult, CampaignView, LimitsResult, MessageKind } from '@insta/shared';
+import type { BreakerStatusResult, CampaignGetResult, CampaignReport, CampaignView, LimitsResult, MessageKind } from '@insta/shared';
 
 /** O painel e a lista de campanhas: a página pede isto de poucos em poucos segundos. */
 export interface ReviewOverview {
@@ -68,5 +68,7 @@ export interface ReviewOps {
   resolve: { in: { id: string; sent: boolean }; out: Record<string, never> };
   pause: { in: { campaign: string }; out: { campaign: CampaignView } };
   resume: { in: { campaign: string }; out: { campaign: CampaignView } };
+  /** O relatório (sessão 6.5); campaign null = todas. */
+  report: { in: { campaign: string | null }; out: CampaignReport };
 }
 export type ReviewOp = keyof ReviewOps;

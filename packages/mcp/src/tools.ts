@@ -93,6 +93,9 @@ export const HINTS: Record<string, string> = {
     'esta conversa, chame de novo com allow_unread: true.',
   [ErrorCode.REPLIED]: 'A pessoa já respondeu: nenhuma mensagem de campanha sai mais para ela. Quem responde é o usuário.',
   [ErrorCode.INBOX_UNAVAILABLE]: 'A página de conversas abriu sem os dados: confira a aba do Instagram e tente de novo em alguns minutos. Se repetir, o formato pode ter mudado (docs/endpoints.md, DMs).',
+  [ErrorCode.REPLY_UNKNOWN]:
+    'Não dá para ter certeza de que a pessoa não respondeu (a conversa está não lida, fora da primeira página do inbox, ou a primeira mensagem não aparece nela): o follow-up não sai. O usuário pode olhar a conversa.',
+  [ErrorCode.TOO_EARLY]: 'Ainda não passaram os dias pedidos desde a primeira mensagem: o agendador espera sozinho.',
   [ErrorCode.CAMPAIGN_STOPPED]: 'Acompanhe com campaign_status; pause_campaign e resume_campaign param e retomam a campanha.',
   [ErrorCode.TEXT_REJECTED]: 'Escreva outro texto para esta pessoa: curto, sem link, e com algo só dela (o nome não conta).',
   [ErrorCode.DUPLICATE_MESSAGE]: 'Esta pessoa (ou este post) já recebeu este mesmo texto: ninguém recebe a mesma mensagem duas vezes.',

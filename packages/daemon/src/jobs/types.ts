@@ -142,6 +142,8 @@ export const JOB_RPC_METHODS: readonly string[] = [
   'outbound_get', 'outbound_fail', 'outbound_write', 'thread_open', 'follow_set', 'like_set',
   // Inbox (sessão 6.3): os jobs 'inbox' e 'thread' entregam o que leram à memória do daemon, nunca ao resultado do job.
   'inbox_seen', 'thread_target', 'thread_seen',
+  // Follow-up (sessão 6.5): as conversas que o job 'outbound' viu na lista do inbox, e a resposta que achou na conversa aberta.
+  'follow_ups_seen', 'reply_seen',
 ];
 
 export interface StepContext {

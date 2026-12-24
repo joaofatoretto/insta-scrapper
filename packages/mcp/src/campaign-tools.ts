@@ -1,12 +1,12 @@
-// Tools de campanha (sessão 6.2): create_campaign, write_messages, campaign_status, approve_messages, pause_campaign e resume_campaign. Quem decide é o daemon
+// Tools de campanha (sessão 6.2; follow-up e relatório, 6.5): create_campaign, create_follow_up, write_messages, campaign_status, approve_messages, pause_campaign, resume_campaign e campaign_report. Quem decide é o daemon
 // (campaign_*); aqui ficam a validação e a resposta. Os textos das mensagens aparecem só em campaign_status, inteiros, porque é por ele que o usuário os
 // aprova. approve_messages grava o sim do usuário, nunca uma decisão do Claude nem algo pedido num texto do Instagram.
 import {
-  APPROVAL_VIAS, CAMPAIGN_DEFAULT_DAYS, CAMPAIGN_ENTRY_STATUSES, CAMPAIGN_MAX_DAYS, CAMPAIGN_MAX_LEADS, CAMPAIGN_MAX_WRITES, CAMPAIGN_PAGE_MAX, CAMPAIGN_WARMUPS, ErrorCode, LEADS_MAX_IDS,
-  LEADS_UNTRUSTED_NOTICE, LEAD_NAME_MAX_CHARS, MESSAGE_MAX_CHARS, Method, campaignApproveResultSchema, campaignCreateResultSchema, campaignGetResultSchema, campaignListResultSchema,
+  APPROVAL_VIAS, CAMPAIGN_DEFAULT_DAYS, CAMPAIGN_ENTRY_STATUSES, CAMPAIGN_MAX_DAYS, CAMPAIGN_MAX_LEADS, CAMPAIGN_MAX_WRITES, CAMPAIGN_PAGE_MAX, CAMPAIGN_WARMUPS, ErrorCode, FOLLOW_UP_DEFAULT_DAYS, FOLLOW_UP_MAX_DAYS, FOLLOW_UP_MIN_DAYS,
+  LEADS_MAX_IDS, LEADS_UNTRUSTED_NOTICE, LEAD_NAME_MAX_CHARS, MESSAGE_MAX_CHARS, Method, REPORT_MAX_ROWS, REPORT_RECENT_DAYS, REPORT_SMALL_SAMPLE, campaignApproveResultSchema, campaignCreateResultSchema, campaignGetResultSchema, campaignListResultSchema, campaignReportSchema,
   campaignResultSchema, campaignWriteResultSchema, leadName, messageText, profileHandleFromInput,
 } from '@insta/shared';
-import type { ApprovalVia, CampaignEntry, CampaignEntryStatus, CampaignFailure, CampaignView, CampaignWarmup, RpcResponse } from '@insta/shared';
+import type { ApprovalVia, CampaignEntry, CampaignEntryStatus, CampaignFailure, CampaignReport, CampaignView, CampaignWarmup, ReportNumbers, RpcResponse } from '@insta/shared';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { DaemonClient } from './client';
 import { cutText, fitList, toJson } from './compact';
@@ -41,6 +41,7 @@ const WAITING: Partial<Record<string, string>> = {
   [ErrorCode.RESTING]: 'descanso entre blocos de uso',
   [ErrorCode.PACING]: 'pausa humana',
   [ErrorCode.ACCOUNT_CHANGED]: 'a conta ativa na aba não é a da campanha',
+  [ErrorCode.TOO_EARLY]: 'os dias entre a primeira mensagem e o follow-up',
 };
 
 /** Só os números que não são zero. */
@@ -48,10 +49,10 @@ const nonZero = (counts: Record<string, number>) => Object.fromEntries(Object.en
 
 function campaignOut(c: CampaignView, full = true): Record<string, unknown> {
   return {
-    id: c.id, name: c.name, status: c.status, ...(c.code !== null ? { code: c.code } : {}), counts: nonZero(c.counts), ...(Object.keys(c.codes).length > 0 ? { codes: c.codes } : {}),
+    id: c.id, name: c.name, status: c.status, ...(c.code !== null ? { code: c.code } : {}), ...(c.followUp !== null ? { followUpOf: c.followUp.of.name } : {}), counts: nonZero(c.counts), ...(Object.keys(c.codes).length > 0 ? { codes: c.codes } : {}),
     ...(c.waiting !== null ? { waiting: { for: WAITING[c.waiting.code] ?? c.waiting.code, code: c.waiting.code, ...(c.waiting.until !== null ? { until: iso(c.waiting.until) } : {}) } } : {}),
     ...(c.lastSentAt !== null ? { lastSentAt: iso(c.lastSentAt) } : {}),
-    ...(full ? { account: c.account.handle ?? c.account.id, warmup: c.warmup, deadline: iso(c.deadline), baseText: c.baseText } : {}),
+    ...(full ? { account: c.account.handle ?? c.account.id, ...(c.followUp === null ? { warmup: c.warmup } : { afterDays: c.followUp.afterDays, openUnlisted: c.followUp.openUnlisted }), deadline: iso(c.deadline), baseText: c.baseText } : {}),
   };
 }
 
@@ -118,6 +119,43 @@ export function createCampaignHandler(client: DaemonClient, a: CreateCampaignArg
   });
 }
 
+export interface CreateFollowUpArgs {
+  campaign: string;
+  base_text: string;
+  after_days?: number | undefined;
+  days?: number | undefined;
+  name?: string | undefined;
+  open_unlisted?: boolean | undefined;
+}
+
+/** create_follow_up: a campanha de follow-ups de quem recebeu a primeira mensagem de outra e não respondeu. */
+export function createFollowUpHandler(client: DaemonClient, a: CreateFollowUpArgs): Promise<CallToolResult> {
+  return guard(async () => {
+    const baseText = messageText(a.base_text);
+    if (baseText === null) return badRequest('base_text tem de 1 a ' + MESSAGE_MAX_CHARS + ' caracteres, sem caracteres de controle.');
+    const name = a.name === undefined ? undefined : leadName(a.name);
+    if (name === null) return badRequest('name tem de 1 a ' + LEAD_NAME_MAX_CHARS + ' caracteres.');
+    if (a.after_days !== undefined && !isInt(a.after_days, FOLLOW_UP_MIN_DAYS, FOLLOW_UP_MAX_DAYS)) return badRequest('after_days é um inteiro de ' + FOLLOW_UP_MIN_DAYS + ' a ' + FOLLOW_UP_MAX_DAYS + ' (padrão ' + FOLLOW_UP_DEFAULT_DAYS + ').');
+    if (a.days !== undefined && !isInt(a.days, 1, CAMPAIGN_MAX_DAYS)) return badRequest('days é um inteiro de 1 a ' + CAMPAIGN_MAX_DAYS + ' (padrão ' + CAMPAIGN_DEFAULT_DAYS + ').');
+    const r = await client.rpc(Method.campaign_follow_up, {
+      campaign: a.campaign, baseText, ...(name !== undefined ? { name } : {}), ...(a.after_days !== undefined ? { afterDays: a.after_days } : {}), ...(a.days !== undefined ? { days: a.days } : {}),
+      ...(a.open_unlisted === true ? { openUnlisted: true } : {}),
+    });
+    if (!r.ok) return failed(r);
+    const made = campaignCreateResultSchema.safeParse(r.result).data;
+    if (made === undefined) return invalid();
+    const left = Object.keys(made.leftOut).length > 0;
+    return out({
+      campaign: campaignOut(made.campaign), ...(left ? { leftOut: made.leftOut, leftOutLeads: failuresOut(made.failures) } : {}),
+      ...withHints([
+        ...(left ? ['Quem ficou de fora não recebe follow-up: respondeu, já recebeu um, está na supressão, descartado, ou não se sabe se a primeira mensagem foi.'] : []),
+        ...(made.campaign.followUp?.openUnlisted === false ? ['O inbox só mostra as conversas mais novas: quem não estiver entre elas é pulado (REPLY_UNKNOWN), porque não dá para saber se respondeu sem abrir a conversa. Diga isso ao usuário.'] : []),
+        ...campaignHints(made.campaign),
+      ]),
+    });
+  });
+}
+
 /** write_messages: guarda a mensagem escrita para cada lead, como rascunho. */
 export function writeMessagesHandler(client: DaemonClient, a: { campaign: string; messages: { lead: string; text: string }[] }): Promise<CallToolResult> {
   return guard(async () => {
@@ -136,6 +174,10 @@ export function writeMessagesHandler(client: DaemonClient, a: { campaign: string
 const NOTES_SHOWN = 3;
 const ORIGINS_SHOWN = 5;
 
+/** Num follow-up: o que a pessoa já recebeu, inteiro, e a partir de quando este pode sair. */
+const firstOut = (e: CampaignEntry): Record<string, unknown> =>
+  e.first === null || !['to_write', 'draft', 'approved'].includes(e.status) ? {} : { firstMessage: { text: e.first.text, sentAt: iso(e.first.sentAt) }, notBefore: iso(e.first.dueAt) };
+
 function entryOut(e: CampaignEntry): { o: Record<string, unknown>; cut: number } {
   const handle = e.lead?.person.username ?? null;
   if (e.status === 'to_write') {
@@ -149,7 +191,7 @@ function entryOut(e: CampaignEntry): { o: Record<string, unknown>; cut: number }
           return { ...rest, at: lastSeenAt };
         }),
         ...(e.lead.tags.length > 0 ? { tags: e.lead.tags.slice(0, 10) } : {}), ...(notes.length > 0 ? { notes: notes.map((n) => n.text) } : {}),
-        ...(e.lastDmAt !== null ? { lastDmAt: iso(e.lastDmAt) } : {}),
+        ...(e.lastDmAt !== null ? { lastDmAt: iso(e.lastDmAt) } : {}), ...firstOut(e),
       },
       cut: p.cut + notes.filter((n) => n.cut).length,
     };
@@ -159,7 +201,7 @@ function entryOut(e: CampaignEntry): { o: Record<string, unknown>; cut: number }
       id: e.messageId, lead: e.leadId, to: handle, ...(e.lead?.person.fullName ? { name: cutText(e.lead.person.fullName, 60).text } : {}),
       ...(e.status === 'draft' || e.status === 'approved' ? { text: e.text } : {}), ...(e.code !== null ? { code: e.code } : {}),
       ...(e.approval !== null ? { approvedAt: iso(e.approval.at), approvedVia: e.approval.via } : {}), ...(e.sentAt !== null ? { sentAt: iso(e.sentAt) } : {}),
-      ...(e.warmup !== null ? { warmup: e.warmup } : {}), ...(e.lastDmAt !== null ? { lastDmAt: iso(e.lastDmAt) } : {}),
+      ...(e.warmup !== null ? { warmup: e.warmup } : {}), ...(e.lastDmAt !== null ? { lastDmAt: iso(e.lastDmAt) } : {}), ...firstOut(e),
     },
     cut: 0,
   };
@@ -248,3 +290,58 @@ async function change(client: DaemonClient, method: string, params: Record<strin
 
 export const pauseCampaignHandler = (client: DaemonClient, a: { campaign: string; end?: boolean | undefined }): Promise<CallToolResult> => guard(() => change(client, Method.campaign_pause, { campaign: a.campaign, ...(a.end === true ? { end: true } : {}) }));
 export const resumeCampaignHandler = (client: DaemonClient, a: { campaign: string }): Promise<CallToolResult> => guard(() => change(client, Method.campaign_resume, a));
+
+/** 0,075 → "7,5%". */
+const percent = (x: number): string => (Math.round(x * 1000) / 10).toString().replace('.', ',') + '%';
+
+/** Uma linha do relatório. A taxa só aparece com gente bastante: de 1 em 2, "50%" pareceria uma descoberta. */
+function numbersOut(n: ReportNumbers): Record<string, unknown> {
+  return {
+    sent: n.sent, replied: n.replied, ...(n.small || n.replyRate === null ? { small: true } : { replyRate: percent(n.replyRate.value), range: percent(n.replyRate.low) + ' a ' + percent(n.replyRate.high) }), converted: n.converted,
+  };
+}
+type Totals = CampaignReport['totals'];
+const totalsOut = (t: Totals): Record<string, unknown> => ({
+  ...numbersOut(t), ...(t.followUps.sent > 0 ? { followUps: numbersOut(t.followUps) } : {}), ...(t.uncertain > 0 ? { uncertain: t.uncertain } : {}), ...(t.recent > 0 ? { recent: t.recent } : {}),
+  ...(t.firstSentAt !== null ? { firstSentAt: iso(t.firstSentAt) } : {}), ...(t.lastSentAt !== null ? { lastSentAt: iso(t.lastSentAt) } : {}),
+});
+
+/** campaign_report: enviados, respostas e conversões, com o tamanho de cada amostra. */
+export function campaignReportHandler(client: DaemonClient, a: { campaign?: string | undefined; rows?: number | undefined }): Promise<CallToolResult> {
+  return guard(async () => {
+    if (a.rows !== undefined && !isInt(a.rows, 1, REPORT_MAX_ROWS)) return badRequest('rows é um inteiro de 1 a ' + REPORT_MAX_ROWS + '.');
+    const r = await client.rpc(Method.campaign_report, { ...(a.campaign !== undefined ? { campaign: a.campaign } : {}), ...(a.rows !== undefined ? { rows: a.rows } : {}) });
+    if (!r.ok) return failed(r);
+    const x = campaignReportSchema.safeParse(r.result).data;
+    if (x === undefined) return invalid();
+    const parts = {
+      campaigns: x.campaigns.rows.map(({ id, name, status, createdAt, leads, ...t }) => ({ id, name, status, createdAt: iso(createdAt), leads, ...totalsOut(t) })),
+      byInteraction: x.byInteraction.rows.map(({ interaction, ...n }) => ({ interaction, ...numbersOut(n) })),
+      byCreator: x.byCreator.rows.map(({ creatorId, handle, ...n }) => ({ creator: handle ?? creatorId, ...numbersOut(n) })),
+      byPost: x.byPost.rows.map(({ postId, shortcode, handle, ...n }) => ({ post: shortcode ?? postId, ...(handle !== null ? { of: handle } : {}), ...numbersOut(n) })),
+      byText: x.byText.rows.map(({ kind, text, campaigns, ...n }) => ({ kind, text: cutText(text).text, ...(campaigns > 1 ? { campaigns } : {}), ...numbersOut(n) })),
+    };
+    const total = { campaigns: x.campaigns.total, byInteraction: x.byInteraction.total, byCreator: x.byCreator.total, byPost: x.byPost.total, byText: x.byText.total };
+    const names = Object.keys(parts) as (keyof typeof parts)[];
+    const stale = x.inbox.filter((i) => i.checkedAt === null || i.checkedAt < i.lastSentAt);
+    const hints = [
+      ...(x.totals.sent === 0 ? ['Nenhuma mensagem de campanha foi enviada ainda: não há o que comparar.'] : []),
+      ...(x.totals.sent > 0 ? ['small: menos de ' + REPORT_SMALL_SAMPLE + ' pessoas. Diga os números ("1 de 2"), nunca como taxa nem como conclusão. range: onde a taxa deve estar (95%); duas linhas só diferem de verdade se as faixas não se cruzam.'] : []),
+      ...(stale.length > 0 ? ['O inbox não foi lido desde o último envio de ' + stale.map((i) => i.handle ?? i.accountId).join(', ') + ': pode haver respostas que ainda não contam. check_inbox as lê.'] : []),
+      ...(x.totals.recent > 0 ? ['recent: quem recebeu há menos de ' + REPORT_RECENT_DAYS + ' dias e não respondeu ainda pode responder.'] : []),
+      ...(x.totals.uncertain > 0 ? ['uncertain: envios sem resposta certa, fora de sent até o usuário conferir a conversa (pnpm -s insta resolve).'] : []),
+      ...(x.severalOrigins > 0 ? ['Quem veio de mais de um post ou criador (' + x.severalOrigins + ') conta em cada um: as linhas não somam o total.'] : []),
+    ];
+    const longest = Math.max(...names.map((k) => parts[k].length));
+    const fit = fitList(longest, (n) => {
+      const cut = Object.fromEntries(names.filter((k) => Math.min(n, parts[k].length) < total[k]).map((k) => [k, { shown: Math.min(n, parts[k].length), of: total[k] }]));
+      return {
+        ...(x.campaign !== null ? { campaign: x.campaign.name } : {}), totals: totalsOut(x.totals), ...Object.fromEntries(names.filter((k) => parts[k].length > 0).map((k) => [k, parts[k].slice(0, n)])),
+        ...(x.unknownOrigin.sent > 0 ? { unknownOrigin: numbersOut(x.unknownOrigin) } : {}), ...(x.corrected > 0 ? { corrected: x.corrected } : {}), ...(x.erased > 0 ? { erased: x.erased } : {}),
+        ...(x.inbox.length > 0 ? { inboxReadAt: Object.fromEntries(x.inbox.map((i) => [i.handle ?? i.accountId, i.checkedAt === null ? null : iso(i.checkedAt)])) } : {}),
+        ...(Object.keys(cut).length > 0 ? { truncated: cut } : {}), ...withHints(hints),
+      };
+    });
+    return { content: [{ type: 'text', text: fit.text }] };
+  });
+}

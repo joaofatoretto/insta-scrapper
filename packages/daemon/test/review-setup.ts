@@ -1,4 +1,4 @@
-// Uma campanha inventada e a página de revisão aberta, para os testes da sessão 6.4. Sem extensão ligada nada pode sair.
+// Uma campanha inventada e a página de revisão aberta, para os testes das sessões 6.4 e 6.5. Sem extensão ligada nada pode sair.
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,8 +12,9 @@ import { user } from './ig-builders';
 
 const NAMES = ['Ana', 'Bia', 'Caio', 'Davi', 'Eva', 'Fábio', 'Gil', 'Hugo'];
 const TOPICS = ['cerâmica', 'violão', 'bordado', 'marcenaria', 'jardinagem', 'aquarela', 'panificação', 'fotografia'];
-export const person = (i: number) => ({ id: String(2_000_000_010 + i), username: 'pessoa' + i + '_exemplo', fullName: NAMES[i]! + ' Exemplo' });
-export const textOf = (i: number) => 'Oi, ' + NAMES[i] + '! Adorei seus vídeos de ' + TOPICS[i] + '. Posso te mostrar uma ideia?';
+export const person = (i: number) => ({ id: String(2_000_000_010 + i), username: 'pessoa' + i + '_exemplo', fullName: NAMES[i % 8]! + ' Exemplo' });
+export const textOf = (i: number) => 'Oi, ' + NAMES[i % 8] + '! Adorei seus vídeos de ' + TOPICS[i % 8] + (i < 8 ? '' : ' (o de número ' + i + ')') + '. Posso te mostrar uma ideia?';
+export const followUpTextOf = (i: number) => NAMES[i % 8] + ', conseguiu ver minha mensagem sobre ' + TOPICS[i % 8] + '?';
 
 /** Uma pasta com os arquivos que o build deixaria, vazios. Quem usa chama teardown (comments-setup) no fim. */
 export function fakeDir(): string {
@@ -53,6 +54,23 @@ export async function openReview(opts: { people?: number; reviewDir?: string; da
   const op = async (name: string, body: unknown = {}): Promise<any> => (await post(name, body, { Authorization: 'Bearer ' + token })).json;
   const drafts = async (): Promise<CampaignGetResult> => (await op('messages', { campaign: made.campaign.id, show: 'draft', offset: 0 })).result;
   const counts = async () => (await rpc(Method.campaign_get, { campaign: 'Teste' })).result.campaign.counts;
-  return { td, store, leads, box, campaign: made.campaign.id, rpc, hold, origin, post, session, token, op, drafts, counts };
+  /** A primeira mensagem desta pessoa saiu há tantos dias, sem passar pela aba. */
+  const sent = (i: number, daysAgo = 1): void => {
+    const at = store.now() - daysAgo * 86_400_000;
+    store.db.sql.prepare("UPDATE messages SET status = 'sent', class = 'dm_new', account_id = '9000000001', sending_at = ?, sent_at = ?, updated_at = ? WHERE user_id = ?").run(at, at, at, person(i).id);
+    leads.markContacted(person(i).id, 'DM enviada');
+  };
+  /** Encerra a campanha e cria a de follow-ups, com um rascunho para cada uma destas pessoas. */
+  const followUp = (who: readonly number[], afterDays = 5): string => {
+    box.end(made.campaign.id, 'COMPLETED');
+    const f = box.followUp(box.find('Teste')!, { baseText: 'Oi {nome}, conseguiu ver minha mensagem?', afterDays });
+    if (!f.ok) throw new Error(f.message);
+    for (const i of who) {
+      const w = box.write(f.campaign, person(i).id, followUpTextOf(i));
+      if (!w.ok) throw new Error(w.message);
+    }
+    return f.campaign.id;
+  };
+  return { td, store, leads, box, sent, followUp, campaign: made.campaign.id, rpc, hold, origin, post, session, token, op, drafts, counts };
 }
 export type Review = Awaited<ReturnType<typeof openReview>>;

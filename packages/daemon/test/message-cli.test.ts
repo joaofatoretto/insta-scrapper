@@ -6,7 +6,7 @@ import { runInstaCli } from '../src/insta-cli';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const M: MessageView = {
-  id: ID, kind: 'dm', userId: '2000000001', handle: 'pessoa_exemplo', shortcode: null, text: 'Oi!\nTudo bem?', status: 'draft', code: null, confirmedBy: null, approval: null, campaign: null, createdAt: 1, updatedAt: 1, sentAt: null,
+  id: ID, kind: 'dm', userId: '2000000001', handle: 'pessoa_exemplo', shortcode: null, text: 'Oi!\nTudo bem?', status: 'draft', code: null, confirmedBy: null, approval: null, discarded: false, campaign: null, createdAt: 1, updatedAt: 1, sentAt: null,
 };
 
 function rig(m: Partial<MessageView> = {}, answer = 'APROVAR', tty = true, fail?: RpcResponse) {
@@ -29,6 +29,13 @@ describe('approve', () => {
     expect(r.lines).toContain('  | Oi!');
     expect(r.lines).toContain('  | Tudo bem?');
     expect(r.calls).toEqual([[Method.outbound_get, { id: ID }], [Method.outbound_approve, { id: ID, text: M.text, by: 'usuário, no terminal', via: 'terminal' }]]);
+  });
+
+  it('de um lead descartado, avisa antes de pedir a palavra', async () => {
+    const r = rig({ discarded: true });
+    expect(await r.run('approve', ID)).toBe(0);
+    expect(r.lines.join('\n')).toContain('descartado no funil. Se você aprovar, a mensagem sai mesmo assim');
+    expect(rig().lines.join()).not.toContain('descartado');
   });
 
   it('nada é aprovado sem terminal, sem a palavra exata ou fora de rascunho', async () => {

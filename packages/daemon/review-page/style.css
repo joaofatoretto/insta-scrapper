@@ -130,6 +130,41 @@ textarea { font: inherit; font-size: 18px; width: 100%; max-width: 34em; field-s
 .count { color: var(--soft); font-variant-numeric: tabular-nums; }
 .count.over { color: var(--red); font-weight: 600; }
 
+/* Num follow-up: o que a pessoa já recebeu, cinza e menor, acima do que falta decidir. */
+.earlier { max-width: 34em; }
+.earlier p { text-align: right; }
+.earlier blockquote { margin-top: 4px; padding: 8px 16px; border-radius: 16px 16px 5px 16px; background: color-mix(in srgb, var(--line) 60%, transparent); }
+.msg > p.which { margin: 18px 0 4px; font-weight: 600; }
+
+/* O relatório: tabelas com as mesmas colunas, para o olho descer por elas. Nenhuma linha se destaca de outra. */
+.report { padding-top: 20px; }
+.report > * + * { margin-top: 16px; }
+.report > p, .facts, .origins { max-width: 90ch; }
+.scope { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+.pick { display: flex; }
+.pick button { color: var(--soft); background: none; border-radius: 8px 0 0 8px; }
+.pick button + button { margin-left: -1px; border-radius: 0 8px 8px 0; }
+.pick button[aria-pressed="true"] { position: relative; color: var(--pen-text); background: var(--sheet); border-color: var(--pen-text); }
+.figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 24px; padding: 16px 0; border-block: 1px solid var(--line); }
+.figures dd { margin: 0; }
+.figures .big { font-size: 28px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.facts { list-style: disc; padding-left: 18px; }
+.facts li + li, .origins p + p { margin-top: 6px; }
+.report section { margin-top: 32px; }
+.report h3 { font-size: 18px; }
+.report table { table-layout: fixed; }
+.report thead th:nth-child(2) { width: 90px; }
+.report thead th:nth-child(3) { width: 210px; }
+.report thead th:nth-child(4) { width: 110px; }
+.report th, .report td { padding: 8px 16px 8px 0; }
+/* Depois de .report th e .report td: a última coluna vai até a borda. */
+.report tr > :last-child { padding-right: 0; }
+.report tbody tr { border-top: 1px solid var(--line); }
+.report section > p:last-child { margin-top: 8px; }
+.report details { margin-top: 4px; }
+/* Aberto o texto inteiro, o começo dele não aparece duas vezes. */
+.report p:has(+ details[open]) { display: none; }
+
 .foot { padding: 24px 0; }
 .empty { max-width: 52ch; padding: 24px 0; }
 .empty h3 { font-size: 20px; margin-bottom: 6px; }
@@ -184,6 +219,17 @@ dialog .acts { margin-top: 20px; }
   .bar button.all { flex: 1 1 auto; }
   .alert.doubt { grid-template-columns: minmax(0, 1fr); }
   .alert.doubt .acts { flex-direction: row; }
+  .pick, .pick button { flex: 1 1 auto; }
+  .pick button { font-size: 14px; padding-inline: 8px; }
+  .figures { grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) minmax(0, 4fr); gap: 12px; }
+  .figures .big { font-size: 21px; }
+  /* Cada linha vira um bloco: o nome em cima, e os três números lado a lado, cada um com o seu título. */
+  .report table, .report tbody, .report tbody th, .report td { display: block; }
+  .report thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .report tbody tr { display: grid; grid-template-columns: 66px minmax(0, 1fr) 92px; gap: 4px 12px; padding: 12px 0; }
+  .report tbody th { grid-column: 1 / -1; }
+  .report tbody th, .report td { padding: 0; white-space: normal; }
+  .report td::before { content: attr(data-label); display: block; font-size: 13px; color: var(--soft); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (forced-colors: active) { .card[aria-current] { outline: 2px solid Highlight; outline-offset: -2px; } }

@@ -116,6 +116,8 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
     run('UPDATE message_approvals SET text = NULL WHERE message_id IN (SELECT id FROM messages WHERE text IS NULL)');
     run('DELETE FROM campaign_entries WHERE message_id IS NULL AND user_id IN (SELECT value FROM json_each(?))', JSON.stringify(cold.map((l) => l.id)));
     // As respostas a DMs (sessão 6.3): até onde o contato foi já ficou em lead_past_contacts.
+    // De quem respondeu depois de já ter sido apagado, só ela dizia isso: fica anotado antes de sair.
+    run("UPDATE lead_past_contacts SET status = 'respondeu' WHERE status = 'contatado' AND user_id NOT IN (SELECT value FROM json_each(?)) AND user_id IN (SELECT user_id FROM dm_replies WHERE seen_at < ?)", ...whose);
     run('DELETE FROM dm_replies WHERE user_id IN (SELECT value FROM json_each(?)) OR (seen_at < ? AND user_id NOT IN (SELECT user_id FROM leads))', ...whose);
     const creators = creatorsAmong(store, cold.map((l) => l.id));
     const gone = new Set(cold.map((l) => l.id).filter((id) => !creators.has(id)));

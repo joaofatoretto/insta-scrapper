@@ -29,6 +29,10 @@ export const CAMPAIGN_MAX_WRITES = 50;
 /** Prazo: depois dele, o que não saiu é pulado. */
 export const CAMPAIGN_DEFAULT_DAYS = 14;
 export const CAMPAIGN_MAX_DAYS = 90;
+/** Follow-up (sessão 6.5): dias entre a primeira mensagem de cada pessoa e o follow-up dela. */
+export const FOLLOW_UP_DEFAULT_DAYS = 5;
+export const FOLLOW_UP_MIN_DAYS = 2;
+export const FOLLOW_UP_MAX_DAYS = 30;
 /** Teto da primeira mensagem, bem abaixo do da DM: a de alguém que ainda não conhece quem escreve é curta. */
 export const COLD_MESSAGE_MAX_CHARS = 500;
 /** Página de campaign_get: leads, e caracteres de texto (sempre ao menos um). O que é mostrado para aprovar nunca é cortado. */
@@ -107,6 +111,20 @@ export const campaignCreateParamsSchema = z
   })
   .strict();
 
+/** Quem recebeu a primeira mensagem de campaign e não respondeu. O prazo (days) é o desta campanha nova; o da primeira não conta mais. */
+export const campaignFollowUpParamsSchema = z
+  .object({
+    campaign: ref,
+    baseText: messageTextSchema,
+    /** Ausente = o nome da primeira, com "(follow-up)". */
+    name: name.optional(),
+    afterDays: z.number().int().min(FOLLOW_UP_MIN_DAYS).max(FOLLOW_UP_MAX_DAYS).optional(),
+    days: z.number().int().min(1).max(CAMPAIGN_MAX_DAYS).optional(),
+    /** O usuário deixa abrir a conversa de quem não está na primeira página do inbox: se houver ali uma resposta não lida, ela fica lida. */
+    openUnlisted: z.boolean().optional(),
+  })
+  .strict();
+
 export const campaignWriteParamsSchema = z
   .object({ campaign: ref, messages: z.array(z.object({ lead: leadId, text: z.string().max(MESSAGE_MAX_CHARS * 4) }).strict()).min(1).max(CAMPAIGN_MAX_WRITES) })
   .strict();
@@ -151,6 +169,8 @@ export const campaignViewSchema = z.object({
   code: z.string().nullable(),
   baseText: z.string(),
   warmup: z.enum(CAMPAIGN_WARMUPS),
+  /** Uma campanha de follow-ups: de qual, e quantos dias depois da primeira mensagem de cada um; null = de primeiras mensagens. */
+  followUp: z.object({ of: z.object({ id: z.string(), name: z.string() }), afterDays: count, openUnlisted: z.boolean() }).nullable(),
   account: z.object({ id: z.string(), handle: z.string().nullable() }),
   createdAt: count,
   deadline: count,
@@ -177,6 +197,8 @@ export const campaignEntrySchema = z.object({
   warmup: z.string().nullable(),
   /** Já recebeu uma DM antes de o histórico do lead ser corrigido: quando. */
   lastDmAt: count.nullable(),
+  /** Num follow-up: a primeira mensagem (text null = a retenção apagou), quando ela foi, e antes de quando este não sai. */
+  first: z.object({ text: z.string().nullable(), sentAt: count, dueAt: count }).nullable(),
 });
 export type CampaignEntry = z.infer<typeof campaignEntrySchema>;
 
@@ -231,6 +253,14 @@ export const MCP_CREATE_CAMPAIGN_TOOL_INPUT = z.object({
   warmup: z.string().max(16).optional().describe('Toque antes da DM: none (padrão), like (curtir o post mais novo) ou follow. É público: só se o usuário pedir.'),
   days: z.number().optional().describe('Prazo em dias (1 a ' + CAMPAIGN_MAX_DAYS + ', padrão ' + CAMPAIGN_DEFAULT_DAYS + '): depois dele, o que não saiu é pulado.'),
   account: z.string().max(64).optional().describe('De qual conta do usuário sai (handle); padrão: a ativa na aba. Fica fixa.'),
+}).strict();
+export const MCP_CREATE_FOLLOW_UP_TOOL_INPUT = z.object({
+  campaign: campaign.describe('A campanha das primeiras mensagens (nome ou id); pode já ter acabado.'),
+  base_text: z.string().max(MESSAGE_MAX_CHARS * 4).describe('O texto-base do follow-up: a ideia e o tom, diferente da primeira mensagem. Nunca é enviado como está.'),
+  after_days: z.number().optional().describe('Dias entre a primeira mensagem de cada pessoa e o follow-up dela (' + FOLLOW_UP_MIN_DAYS + ' a ' + FOLLOW_UP_MAX_DAYS + ', padrão ' + FOLLOW_UP_DEFAULT_DAYS + ').'),
+  days: z.number().optional().describe('Prazo desta campanha em dias, a partir de agora (1 a ' + CAMPAIGN_MAX_DAYS + ', padrão ' + CAMPAIGN_DEFAULT_DAYS + ').'),
+  name: z.string().max(1_000).optional().describe('Nome (até ' + LEAD_NAME_MAX_CHARS + ' caracteres); padrão: o da campanha, com "(follow-up)".'),
+  open_unlisted: z.boolean().optional().describe('true só se o USUÁRIO disser que pode: abre também a conversa de quem não está na primeira página do inbox. Se houver ali uma resposta não lida, ela fica lida, e o follow-up não sai.'),
 }).strict();
 export const MCP_WRITE_MESSAGES_TOOL_INPUT = z.object({
   campaign,

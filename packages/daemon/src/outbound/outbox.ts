@@ -6,12 +6,14 @@
 //     certo que nada foi clicado. Quem o daemon encontra em sending ao subir vira uncertain, e uncertain só sai dali pelo usuário;
 //   - ninguém recebe a mesma mensagem duas vezes: outra com o mesmo texto que já foi para a mesma pessoa (DM ou comentário, em qualquer post dela),
 //     ou uma qualquer para ela ainda sem resposta certa, impede esta;
-//   - a mensagem de uma campanha (sessão 6.2) só sai pelo job do agendador, da conta da campanha, e para quem nunca foi contatado (campaigns/rules.ts).
+//   - a mensagem de uma campanha (sessão 6.2) só sai pelo job do agendador, da conta da campanha, e para quem nunca foi contatado; o follow-up
+//     (sessão 6.5), uma vez só, para quem recebeu a primeira e não respondeu (campaigns/rules.ts);
+//   - um lead descartado não recebe mensagem de campanha, nem uma DM avulsa que foi aprovada antes do descarte.
 // O texto é do usuário: nunca vai para log.
 import { createHash, randomUUID } from 'node:crypto';
 import { ErrorCode } from '@insta/shared';
 import type { ApprovalVia, Confirmation, ErrorCodeValue, MessageKind, MessageStatus, MessageView } from '@insta/shared';
-import { alreadyContacted, campaignOf, campaignRefusal, contactSince } from '../campaigns/rules';
+import { campaignOf, campaignRefusal, contactRefusal, contactSince, discardedSince, firstOf } from '../campaigns/rules';
 import type { Sender } from '../campaigns/rules';
 import type { Store } from '../db/store';
 import { Leads } from '../leads/leads';
@@ -77,9 +79,13 @@ export class Outbox {
   view(m: MessageRow): MessageView {
     const a = this.#all<{ by: string; at: number; via: ApprovalVia | null }>(`SELECT a.approved_by AS by, a.approved_at AS at, a.via AS via FROM message_approvals a JOIN messages m ON ${VALID} WHERE m.id = ? ORDER BY a.id DESC LIMIT 1`, m.id)[0];
     const c = campaignOf(this.#store, m.id);
+    const first = c === null ? null : firstOf(this.#store, c.campaign, c.entry.user_id);
     return {
       id: m.id, kind: m.kind, userId: m.user_id, handle: m.handle, shortcode: m.shortcode, text: m.text, status: m.status, code: m.code, confirmedBy: m.confirmed_by,
-      approval: a ?? null, campaign: c === null ? null : { id: c.campaign.id, contactSince: contactSince(this.#store, c.entry.user_id) }, createdAt: m.created_at, updatedAt: m.updated_at, sentAt: m.sent_at,
+      approval: a ?? null, discarded: m.user_id !== null && new Leads(this.#store).status(m.user_id) === 'descartado', campaign: c === null ? null : {
+        id: c.campaign.id, contactSince: contactSince(this.#store, c.entry.user_id),
+        first: first?.sent_at == null ? null : { at: first.sent_at, remoteId: first.remote_id, textHash: first.text_hash },
+      }, createdAt: m.created_at, updatedAt: m.updated_at, sentAt: m.sent_at,
     };
   }
 
@@ -133,8 +139,12 @@ export class Outbox {
       if (c === null && m.kind === 'dm' && this.#all("SELECT 1 FROM campaign_entries e JOIN messages x ON x.id = e.message_id WHERE e.user_id = ? AND x.status IN ('approved', 'sending')", m.user_id).length > 0) {
         return no(ErrorCode.IN_CAMPAIGN, 'Esta pessoa já tem uma mensagem aprovada numa campanha: receberia as duas.');
       }
+      if (c !== null && this.#all("SELECT 1 FROM messages WHERE kind = 'dm' AND user_id = ? AND status = 'approved' AND id NOT IN (SELECT message_id FROM campaign_entries WHERE message_id IS NOT NULL)", m.user_id).length > 0) {
+        return no(ErrorCode.WRONG_STATUS, 'Esta pessoa já tem uma DM avulsa aprovada, à espera de sair: receberia as duas.');
+      }
       if (c !== null && c.campaign.status === 'done') return no(ErrorCode.CAMPAIGN_STOPPED, 'A campanha desta mensagem já acabou.');
-      if (c !== null && alreadyContacted(this.#store, c.entry.user_id, id)) return no(ErrorCode.ALREADY_CONTACTED, 'Esta pessoa já foi contatada: não recebe outra primeira mensagem.');
+      const contact = c === null ? null : contactRefusal(this.#store, c.campaign, c.entry.user_id, id);
+      if (contact !== null) return no(contact.code, contact.message);
       this.#run('INSERT INTO message_approvals (message_id, user_id, text, approved_by, approved_at, via) VALUES (?, ?, ?, ?, ?, ?)', id, m.user_id, m.text, by, now, via);
       this.#run("UPDATE messages SET status = 'approved', updated_at = ? WHERE id = ?", now, id);
     });
@@ -191,6 +201,8 @@ export class Outbox {
       : m.text !== sending.text ? no(ErrorCode.NOT_APPROVED, 'O texto da mensagem mudou depois que ela começou a ser digitada: o que está na caixa não é o aprovado.')
       : m.user_id !== null && m.user_id !== sending.personId ? no(ErrorCode.WRONG_PERSON, 'A página aberta não é a da pessoa desta mensagem.')
       : !this.approved(id) ? no(ErrorCode.NOT_APPROVED, 'A aprovação não vale para este texto e esta pessoa.')
+      : m.kind === 'dm' && campaignOf(this.#store, id) === null && discardedSince(this.#store, sending.personId, this.view(m).approval!.at)
+        ? no(ErrorCode.WRONG_STATUS, 'O lead foi descartado no funil depois de esta mensagem ser aprovada: ela não sai. Se for mesmo o caso, escreva e aprove outra.')
       : campaignRefusal(this.#store, id, sending.personId, sending) ?? this.conflict({ id, personId: sending.personId, shortcode: m.shortcode, text: sending.text });
     return r;
   }

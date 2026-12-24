@@ -99,6 +99,10 @@ export const ErrorCode = {
   CAMPAIGN_STOPPED: 'CAMPAIGN_STOPPED',
   /** O lead já está numa campanha que ainda não acabou para ele. */
   IN_CAMPAIGN: 'IN_CAMPAIGN',
+  /** Follow-up (sessão 6.5): ainda não passaram os dias pedidos desde a primeira mensagem. */
+  TOO_EARLY: 'TOO_EARLY',
+  /** Follow-up (sessão 6.5): não dá para ter certeza de que a pessoa não respondeu, então ele não sai. */
+  REPLY_UNKNOWN: 'REPLY_UNKNOWN',
   /** O texto não serve como primeira mensagem (link, tamanho, campo por preencher) ou é igual ao de outra pessoa. */
   TEXT_REJECTED: 'TEXT_REJECTED',
   // Inbox e respostas (sessão 6.3)

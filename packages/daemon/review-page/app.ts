@@ -5,13 +5,14 @@
 //   - uma decisão é de uma mensagem que está na tela: segurar a tecla ou clicar duas vezes não repete, e a que acabou de aparecer espera um instante;
 //   - um pedido sem resposta nunca vira "feito": fica marcado, e é conferido quando o daemon volta;
 //   - nada aqui envia. Um envio sem resposta certa só tem um caminho: olhar a conversa e dizer o que se viu.
-import type { ActionClass, CampaignEntry, CampaignEntryStatus, CampaignGetResult, CampaignView, LeadView } from '@insta/shared';
+import type { ActionClass, CampaignEntry, CampaignEntryStatus, CampaignGetResult, CampaignReport, CampaignView, LeadView } from '@insta/shared';
 import type { ReviewOp, ReviewOps, ReviewOverview, ReviewUncertain } from '../src/review/types';
 import { Closed, Offline, call } from './api';
 import type { Answer } from './api';
 import { $, foreign, h, paint } from './dom';
 import type { Child } from './dom';
 import { LEAD_STATUS, STATUS_LABEL, SUPPRESSION, blockReason, campaignState, clock, date, jobLabel, moment, originText, plural, reason, short, until } from './labels';
+import { reportView } from './report';
 
 const POLL_MS = 4_000;
 /** Uma decisão só vale depois de a mensagem estar escolhida por este tempo: um toque duplo não decide sobre a seguinte. */
@@ -21,8 +22,8 @@ const MAX_CHARS = 500;
 /** A partir daqui a bio aparece cortada, com o resto na ficha. */
 const BIO_SHOWN = 180;
 
-// As visões de uma campanha. O relatório da sessão 6.5 entra aqui, como mais uma.
-type View = 'draft' | 'approved' | 'sent' | 'trouble' | 'skipped' | 'to_write';
+// As visões de uma campanha. O relatório (sessão 6.5) não tem cartões: nele, nenhuma tecla, nem a barra de baixo, age sobre uma mensagem.
+type View = 'draft' | 'approved' | 'sent' | 'trouble' | 'skipped' | 'to_write' | 'report';
 const VIEWS: readonly { id: View; label: string; show: readonly CampaignEntryStatus[]; empty: string }[] = [
   { id: 'draft', label: 'Para revisar', show: ['draft'], empty: '' },
   { id: 'approved', label: 'Aprovadas', show: ['sending', 'approved'], empty: 'Nenhuma mensagem aprovada à espera de envio.' },
@@ -30,6 +31,7 @@ const VIEWS: readonly { id: View; label: string; show: readonly CampaignEntrySta
   { id: 'trouble', label: 'Com problema', show: ['uncertain', 'failed'], empty: 'Nenhum envio com problema.' },
   { id: 'skipped', label: 'Rejeitadas e puladas', show: ['skipped'], empty: 'Ninguém foi rejeitado nem pulado.' },
   { id: 'to_write', label: 'Sem texto', show: ['to_write'], empty: 'Todos os leads já têm uma mensagem escrita.' },
+  { id: 'report', label: 'Relatório', show: [], empty: '' },
 ];
 
 interface Card {
@@ -59,6 +61,8 @@ let loading = false;
 let selected: string | null = null;
 let selectedAt = 0;
 let said: string | null = null;
+/** O que foi dito com o relatório aberto, e não é de uma mensagem: só isso aparece na barra dele. */
+let told: string | null = null;
 const undoable: { ids: string[]; what: string }[] = [];
 
 const campaign = (): CampaignView | null => over?.campaigns.find((c) => c.id === campaignId) ?? null;
@@ -78,8 +82,10 @@ const beyond = (): number => {
   return c === null ? 0 : Math.max(0, countOf(c, view) - cards.filter((x) => viewOf(view).show.includes(x.entry.status)).length);
 };
 
-function say(text: string): void {
+/** page: é da campanha ou da página, não de uma mensagem. */
+function say(text: string, page = false): void {
   said = text;
+  if (page && view === 'report') told = text;
   $('live').textContent = text;
   paintBar();
 }
@@ -119,8 +125,10 @@ async function refresh(): Promise<void> {
     const r = await ask('overview', {});
     if (r?.ok !== true) return;
     const was = campaign();
+    const before = reportCounts();
     over = r.result;
     const c = campaign();
+    if (view === 'report' && before !== reportCounts()) void loadReport();
     if (was !== null && c !== null && was.id === c.id && MOVES.some((s) => was.counts[s] !== c.counts[s])) {
       // Uma resposta no inbox, ou uma supressão, pula também rascunhos que estão na tela.
       const live = was.counts.skipped !== c.counts.skipped ? ['approved', 'sending', 'draft'] : ['approved', 'sending'];
@@ -142,13 +150,14 @@ function paintAll(): void {
   paintSide();
   paintAlerts();
   paintHead();
-  paintFoot();
+  if (view === 'report') paintReport();
+  else paintFoot();
   paintBar();
 }
 const drafts = (): number => over?.campaigns.reduce((n, c) => n + (c.status === 'done' ? 0 : c.counts.draft), 0) ?? 0;
 
 const LIMITS: Partial<Record<ActionClass, string>> = {
-  dm_new: 'Primeiras mensagens', dm_reply: 'Respostas', follow: 'Seguir', like: 'Curtir', comment: 'Comentar', page_view: 'Páginas abertas', list_scroll: 'Rolagens', connections_scroll: 'Listas de seguidores',
+  dm_new: 'Primeiras mensagens e follow-ups', dm_reply: 'Respostas', follow: 'Seguir', like: 'Curtir', comment: 'Comentar', page_view: 'Páginas abertas', list_scroll: 'Rolagens', connections_scroll: 'Listas de seguidores',
 };
 
 function paintSide(): void {
@@ -177,7 +186,7 @@ function paintSide(): void {
       h('h2', { id: 's-limits' }, 'Limites'),
       h('p', { class: breaker.breaker.open ? 'warnline' : null }, breaker.breaker.open ? 'Envios bloqueados até ' + until(breaker.breaker.closesAt!, at) + ' (disjuntor aberto).' : 'Nenhum bloqueio do Instagram (disjuntor fechado).'),
       h('div', { class: 'meter' },
-        h('p', { id: 'dm-label' }, h('strong', null, dm.day.used + ' de ' + dm.day.cap), ' primeiras mensagens em 24 h'),
+        h('p', { id: 'dm-label' }, h('strong', null, dm.day.used + ' de ' + dm.day.cap), ' primeiras mensagens e follow-ups em 24 h'),
         h('progress', { max: Math.max(1, dm.day.cap), value: Math.min(dm.day.used, Math.max(1, dm.day.cap)), 'aria-labelledby': 'dm-label' }),
         !breaker.breaker.open && h('p', { class: 'quiet' }, 'Restam ' + dm.day.remaining + ' nas 24 h e ' + dm.hour.remaining + ' nesta hora.')),
       limits.activeHours.window !== null && h('p', { class: 'quiet' }, 'Horário ativo: das ' + limits.activeHours.window.start + ' às ' + limits.activeHours.window.end + (limits.activeHours.inside ? '.' : ' (agora fora dele).')),
@@ -247,8 +256,8 @@ async function resolve(u: ReviewUncertain, sent: boolean): Promise<void> {
   );
   if (!ok) return;
   const r = await ask('resolve', { id: u.id, sent });
-  if (r === null) return say('Sem resposta do daemon: confira se este aviso ainda aparece.');
-  say(r.ok ? (sent ? 'Marcada como enviada.' : 'Marcada como não enviada.') : r.message);
+  if (r === null) return say('Sem resposta do daemon: confira se este aviso ainda aparece.', true);
+  say(r.ok ? (sent ? 'Marcada como enviada.' : 'Marcada como não enviada.') : r.message, true);
   await refresh();
   if (view === 'trouble' || view === 'sent') void load(true);
 }
@@ -261,6 +270,7 @@ function paintHead(): void {
   const at = over!.at;
   const s = campaignState(c, at, over!.extensionConnected);
   const blocked = over!.breaker.breaker.open;
+  const scrolled = $('head').querySelector('.views')?.scrollLeft ?? 0;
   paint(
     $('head'),
     h('div', { class: 'title' },
@@ -269,11 +279,22 @@ function paintHead(): void {
       c.status === 'paused' && h('button', { type: 'button', class: 'main', 'data-k': 'resume', disabled: mode !== 'ok' || blocked, title: blocked ? 'O disjuntor está aberto' : null, click: () => void toggle('resume') }, 'Retomar envios')),
     h('p', { class: 'state' }, h('strong', { class: 'tone-' + s.tone }, s.label), s.detail !== null && ' ' + s.detail,
       c.status === 'paused' && blocked && ' Dá para retomar quando o bloqueio acabar, ' + moment(over!.breaker.breaker.closesAt!, at) + '.',
-      h('span', { class: 'quiet' }, ' Conta: ', c.account.handle === null ? 'sem nome no banco' : foreign('@' + c.account.handle), '. Prazo: ', date(c.deadline, at), '.')),
+      h('span', { class: 'quiet' }, ' Conta: ', c.account.handle === null ? 'sem nome no banco' : foreign('@' + c.account.handle), '. Prazo: ', date(c.deadline, at).replace(/\.$/, ''), '.')),
+    c.followUp !== null && h('p', null, 'Follow-up de ', h('strong', null, foreign(c.followUp.of.name)), ': cada um sai ' + plural(c.followUp.afterDays, 'dia', 'dias') + ' ou mais depois da primeira mensagem da pessoa.'),
     h('div', { class: 'views', role: 'group', 'aria-label': 'O que mostrar' }, VIEWS.filter((v) => v.id !== 'to_write' || c.counts.to_write > 0 || view === 'to_write').map((v) =>
-      h('button', { type: 'button', 'data-k': 'view-' + v.id, 'aria-pressed': String(v.id === view), class: v.id === 'trouble' && c.counts.uncertain > 0 ? 'hot' : null, click: () => show(v.id) }, v.label, ' ', h('span', { class: 'n' }, countOf(c, v.id) + '')))),
+      h('button', { type: 'button', 'data-k': 'view-' + v.id, 'aria-pressed': String(v.id === view), class: v.id === 'trouble' && c.counts.uncertain > 0 ? 'hot' : null, click: () => show(v.id) }, v.label, v.id !== 'report' && [' ', h('span', { class: 'n' }, countOf(c, v.id) + '')]))),
   );
+  // Numa tela estreita as abas rolam: repintar não as move, e a que acabou de ser escolhida fica à vista.
+  const views = $('head').querySelector('.views')!;
+  if (views.scrollLeft !== scrolled) views.scrollLeft = scrolled;
+  if (shown === c.id + view) return;
+  shown = c.id + view;
+  const tab = views.querySelector('[aria-pressed="true"]')!.getBoundingClientRect();
+  const box = views.getBoundingClientRect();
+  if (tab.left < box.left || tab.right > box.right) views.scrollLeft += tab.left - box.left;
 }
+/** A campanha e a aba que o alto da página mostrou por último. */
+let shown = '';
 
 async function toggle(op: 'pause' | 'resume'): Promise<void> {
   const c = campaign();
@@ -284,7 +305,7 @@ async function toggle(op: 'pause' | 'resume'): Promise<void> {
   }
   const r = await ask(op, { campaign: c.id });
   if (r === null) return;
-  say(r.ok ? (op === 'pause' ? 'Envios pausados.' : 'Envios retomados.') : r.message);
+  say(r.ok ? (op === 'pause' ? 'Envios pausados.' : 'Envios retomados.') : r.message, true);
   await refresh();
 }
 
@@ -293,12 +314,15 @@ function open(id: string, at: View = 'draft'): void {
   campaignId = id;
   sessionStorage.setItem('campanha', id);
   view = at;
+  reportAll = false;
+  told = null;
   paintAll();
   void load(true);
 }
 function show(v: View): void {
   if (!leaveEdit()) return;
   view = v;
+  told = null;
   paintAll();
   void load(true);
 }
@@ -318,6 +342,14 @@ function leaveEdit(): boolean {
 async function load(reset: boolean): Promise<void> {
   const c = campaign();
   if (c === null) return paintFeed();
+  if (view === 'report') {
+    list++;
+    cards = [];
+    selected = null;
+    loading = false;
+    paintFeed();
+    return loadReport();
+  }
   if (loading && !reset) return;
   const mine = reset ? ++list : list;
   if (reset) {
@@ -366,6 +398,11 @@ function newCard(entry: CampaignEntry, review: string | null): Card {
 
 function paintFeed(): void {
   const feed = $('feed');
+  if (view === 'report') {
+    if (reportEl.parentNode !== feed) feed.replaceChildren(reportEl);
+    paintReport();
+    return paintBar();
+  }
   // Os cartões ficam: só entra ou sai o que mudou.
   const foot = feed.querySelector('.foot') ?? h('div', { class: 'foot' });
   feed.replaceChildren(...cards.map((c) => c.el), foot);
@@ -395,6 +432,56 @@ function paintFoot(): void {
       c.status === 'done' ? 'Veja o que saiu em Enviadas.'
         : to_write > 0 ? plural(to_write, 'lead ainda está sem texto', 'leads ainda estão sem texto') + '. Peça ao Claude para escrever as mensagens.'
         : approved + sending > 0 ? plural(approved + sending, 'mensagem aprovada espera', 'mensagens aprovadas esperam') + ' a vez de sair.' : 'As mensagens novas aparecem aqui.')));
+}
+
+// O relatório ----------------------------------------------------------------------------------------------------------------------
+
+const reportEl = h('div', { class: 'report' });
+let reportAll = false;
+/** O relatório que está na tela, e de quem é (o id da campanha; '' = todas). Fica à vista enquanto o novo não chega. */
+let report: { of: string; data: CampaignReport | null; error: string | null } = { of: '', data: null, error: null };
+let reportAsked = 0;
+
+/** As contas das campanhas que entram no relatório aberto: quando mudam, ele é lido de novo. Uma primeira e o follow-up dela são um relatório só. */
+function reportCounts(): string {
+  const root = (c: CampaignView) => c.followUp?.of.id ?? c.id;
+  const c = campaign();
+  return JSON.stringify(over?.campaigns.filter((x) => reportAll || (c !== null && root(x) === root(c))).map((x) => [x.id, x.status, x.counts, x.lastSentAt]));
+}
+
+async function loadReport(): Promise<void> {
+  const c = campaign();
+  if (c === null) return;
+  const of = reportAll ? '' : c.id;
+  if (report.of !== of) report = { of, data: null, error: null };
+  const mine = ++reportAsked;
+  paintReport();
+  const r = await ask('report', { campaign: reportAll ? null : c.id });
+  // Outro pedido saiu depois deste: vale o mais novo.
+  if (mine !== reportAsked || r === null) return;
+  report = r.ok ? { of, data: r.result, error: null } : { ...report, error: r.message };
+  if (view === 'report') paintReport();
+}
+
+function paintReport(): void {
+  const c = campaign();
+  if (c === null) return;
+  const { data, error } = report.of === (reportAll ? '' : c.id) ? report : { data: null, error: null };
+  const pick = (k: string, label: string, all: boolean) => h('button', { type: 'button', 'data-k': k, 'aria-pressed': String(reportAll === all), click: () => {
+    if (reportAll === all) return;
+    reportAll = all;
+    void loadReport();
+  } }, label);
+  const again = (label: string) => h('button', { type: 'button', class: 'link', 'data-k': 'rep-again', disabled: mode !== 'ok', click: () => void loadReport() }, label);
+  paint(
+    reportEl,
+    h('div', { class: 'scope' },
+      h('div', { class: 'pick', role: 'group', 'aria-label': 'De que campanhas' }, pick('rep-one', 'Esta campanha', false), pick('rep-all', 'Todas as campanhas', true)),
+      data !== null && h('p', { class: 'quiet' }, 'Contado ' + moment(data.at, over!.at) + '.', again('Contar de novo'))),
+    !reportAll && c.followUp !== null && h('p', null, 'Este é o relatório de ', h('strong', null, foreign(c.followUp.of.name)), ': um follow-up conta junto com a primeira mensagem dele.'),
+    error !== null && h('p', { class: 'warnline', role: 'alert' }, 'Não deu para ler o relatório. ' + error + ' ', data === null && again('Tentar de novo')),
+    data !== null ? reportView(data) : error === null && mode === 'ok' && h('p', { class: 'quiet' }, 'Carregando o relatório…'),
+  );
 }
 
 // Um cartão ------------------------------------------------------------------------------------------------------------------------
@@ -472,19 +559,31 @@ function message(card: Card): Child[] {
   const mine = e.status === 'skipped' && e.code === 'CANCELLED';
   const doubt = over!.uncertain.find((u) => u.id === e.messageId);
   const status = card.busy ?? (mine ? 'Rejeitada' : e.status === 'draft' ? null : STATUS_LABEL[e.status]);
+  const from = e.first !== null && (e.status === 'draft' || e.status === 'approved') && e.first.dueAt > at ? e.first.dueAt : null;
   const when = e.status === 'sent' && e.sentAt !== null ? moment(e.sentAt, at) : e.status === 'approved' && e.approval !== null ? moment(e.approval.at, at) : null;
   return [
+    earlier(e),
     e.text !== null ? h('p', { class: 'bubble' }, foreign(e.text)) : h('p', { class: 'quiet' }, e.status === 'to_write' ? 'Ainda sem mensagem. Peça ao Claude para escrever.' : 'Sem texto.'),
     e.status === 'draft' && barred(card) && h('p', { class: 'status' }, h('strong', null, 'Não pode receber'), ': está na lista de supressão.'),
     status !== null && h('p', { class: 'status' }, h('strong', null, status), when !== null && ' ' + when),
+    from !== null && h('p', { class: 'quiet' }, 'Só sai ' + moment(from, at) + ' ou depois.'),
     card.note !== null && h('p', { class: 'cardnote ' + card.note.tone }, card.note.text),
     card.unsure && h('p', { class: 'cardnote warn' }, 'O daemon não respondeu: não dá para saber se gravou. A tela confere quando ele voltar.'),
-    (e.status === 'skipped' || e.status === 'failed') && e.code !== null && !mine && h('p', null, reason(e.code)),
+    (e.status === 'skipped' || e.status === 'failed') && e.code !== null && !mine && h('p', null, e.first !== null && e.code === 'WRONG_STATUS' ? 'O lead não está mais em “contatado” no funil: o follow-up não sai.' : reason(e.code)),
     e.status === 'uncertain' && doubt !== undefined && uncertainActs(doubt),
     h('div', { class: 'acts' },
       e.status === 'draft' && c.status !== 'done' && [!barred(card) && [btn('approve', 'Aprovar', () => void approve(card), 'A', 'main'), btn('edit', 'Editar', () => edit(card), 'E')], btn('reject', 'Rejeitar', () => void reject(card), 'R', 'no')],
       e.status === 'approved' && [btn('undo', 'Desfazer aprovação', () => void undo([card.key], 'Aprovação desfeita')), view === 'approved' && [btn('edit', 'Editar', () => edit(card), 'E'), btn('reject', 'Rejeitar', () => void reject(card), 'R', 'no')]],
       mine && (c.status !== 'done' || c.code === 'COMPLETED') && btn('undo', 'Voltar para revisão', () => void undo([card.key], 'De volta para revisão'))),
+  ];
+}
+
+/** Num follow-up, o que a pessoa já recebeu: quem aprova lê os dois textos, e não confunde um com o outro. */
+function earlier(e: CampaignEntry): Child {
+  if (e.first === null) return null;
+  return [
+    h('div', { class: 'earlier' }, h('p', { class: 'quiet' }, 'Primeira mensagem, já enviada ' + moment(e.first.sentAt, over!.at)), h('blockquote', null, e.first.text === null ? '(o texto já foi apagado pela retenção)' : foreign(e.first.text))),
+    e.text !== null && h('p', { class: 'which' }, e.status === 'draft' ? 'Follow-up para aprovar' : 'Follow-up'),
   ];
 }
 
@@ -681,6 +780,7 @@ function editor(card: Card): Child[] {
     paintEditor(card);
   });
   return [
+    earlier(card.entry),
     box,
     h('p', { class: 'count' }),
     card.entry.status === 'approved' && h('p', { class: 'quiet' }, 'Mudar o texto desfaz a aprovação: você aprova de novo depois.'),
@@ -766,8 +866,9 @@ const KEYS: readonly [string, string][] = [['J', 'próxima'], ['K', 'anterior']]
 
 function paintBar(): void {
   const bar = $('bar');
-  bar.hidden = campaign() === null || mode !== 'ok';
+  bar.hidden = campaign() === null || mode !== 'ok' || (view === 'report' && told === null);
   if (bar.hidden) return;
+  if (view === 'report') return paint(bar, h('div', { class: 'said' }, h('p', { title: told }, told)));
   // Com um texto aberto na caixa, o lote espera: quem edita ainda não decidiu.
   const n = view === 'draft' && !cards.some((x) => x.editing !== null) ? seenOnes().length : 0;
   const last = undoable.findLast((u) => u.ids.length > 0);
@@ -801,6 +902,8 @@ function confirm(title: string, body: Child[], yes: string): Promise<boolean> {
 document.addEventListener('keydown', (e) => {
   // Enter ou espaço segurado aperta um botão atrás do outro, até o de uma pergunta que acabou de abrir.
   if (e.repeat && (e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLButtonElement) return e.preventDefault();
+  // No relatório não há mensagem para decidir, nem para desfazer sem ver.
+  if (view === 'report') return;
   const card = find(selected);
   if (e.target instanceof HTMLTextAreaElement) {
     if (card === undefined || card.editing === null) return;
@@ -837,8 +940,11 @@ addEventListener('beforeunload', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void refresh();
 });
-// Voltar para esta janela com uma tecla já no caminho não decide nada.
-addEventListener('focus', () => (selectedAt = performance.now()));
+// Voltar para esta janela com uma tecla já no caminho não decide nada. O relatório é lido de novo: uma resposta anotada não mexe nas contas do painel.
+addEventListener('focus', () => {
+  selectedAt = performance.now();
+  if (view === 'report' && mode === 'ok') void loadReport();
+});
 
 setInterval(() => {
   if (!document.hidden) void refresh();

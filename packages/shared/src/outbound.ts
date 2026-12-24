@@ -62,8 +62,15 @@ export const messageViewSchema = z.object({
   confirmedBy: z.enum(CONFIRMATIONS).nullable(),
   /** A aprovação que vale agora; null = nenhuma. */
   approval: z.object({ by: z.string(), at: count, via: z.enum(['chat', 'terminal', 'page']).nullable() }).nullable(),
-  /** A primeira mensagem de uma campanha (sessão 6.2). contactSince: só conta como contato o que é de depois disto (epoch ms; 0 = tudo). */
-  campaign: z.object({ id: z.string(), contactSince: count }).nullable(),
+  /** Quem recebe é um lead que está descartado no funil agora. */
+  discarded: z.boolean(),
+  /**
+   * A mensagem de uma campanha (sessão 6.2). contactSince: só conta como contato o que é de depois disto (epoch ms; 0 = tudo). first: num follow-up (sessão 6.5), a
+   * primeira mensagem, para achá-la na conversa.
+   */
+  campaign: z
+    .object({ id: z.string(), contactSince: count, first: z.object({ at: count, remoteId: z.string().nullable(), textHash: z.string() }).nullable() })
+    .nullable(),
   createdAt: count,
   updatedAt: count,
   sentAt: count.nullable(),

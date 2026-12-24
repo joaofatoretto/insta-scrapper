@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import type http from 'node:http';
 import { join } from 'node:path';
-import { CAMPAIGN_ENTRY_STATUSES, CAMPAIGN_MAX_LEADS, CAMPAIGN_PAGE_MAX, ErrorCode, JOB_ID_PATTERN, MESSAGE_MAX_CHARS, Method, REVIEW_PATH, isErrorCode, reviewHoldParamsSchema, rpcErr, rpcOk } from '@insta/shared';
+import { CAMPAIGN_ENTRY_STATUSES, CAMPAIGN_MAX_LEADS, CAMPAIGN_PAGE_MAX, ErrorCode, JOB_ID_PATTERN, MESSAGE_MAX_CHARS, Method, REPORT_MAX_ROWS, REVIEW_PATH, isErrorCode, reviewHoldParamsSchema, rpcErr, rpcOk } from '@insta/shared';
 import type { BreakerStatusResult, CampaignGetResult, CampaignView, LimitsResult, MessageStatus, RpcResponse, ReviewHoldResult } from '@insta/shared';
 import { z } from 'zod';
 import { entryStatus } from '../campaigns/campaigns';
@@ -53,6 +53,7 @@ const messagesSchema = z.object({ campaign: id, show: z.enum(CAMPAIGN_ENTRY_STAT
 const approveSchema = z.object({ campaign: id, reviews: z.array(z.string().max(64)).min(1).max(CAMPAIGN_MAX_LEADS), ids }).strict();
 const editSchema = z.object({ id, text: z.string().max(MESSAGE_MAX_CHARS * 4) }).strict();
 const resolveSchema = z.object({ id, sent: z.boolean() }).strict();
+const reportSchema = z.object({ campaign: id.nullable() }).strict();
 const undoSchema = z.object({ ids }).strict();
 
 const NOT_FOUND = rpcErr(ErrorCode.NOT_FOUND, 'Mensagem não encontrada nas campanhas.');
@@ -78,7 +79,7 @@ export class ReviewPage {
   readonly #files = new Map<string, Buffer>();
   readonly #ops: Record<ReviewOp, (body: unknown) => Promise<RpcResponse>>;
   /** As que só leem: não vão para o log a cada poucos segundos. */
-  static readonly #QUIET: readonly string[] = ['overview', 'messages', 'message'] satisfies ReviewOp[];
+  static readonly #QUIET: readonly string[] = ['overview', 'messages', 'message', 'report'] satisfies ReviewOp[];
 
   constructor(o: ReviewPageOptions) {
     this.#o = o;
@@ -110,6 +111,7 @@ export class ReviewPage {
       }),
       pause: op(onCampaign, (p) => o.dispatch(Method.campaign_pause, p)),
       resume: op(onCampaign, (p) => o.dispatch(Method.campaign_resume, p)),
+      report: op(reportSchema, (p) => o.dispatch(Method.campaign_report, { ...(p.campaign !== null ? { campaign: p.campaign } : {}), rows: REPORT_MAX_ROWS })),
     };
   }
 

@@ -2,15 +2,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ErrorCode, Method, REVIEW_HOLD_MS, REVIEW_PATH, rpcErr, rpcOk } from '@insta/shared';
-import type { CampaignView } from '@insta/shared';
+import { ErrorCode, Method, REPORT_RECENT_DAYS, REPORT_SMALL_SAMPLE, REVIEW_HOLD_MS, REVIEW_PATH, campaignReportSchema, rpcErr, rpcOk } from '@insta/shared';
+import type { CampaignView, ReportNumbers } from '@insta/shared';
 import { Outbox, suppress, unsuppress } from '../src/index';
 import { stopWaiting } from '../src/inbox/replies';
 import { runOpener } from '../src/review/opener';
 import type { OpenerIo } from '../src/review/opener';
 import { ReviewSessions } from '../src/review/sessions';
 import { httpRequest } from '../src/testing';
-import { campaignState, moment, originText, short, waitingText } from '../review-page/labels';
+import { RECENT_DAYS, SMALL_SAMPLE, campaignState, moment, originText, reason, replies, short, waitingText } from '../review-page/labels';
 import { teardown } from './comments-setup';
 import { openReview, person, textOf } from './review-setup';
 import type { Review } from './review-setup';
@@ -269,6 +269,20 @@ describe('as operações', () => {
     expect((await s.op('resume', { campaign: s.campaign })).error.code).toBe(ErrorCode.BLOCKED);
   });
 
+  it('o relatório: de uma campanha ou de todas, só com a sessão, e só com um pedido no formato', async () => {
+    const s = await start();
+    s.sent(0);
+    s.leads.markReplied(person(0).id, 'respondeu');
+    const one = (await s.op('report', { campaign: s.campaign })).result;
+    expect(campaignReportSchema.parse(one)).toMatchObject({ campaign: { id: s.campaign, name: 'Teste' }, totals: { sent: 1, replied: 1, small: true } });
+    expect((await s.op('report', { campaign: null })).result).toMatchObject({ campaign: null, totals: { sent: 1 } });
+    // A de um follow-up vale pela das primeiras mensagens dele.
+    s.sent(1, 6);
+    expect((await s.op('report', { campaign: s.followUp([1]) })).result.campaign).toEqual({ id: s.campaign, name: 'Teste' });
+    for (const body of [{}, { campaign: 'Teste' }, { campaign: s.campaign, rows: 5 }, { campaign: 1 }, []]) expect((await s.op('report', body)).error.code, JSON.stringify(body)).toBe(ErrorCode.BAD_REQUEST);
+    expect((await s.post('report', { campaign: null })).status).toBe(401);
+  });
+
   it('o log não tem texto, handle, id nem o token da sessão', async () => {
     const s = await start();
     const { entries, review } = await s.drafts();
@@ -382,6 +396,18 @@ describe('o que a tela diz', () => {
     expect(short(3_240)).toBe('3,2 mil');
     expect(originText({ interaction: 'commented', handle: 'criador_exemplo' })).toBe('Comentou num post de @criador_exemplo');
     expect(originText({ interaction: 'following', handle: null })).toBe('É seguido por um criador que você leu');
+  });
+  it('uma taxa só com gente bastante, e nunca sem a faixa e a conta', () => {
+    const n = (sent: number, replied: number, value: number, low: number, high: number): ReportNumbers => ({ sent, replied, converted: 0, replyRate: { value, low, high }, small: sent < REPORT_SMALL_SAMPLE });
+    expect(replies(n(2, 1, 0.5, 0.095, 0.905))).toEqual({ count: '1 de 2', rate: null });
+    expect(replies(n(40, 3, 0.075, 0.0258, 0.1986))).toEqual({ count: '3 de 40', rate: '7,5% (de 2,6% a 19,9%)' });
+    expect([SMALL_SAMPLE, RECENT_DAYS]).toEqual([REPORT_SMALL_SAMPLE, REPORT_RECENT_DAYS]);
+  });
+  it('os motivos servem à primeira mensagem e ao follow-up', () => {
+    for (const code of ['TOO_EARLY', 'REPLY_UNKNOWN', 'ALREADY_CONTACTED', 'REPLIED']) expect(reason(code), code).not.toContain('Código');
+    for (const code of ['ALREADY_CONTACTED', 'REPLIED']) expect(reason(code), code).not.toContain('primeira mensagem');
+    expect(waitingText({ code: 'TOO_EARLY', until: new Date(2026, 0, 16, 9, 0).getTime() }, now)).toContain('pode sair amanhã às 09:00');
+    expect(waitingText({ code: 'TOO_EARLY', until: null }, now)).toContain('Esperando os dias');
   });
   it('o estado da campanha e o que ela espera', () => {
     expect(campaignState({ ...c, status: 'paused', code: 'USER' }, now)).toMatchObject({ label: 'Pausada', tone: 'off' });
