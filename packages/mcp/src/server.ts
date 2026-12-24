@@ -575,7 +575,7 @@ export function createMcpServer(client: DaemonClient): McpServer {
     {
       description:
         'Põe uma pessoa na lista de supressão: ela nunca mais recebe DM nem comentário, e o que esperava por ela (rascunho ou aprovada, de qualquer campanha) é cancelado. Você propõe, com a frase ' +
-        'dela e o motivo (opt_out: pediu para parar; declined: disse não; blocked: bloqueou a conta; customer: já é cliente), e o usuário confirma no chat antes. Não toca no Instagram. Nenhuma tool ' +
+        'dela e o motivo (opt_out: pediu para parar; declined: disse não; blocked: bloqueou a conta; customer: é cliente e não deve receber nada; quem só converteu fica em convertido, que já o tira das campanhas e ainda deixa responder), e o usuário confirma no chat antes. Não toca no Instagram. Nenhuma tool ' +
         'tira alguém da lista: só o usuário, num terminal.',
       inputSchema: MCP_SUPPRESS_TOOL_INPUT,
     },

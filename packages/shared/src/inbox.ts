@@ -141,5 +141,5 @@ export const MCP_SUPPRESS_TOOL_INPUT = z.object({
   id: z.string().max(64).optional().describe('A pessoa pelo id (list_leads, check_inbox).'),
   conversation: z.string().max(64).optional().describe('Ou pela conversa (c_...) de check_inbox.'),
   handle: z.string().max(2_048).optional().describe('Ou pelo handle ou a URL do perfil.'),
-  reason: z.string().max(32).describe('opt_out (pediu para parar), declined (disse não), blocked (bloqueou a conta) ou customer (já é cliente).'),
+  reason: z.string().max(32).describe('opt_out (pediu para parar), declined (disse não), blocked (bloqueou a conta) ou customer (cliente que não deve receber nada; para tirar um cliente só das campanhas, basta set_status convertido).'),
 }).strict();

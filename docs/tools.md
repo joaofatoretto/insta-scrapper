@@ -469,8 +469,8 @@ Mudam um lote de leads. Quem: `ids` (até 200), `handles` (até 200) ou `filter`
 Grava uma lista em CSV: `list`, `path` e, para só parte dela, `status` e `tag`. A resposta só tem o caminho e as contagens. Num terminal: `pnpm -s insta export-leads --list <nome> --out <arquivo.csv> [--status <s>]... [--tag <t>]... [--overwrite] [--json]` (caminho relativo = a partir de onde o comando foi chamado).
 
 - **`path`:** absoluto, `.csv`, numa pasta que já existe: o scratchpad ou onde o usuário pediu (o Windows fica em `/mnt/c/`). Recusa uma pasta dentro de **qualquer** repositório git (este, uma worktree ou outro), com os links simbólicos resolvidos, e um arquivo que já existe, a não ser com `overwrite: true`. O arquivo nasce 600. Nenhum lead = nada gravado (`path` `null`).
-- **Colunas:** `id`, `handle`, `perfil`, `nome`, `status`, `suprimido`, `etiquetas`, `listas`, `origens`, `seguidores`, `tipo_de_conta`, `categoria`, `link`, `privado`, `bio`, `notas`, `salvo_em`, `atualizado_em`. UTF-8 com BOM, vírgula, CRLF. As quebras de linha de bios e notas viram espaço; várias notas, origens, listas ou etiquetas são separadas por ` | `. O Excel em português abre com vírgula numa coluna só: importe por Dados > De Texto/CSV.
-- **Fórmulas:** uma célula que uma planilha leria como fórmula (`=`, `+`, `-`, `@`, também depois de espaços ou caracteres invisíveis) ganha um apóstrofo na frente: uma nota "+55…" sai "'+55…". O mesmo depois de um `;` no meio do texto, porque o Excel em português separa colunas por ele.
+- **Colunas:** `id`, `handle`, `perfil`, `nome`, `status`, `suprimido`, `etiquetas`, `listas`, `origens`, `seguidores`, `tipo_de_conta`, `categoria`, `link`, `privado`, `bio`, `notas`, `salvo_em`, `atualizado_em`. UTF-8 com BOM, separado por ponto e vírgula (vírgula até 23/12/2026), CRLF. As quebras de linha de bios e notas viram espaço; várias notas, origens, listas ou etiquetas são separadas por ` | `. O Excel em português e o Google Planilhas abrem direto; um Excel em inglês põe tudo numa coluna: importe por Dados > De Texto/CSV.
+- **Fórmulas:** uma célula que uma planilha leria como fórmula (`=`, `+`, `-`, `@`, também depois de espaços ou caracteres invisíveis) ganha um apóstrofo na frente: uma nota "+55…" sai "'+55…". O mesmo depois de um `;`, ou colado numa vírgula, no meio do texto: são os separadores de coluna de uma planilha.
 - O arquivo tem dados de pessoas e fica fora da retenção: apagá-lo é com o usuário. Quem está na supressão sai marcado em `suprimido`.
 
 ### `draft_dm`
@@ -630,7 +630,7 @@ As últimas mensagens de uma conversa, da mais velha à mais nova (sessão 6.3),
 | `WRONG_PAGE` | a aba saiu da lista sozinha: nada foi lido |
 
 ### `suppress`
-Põe uma pessoa na supressão (sessão 6.3): `id`, `conversation` ou `handle`, e `reason` (`opt_out`: pediu para parar; `declined`: disse não; `blocked`: bloqueou a conta; `customer`: já é cliente). O Claude propõe, com a frase da pessoa, e o usuário confirma antes. Ela não recebe mais nada, e o que esperava por ela (rascunho ou aprovada, de campanha ou avulsa) é cancelado (`cancelled`). Não toca no Instagram.
+Põe uma pessoa na supressão (sessão 6.3): `id`, `conversation` ou `handle`, e `reason` (`opt_out`: pediu para parar; `declined`: disse não; `blocked`: bloqueou a conta; `customer`: é cliente e não deve receber nada; quem só converteu fica em `convertido`, que já o tira das campanhas). O Claude propõe, com a frase da pessoa, e o usuário confirma antes. Ela não recebe mais nada, e o que esperava por ela (rascunho ou aprovada, de campanha ou avulsa) é cancelado (`cancelled`). Não toca no Instagram.
 
 **Nenhuma tool tira alguém da lista.** É do usuário, num terminal: `pnpm -s insta unsuppress <handle ou id> [motivo]`, com a palavra digitada. `pnpm -s insta suppress <handle ou id> <motivo>` também põe.
 

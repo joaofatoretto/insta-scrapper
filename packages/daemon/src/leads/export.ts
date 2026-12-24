@@ -1,7 +1,8 @@
 // Exportação de leads em CSV (sessão 5.2). O arquivo traz dados de pessoas: nunca vai para dentro de um repositório git (este, uma worktree
 // dele ou outro), nunca substitui um arquivo sem overwrite e nasce 600. Os valores vêm do Instagram e do usuário: além das aspas do CSV, uma
-// célula que a planilha leria como fórmula ganha um apóstrofo. O Excel em português separa colunas por ponto e vírgula e ignora aspas no meio de
-// uma coluna: por isso nenhuma célula tem quebra de linha, e uma fórmula depois de um ; também ganha o apóstrofo.
+// célula que a planilha leria como fórmula ganha um apóstrofo. As colunas são separadas por ponto e vírgula, como o Excel em português espera; um em inglês
+// separaria por vírgula e ignoraria as aspas no meio de uma coluna: por isso nenhuma célula tem quebra de linha, e uma fórmula colada numa vírgula também
+// ganha o apóstrofo.
 import { existsSync, lstatSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,15 +70,19 @@ export function writeExport(target: string, text: string, overwrite: boolean): v
   }
 }
 
-/** O começo de uma coluna (da célula, ou depois de um ;) que uma planilha leria como fórmula, também depois de espaços, aspas ou caracteres invisíveis. */
-const FORMULA = /(^|;)(?=[\s\p{C}\p{M}"]*[=+\-@＝＋－＠])/gu;
+const SEPARATOR = ';';
+/**
+ * O começo de uma coluna (da célula, depois de um ;, ou colado numa vírgula) que uma planilha leria como fórmula, também depois de espaços, aspas ou caracteres
+ * invisíveis. Depois da vírgula, um espaço comum basta para ser texto: "feito à mão, @loja" fica como está.
+ */
+const FORMULA = /(^|;)(?=[\s\p{C}\p{M}"]*[=+\-@＝＋－＠])|(,)(?=[\p{C}\p{M}"]*[=+\-@＝＋－＠])/gu;
 const BREAKS = /[\t\n\v\f\r\u{85}\u{2028}\u{2029}]+/gu;
 
 /** Uma célula do CSV. */
 export function csvCell(value: string | number | null): string {
   if (value === null) return '';
   if (typeof value === 'number') return String(value);
-  const safe = value.replaceAll('\0', '').replace(BREAKS, ' ').replace(FORMULA, "$1'");
+  const safe = value.replaceAll('\0', '').replace(BREAKS, ' ').replace(FORMULA, "$1$2'");
   return /[",;]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe;
 }
 
@@ -112,8 +117,8 @@ const COLUMNS: readonly [string, (l: LeadView) => string | number | null][] = [
   ['atualizado_em', (l) => iso(l.updatedAt)],
 ];
 
-/** O CSV: UTF-8 com BOM (o Excel lê os acentos), vírgula, CRLF, uma linha por lead. */
+/** O CSV: UTF-8 com BOM (o Excel lê os acentos), ponto e vírgula, CRLF, uma linha por lead. */
 export function leadsCsv(leads: readonly LeadView[]): string {
   const rows = [COLUMNS.map(([name]) => name), ...leads.map((l) => COLUMNS.map(([, of]) => csvCell(of(l))))];
-  return '\u{FEFF}' + rows.map((r) => r.join(',') + '\r\n').join('');
+  return '\u{FEFF}' + rows.map((r) => r.join(SEPARATOR) + '\r\n').join('');
 }

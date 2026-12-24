@@ -80,10 +80,11 @@ export const GOVERNOR_CLASS_DEFAULTS: Readonly<Record<Classes, Readonly<ClassLim
 
 /**
  * Campanhas (sessão 6.2). CAMPAIGN_GAP: o intervalo entre um envio e o próximo, de todas as campanhas juntas, além da pausa e dos orçamentos de dm_new:
- * espalha as mensagens pelo dia. CAMPAIGN_WARMUP_LEAD_MS: quanto tempo antes da DM vai o toque de aquecimento, no mínimo. CAMPAIGN_MAX_ATTEMPTS:
+ * espalha as mensagens pelo dia. Sorteado: na maioria das vezes perto de 6 min (12 até 23/12/2026; o usuário achou demais). Quem limita quantas saem é dm_new, por hora
+ * e por dia. CAMPAIGN_WARMUP_LEAD_MS: quanto tempo antes da DM vai o toque de aquecimento, no mínimo. CAMPAIGN_MAX_ATTEMPTS:
  * tentativas de uma mensagem que não saiu, com certeza, por algo da página; depois ela é pulada. CAMPAIGN_MAX_FAILS: destas seguidas, a campanha pausa.
  */
-export const CAMPAIGN_GAP: DelaySpec = pause(12 * MIN, 4 * MIN, 45 * MIN);
+export const CAMPAIGN_GAP: DelaySpec = pause(6 * MIN, 2 * MIN, 25 * MIN);
 export const CAMPAIGN_WARMUP_LEAD_MS = 30 * MIN;
 export const CAMPAIGN_MAX_ATTEMPTS = 2;
 export const CAMPAIGN_MAX_FAILS = 3;

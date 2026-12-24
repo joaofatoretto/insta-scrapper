@@ -95,3 +95,7 @@ Interface do Claude com o CRM da sessão 5.1.
 - Repetir `save_leads` não criou ninguém; as 55 origens de comentário conferem com o banco, sem falta nem sobra; a paginação leu os 268 sem repetir; as quatro exportações para lugares proibidos foram recusadas sem gravar nada; nenhum handle no log do daemon.
 - Todos os tipos de job de pessoas foram salvos: 1116 leads.
 - As duas cópias do banco, os tokens de teste e os CSVs foram apagados. O banco real não foi tocado.
+
+### 2026-12-23 — Claude (coordenador)
+
+**CSV com ponto e vírgula.** O usuário não tinha preferência; escolhi ponto e vírgula, que o Excel em português abre direto em colunas. A proteção contra fórmulas passou a cobrir também uma fórmula colada numa vírgula, para um Excel em inglês. Testes verdes.

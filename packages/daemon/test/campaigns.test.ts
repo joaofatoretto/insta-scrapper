@@ -54,6 +54,26 @@ describe('quem entra', () => {
     expect(await code(s, Method.campaign_create, { name: 'Outra conta', baseText: BASE, target: { ids: [lead(0).id] }, account: 'ninguem' })).toBe(ErrorCode.NOT_FOUND);
   });
 
+  it('quem converteu nunca é alvo de campanha, nem com a mensagem já aprovada, mas ainda pode receber uma DM avulsa aprovada', async () => {
+    const s = await setup();
+    s.leads.setStatus(lead(0).id, 'convertido', 'comprou');
+    expect((await create(s)).leftOut).toEqual({ ALREADY_CONTACTED: 1 });
+    s.tab.visible = false;
+    await write(s, [1, 2]);
+    await approveAll(s);
+    s.leads.setStatus(lead(1).id, 'convertido', 'comprou por fora');
+    s.tab.visible = true;
+    expect(await pass(s, 3 * HOUR, () => sentTo(s).length === 1)).toBe(true);
+    expect(sentTo(s)).toEqual(['caio']);
+    expect((await view(s)).counts).toMatchObject({ sent: 1, skipped: 1 });
+    const { message } = await ok(s, Method.outbound_create, { kind: 'dm', userId: lead(0).id, text: 'Oi, Ana! Seu pedido saiu hoje.' });
+    await ok(s, Method.outbound_approve, { id: message.id, text: message.text, by: 'usuário de teste', via: 'terminal' });
+    expect(s.td.daemon.jobs.start('outbound', { id: message.id, action: 'send' }).ok).toBe(true);
+    expect(await pass(s, HOUR, () => sentTo(s).length === 2)).toBe(true);
+    expect(sentTo(s)).toEqual(['caio', 'ana']);
+    expect(s.leads.get(lead(0).id)!.status).toBe('convertido');
+  });
+
   it('quem está em duas listas ou em duas campanhas entra numa só; encerrada a primeira, fica livre', async () => {
     const s = await setup();
     s.leads.addToList(lead(0).id, s.leads.list('Outra lista')!);
@@ -224,7 +244,7 @@ describe('agendador', () => {
   });
 
   it('fora do horário ativo nada sai, e volta sozinho quando ele abre', async () => {
-    const s = await setup(undefined, { config: (c) => (c.activeHours.window = { start: '09:00', end: '12:20' }) });
+    const s = await setup(undefined, { config: (c) => (c.activeHours.window = { start: '09:00', end: '12:08' }) });
     await ready(s, [0, 1, 2]);
     await pass(s, 90 * MIN);
     const today = s.tab.to.length;
@@ -236,7 +256,7 @@ describe('agendador', () => {
     expect(await pass(s, 26 * HOUR, () => s.tab.to.length === 3, 5 * MIN)).toBe(true);
     for (const t of sentAt(s)) {
       const h = new Date(t).getUTCHours() * 60 + new Date(t).getUTCMinutes();
-      expect(h >= 9 * 60 && h < 12 * 60 + 20, new Date(t).toISOString()).toBe(true);
+      expect(h >= 9 * 60 && h < 12 * 60 + 8, new Date(t).toISOString()).toBe(true);
     }
   });
 

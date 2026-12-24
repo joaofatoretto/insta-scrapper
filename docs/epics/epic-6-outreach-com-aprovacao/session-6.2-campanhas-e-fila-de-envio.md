@@ -102,3 +102,13 @@ Junta leads (épico 5) e DM pela tela (6.1). Regras de ritmo em @docs/arquitetur
 - **No banco e na auditoria:** uma DM nova nesta sessão, com uma aprovação e uma licença `dm_new`, confirmada pela rede e pela tela; as duas DMs de teste (6.1 e 6.2) têm textos diferentes e foram só para a outra conta do usuário.
 - **"3 contas do usuário" fica aberto:** só uma outra conta é conhecida. Vários leads, intervalos e estados estão provados com relógio e aba falsos.
 - Varredura do que entra no commit contra o banco local: nada real.
+
+### 2026-12-23 — Claude (coordenador)
+
+**Decisões do usuário depois da execução.**
+
+- **Intervalo entre envios:** 12 min pareceu demais. `CAMPAIGN_GAP` passou a mediana 6 min, sorteado de 2 a 25 (era 12, de 4 a 45). Os tetos de `dm_new` não mudaram e são eles que limitam quantas saem: 5 por hora, e por dia de 10 até 35, com a rampa. Primeiras mensagens e follow-ups contam juntos.
+- **Lead convertido:** nunca é alvo de campanha nem de follow-up, mas pode receber uma resposta ou uma DM avulsa aprovada; por isso não entra na supressão. O código já fazia assim; entrou um teste (também converter depois de aprovado) e o motivo `customer` ficou descrito como o cliente que não deve receber nada.
+- **Aprovar no chat, na página e no terminal:** os três ficam.
+- **"3 contas do usuário":** ele não tem uma terceira. O teste ao vivo com vários leads não vai ser feito; vários leads estão provados com relógio e aba simulados.
+- `pnpm -r build`, `pnpm -r typecheck` e `pnpm -r test`: código 0 (shared 283, extension 754, daemon 881, mcp 166).

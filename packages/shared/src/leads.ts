@@ -23,7 +23,7 @@ export const LEAD_COLD_STATUSES = ['novo', 'qualificado', 'aprovado', 'contatado
 export const LEAD_INTERACTIONS = ['commented', 'liked', 'follower', 'following', 'suggested', 'manual'] as const;
 export type LeadInteraction = (typeof LEAD_INTERACTIONS)[number];
 
-/** Por que alguém nunca recebe DM: pediu para parar, respondeu não, bloqueou a conta ou já é cliente. */
+/** Por que alguém nunca recebe DM: pediu para parar, respondeu não, bloqueou a conta, ou é um cliente que não deve receber nada (convertido só o tira das campanhas). */
 export const SUPPRESSION_REASONS = ['opt_out', 'declined', 'blocked', 'customer'] as const;
 export type SuppressionReason = (typeof SUPPRESSION_REASONS)[number];
 

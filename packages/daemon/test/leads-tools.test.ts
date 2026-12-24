@@ -242,7 +242,7 @@ function parseCsv(text: string): string[][] {
       else if (text[i + 1] === '"') cell += text[++i];
       else quoted = false;
     } else if (c === '"') quoted = true;
-    else if (c === ',' || c === '\r') {
+    else if (c === ';' || c === '\r') {
       rows.at(-1)!.push(cell);
       cell = '';
       if (c === '\r') {
@@ -255,7 +255,7 @@ function parseCsv(text: string): string[][] {
 }
 
 describe('leads_export', () => {
-  it('fórmulas viram texto, também para quem separa por ponto e vírgula; aspas e vírgulas ficam na mesma célula', () => {
+  it('fórmulas viram texto, também para quem separa por ponto e vírgula; aspas e separadores ficam na mesma célula', () => {
     for (const s of ['=1+1', '+55 11', '-2', '@SUM(A1)', '\t=1', '\r=1', '  =1', '\u{200B}=1', '\u{FEFF}@x', '＝1', '"=1']) expect(csvCell(s).replace(/^"/, ''), JSON.stringify(s)).toMatch(/^'/);
     // Um leitor que separa por ; ignora as aspas no meio da coluna: nenhum pedaço pode começar como fórmula, nem uma quebra abrir outra linha.
     for (const s of ['oi;=1+1', 'oi; "=1";fim', 'oi\n=1+1\nfim', 'a;b;\r\n@x', 'a;;=1', 'a\u{2028}=1']) {
@@ -263,6 +263,8 @@ describe('leads_export', () => {
       expect(csvCell(s), JSON.stringify(s)).not.toMatch(/[\r\n\u{2028}]/u);
       expect(parts.some((x) => /^[=+\-@]/.test(x)), JSON.stringify(s)).toBe(false);
     }
+    // Um Excel em inglês separa por vírgula.
+    for (const s of ['oi,=1+1', 'oi,"=1",fim', 'a,,+55', 'a,\u{200B}@x']) expect(csvCell(s).replaceAll('"', ''), JSON.stringify(s)).toMatch(/,'/);
     expect(csvCell('Moda; feito à mão, @loja')).toBe('"Moda; feito à mão, @loja"');
     expect(csvCell('a=1')).toBe('a=1');
     expect(csvCell('=HYPERLINK("http://x";"y")')).toBe('"\'=HYPERLINK(""http://x"";""y"")"');
@@ -285,7 +287,7 @@ describe('leads_export', () => {
     expect(r.result).toEqual({ path, leads: 2, suppressed: 1 });
     expect(statSync(path).mode & 0o777).toBe(0o600);
     const text = readFileSync(path, 'utf8');
-    expect(text.startsWith('\u{FEFF}id,handle,')).toBe(true);
+    expect(text.startsWith('\u{FEFF}id;handle;')).toBe(true);
     const [head, a, b] = parseCsv(text.slice(1)) as [string[], string[], string[]];
     const cell = (row: string[], name: string) => row[head.indexOf(name)];
     expect([a.length, b.length]).toEqual([head.length, head.length]);
