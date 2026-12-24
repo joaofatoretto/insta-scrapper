@@ -21,6 +21,7 @@ import type { EntryScanner } from './scan';
 import type { AcquireOptions, Denial, Governor, Grant } from './governor/governor';
 import type { Store } from './db/store';
 import type { JobQueue } from './jobs/queue';
+import type { CampaignScheduler } from './campaigns/scheduler';
 import { enrichDenial } from './people/budget';
 import { connectionsBudget, connectionsDenial, peopleRead } from './people/connections-budget';
 import type { VideoScriptContext } from './video-script/method';
@@ -61,6 +62,8 @@ export interface MethodContext {
   customerProfile?: () => CustomerProfile | null;
   /** Ritmo da digitação (sessão 6.1), lido do config.json a cada chamada. Lança OutreachConfigError. */
   typing: () => Typing;
+  /** Agendador das campanhas (sessão 6.2): avisar de uma mudança, e o que o próximo envio espera. */
+  campaigns?: CampaignScheduler;
   /** Prazo dos leads frios em dias (sessão 5.1), lido do config.json a cada chamada; ausente = o padrão. Lança LeadsConfigError. */
   leadRetentionDays?: () => number;
 }
@@ -147,7 +150,7 @@ const ping: MethodHandler = (params, ctx) => {
  * ig_status: sem extensão conectada responde o estado (extensionConnected false) em vez de erro;
  * com extensão, encaminha e devolve o que ela disser (inclusive NO_IG_TAB e NOT_LOGGED_IN).
  */
-const igStatus: MethodHandler = async (params, ctx) => {
+export const igStatus: MethodHandler = async (params, ctx) => {
   const p = parseParams(noParamsSchema, params);
   if (!p.ok) return p.error;
   if (!ctx.extension.connected) {

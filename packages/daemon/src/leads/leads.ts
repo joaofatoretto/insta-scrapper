@@ -169,7 +169,8 @@ export class Leads {
   setStatus(userId: string, to: LeadStatus, reason: string, opts: { correction?: boolean } = {}): LeadResult {
     const why = reason.trim();
     if (why === '' || why.length > LEAD_REASON_MAX_CHARS) return bad('O motivo tem de 1 a ' + LEAD_REASON_MAX_CHARS + ' caracteres.');
-    const correction = opts.correction === true;
+    // Descartar vale de qualquer ponto, sem correção: nunca apaga o contato que houve.
+    const correction = opts.correction === true && to !== 'descartado';
     return this.#store.transaction(() => {
       const current = this.#row(userId);
       if (current !== null && current.status === to) return { ok: true, changed: false };
@@ -184,6 +185,14 @@ export class Leads {
         return { ok: true, changed: true };
       });
     });
+  }
+
+  /** Houve um contato por DM: quem ainda não tinha sido contatado passa a contatado; um descartado continua descartado, com o contato no histórico. */
+  markContacted(userId: string, reason: string): void {
+    const status = this.status(userId);
+    if (status === null || this.contactReached(userId) !== null) return;
+    this.setStatus(userId, 'contatado', reason);
+    if (status === 'descartado') this.setStatus(userId, 'descartado', 'já estava descartado quando houve o contato');
   }
 
   /** O id da lista com este nome (sem diferença de maiúscula), criada se não existe; null = nome inválido. */

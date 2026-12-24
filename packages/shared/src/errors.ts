@@ -92,6 +92,15 @@ export const ErrorCode = {
   DUPLICATE_MESSAGE: 'DUPLICATE_MESSAGE',
   /** A mensagem não está num estado em que isto vale (ex.: já enviada). */
   WRONG_STATUS: 'WRONG_STATUS',
+  // Campanhas (sessão 6.2)
+  /** A pessoa já recebeu uma DM, já foi contatada, ou já há conversa com ela: não recebe outra primeira mensagem. */
+  ALREADY_CONTACTED: 'ALREADY_CONTACTED',
+  /** A mensagem é de uma campanha que não está enviando (pausada, encerrada, vencida), ou não foi o agendador dela quem pediu o envio. */
+  CAMPAIGN_STOPPED: 'CAMPAIGN_STOPPED',
+  /** O lead já está numa campanha que ainda não acabou para ele. */
+  IN_CAMPAIGN: 'IN_CAMPAIGN',
+  /** O texto não serve como primeira mensagem (link, tamanho, campo por preencher) ou é igual ao de outra pessoa. */
+  TEXT_REJECTED: 'TEXT_REJECTED',
   /** O clique em seguir ou curtir não mudou o controle no prazo. */
   NOT_CHANGED: 'NOT_CHANGED',
   // Busca (sessão 2.4)

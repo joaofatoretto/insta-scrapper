@@ -22,7 +22,7 @@ const failed = (r: Extract<RpcResponse, { ok: false }>, notFound = NOT_FOUND_HIN
 const invalid = () => failure(ErrorCode.INVALID_RESPONSE, 'O daemon respondeu fora do formato.');
 
 type Many = string | string[] | undefined;
-const many = (v: Many): string[] => (v === undefined ? [] : typeof v === 'string' ? [v] : v);
+export const many = (v: Many): string[] => (v === undefined ? [] : typeof v === 'string' ? [v] : v);
 const isStatus = (s: string): s is LeadStatus => (LEAD_STATUSES as readonly string[]).includes(s);
 const NAME_RULE = ' de 1 a ' + LEAD_NAME_MAX_CHARS + ' caracteres';
 
@@ -39,7 +39,7 @@ export interface LeadFilterArgs {
 }
 
 /** Os filtros pedidos, ou a mensagem do que está errado. */
-function filterOf(a: LeadFilterArgs): LeadFilter | string {
+export function filterOf(a: LeadFilterArgs): LeadFilter | string {
   const f: LeadFilter = {};
   if (a.status !== undefined) {
     const statuses = many(a.status);
@@ -161,7 +161,7 @@ export interface LeadArgs {
 /** Origens, notas, mudanças de status, listas e etiquetas por resposta, cada uma. */
 const LEAD_SECTION = 20;
 
-function originItem(o: LeadOrigin): Record<string, unknown> {
+export function originItem(o: LeadOrigin): Record<string, unknown> {
   return {
     interaction: o.interaction,
     ...(o.shortcode !== null ? { post: 'https://www.instagram.com/p/' + o.shortcode + '/' } : {}),

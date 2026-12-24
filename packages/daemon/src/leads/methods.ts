@@ -2,10 +2,11 @@
 // leads_list, leads_get, leads_update e leads_export (sessão 5.2): as tools de leads. Nenhum toca no Instagram. Handles, nomes, bios, notas e
 // caminhos só na resposta, nunca em log.
 import {
-  COMPACT, ErrorCode, LEADS_MAX_FAILURES, LEAD_RETENTION_DEFAULT_DAYS, Method, leadsExportParamsSchema, leadsGetParamsSchema, leadsListParamsSchema, leadsRetentionParamsSchema,
+  COMPACT, ErrorCode, LEADS_MAX_FAILURES, LEAD_CONTACT_STATUSES, LEAD_RETENTION_DEFAULT_DAYS, Method, leadsExportParamsSchema, leadsGetParamsSchema, leadsListParamsSchema, leadsRetentionParamsSchema,
   leadsSaveParamsSchema, leadsUpdateParamsSchema, profileHandle, rpcErr, rpcOk,
 } from '@insta/shared';
 import type { LeadChange, LeadTarget, LeadsExportResult, LeadsListResult, LeadsSaveResult, LeadsUpdateResult } from '@insta/shared';
+import { lastDmAt } from '../campaigns/rules';
 import type { Store } from '../db/store';
 import { parseParams } from '../methods';
 import type { MethodHandler, MethodRegistry } from '../methods';
@@ -124,6 +125,11 @@ function targetsOf(store: Store, target: LeadTarget): PersonRef[] | null {
   return ids?.map((id) => ({ id, handle: null })) ?? null;
 }
 
+/** Uma correção que faria um contato de verdade deixar de contar, liberando outra primeira DM (sessão 6.2). */
+const erasesDm = (store: Store, id: string, change: LeadChange): boolean =>
+  'status' in change && change.correction === true && !(LEAD_CONTACT_STATUSES as readonly string[]).includes(change.status) && lastDmAt(store, id) !== null;
+const ONE_BY_ONE = 'Este lead já recebeu uma DM, e esta correção o liberaria para outra primeira mensagem: só vale para um lead por vez, se o usuário pedir.';
+
 function applyChange(leads: Leads, id: string, change: LeadChange): LeadResult {
   if ('note' in change) return leads.addNote(id, change.note);
   if ('status' in change) return leads.setStatus(id, change.status, change.reason, { correction: change.correction === true });
@@ -147,7 +153,9 @@ const leadsUpdate: MethodHandler = (params, ctx) => {
     if (targets === null) return rpcErr(ErrorCode.NOT_FOUND, NO_LIST);
     const result: LeadsUpdateResult = { matched: targets.length, changed: 0, unchanged: 0, failed: 0, failures: [] };
     for (const t of targets) {
-      const r: LeadResult = t.id === null ? { ok: false, code: ErrorCode.NOT_FOUND, message: NO_LEAD_BY_HANDLE } : applyChange(leads, t.id, change);
+      const r: LeadResult = t.id === null ? { ok: false, code: ErrorCode.NOT_FOUND, message: NO_LEAD_BY_HANDLE }
+        : ('filter' in target || targets.length > 1) && erasesDm(store, t.id, change) ? { ok: false, code: ErrorCode.BAD_REQUEST, message: ONE_BY_ONE }
+        : applyChange(leads, t.id, change);
       if (r.ok) {
         result[r.changed ? 'changed' : 'unchanged']++;
         continue;

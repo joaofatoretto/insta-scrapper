@@ -40,7 +40,7 @@ async function setup(tab = new FakeOutboundTab()) {
     return { isError: r.isError === true, text, body };
   };
   /** O que o usuário faz no terminal. */
-  const approve = async (id: string, text = TEXT) => (await rpcCall(td.port, td.token, Method.outbound_approve, { id, text, by: 'usuário de teste' })).json;
+  const approve = async (id: string, text = TEXT) => (await rpcCall(td.port, td.token, Method.outbound_approve, { id, text, by: 'usuário de teste', via: 'terminal' })).json;
   return { td, tab, call, approve };
 }
 
@@ -121,7 +121,7 @@ describe('draft_dm e send_approved', () => {
   it('nenhuma tool aprova: não há nome nem parâmetro para isso', async () => {
     const { call } = await setup();
     const { id } = (await call('draft_dm', { handle: PERSON.username, text: TEXT })).body;
-    for (const name of ['approve', 'outbound_approve', 'approve_messages']) expect((await call(name, { id }).catch(() => ({ isError: true }))).isError, name).toBe(true);
+    for (const name of ['approve', 'outbound_approve', 'approve_message']) expect((await call(name, { id }).catch(() => ({ isError: true }))).isError, name).toBe(true);
     expect((await call('set_status', { handles: [PERSON.username], status: 'aprovado', reason: 'x' })).isError).toBe(false);
     expect((await call('send_approved', { id })).text).toContain('NOT_APPROVED');
   });

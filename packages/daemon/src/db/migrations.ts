@@ -538,8 +538,66 @@ const mensagens: Migration = {
   },
 };
 
+/**
+ * Campanhas (sessão 6.2). campaigns: o texto-base, a conta de que sai (accounts.id), o prazo e next_at, antes de quando nenhuma campanha envia. key = o
+ * nome em minúsculas. campaign_entries: um lead da campanha (só o id, sem apontar para leads nem users: a retenção não esbarra) e a mensagem dele;
+ * code = pulado sem ter mensagem; job_id = o único job que pode enviá-la agora; text_key = o hash do que sobra do texto sem o nome da pessoa, para dois
+ * leads não receberem a mesma. campaign_reviews: o que foi mostrado para aprovar, só com hashes. Os dois saem junto com a mensagem.
+ * message_approvals.via: por onde o usuário aprovou; null = de antes desta versão.
+ */
+const campanhas: Migration = {
+  version: 15,
+  name: 'campanhas',
+  up(sql) {
+    sql.exec(`
+      CREATE TABLE campaigns (
+        id TEXT PRIMARY KEY,
+        key TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        base_text TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        warmup TEXT NOT NULL CHECK (warmup IN ('none', 'like', 'follow')),
+        status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'done')),
+        code TEXT,
+        deadline INTEGER NOT NULL,
+        next_at INTEGER,
+        fails INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE campaign_entries (
+        id INTEGER PRIMARY KEY,
+        campaign_id TEXT NOT NULL REFERENCES campaigns (id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'first' CHECK (kind IN ('first', 'follow_up')),
+        message_id TEXT UNIQUE REFERENCES messages (id) ON DELETE CASCADE,
+        text_key TEXT,
+        code TEXT,
+        job_id TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        warmup TEXT,
+        warm_job_id TEXT,
+        warmed_at INTEGER,
+        created_at INTEGER NOT NULL,
+        UNIQUE (campaign_id, user_id, kind)
+      ) STRICT;
+      CREATE INDEX campaign_entries_user ON campaign_entries (user_id);
+      CREATE INDEX campaign_entries_key ON campaign_entries (text_key);
+      CREATE TABLE campaign_reviews (
+        review TEXT NOT NULL,
+        message_id TEXT NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+        campaign_id TEXT NOT NULL REFERENCES campaigns (id) ON DELETE CASCADE,
+        seen TEXT NOT NULL,
+        PRIMARY KEY (review, message_id)
+      ) STRICT;
+      CREATE INDEX campaign_reviews_message ON campaign_reviews (message_id);
+      ALTER TABLE message_approvals ADD COLUMN via TEXT CHECK (via IN ('chat', 'terminal', 'page'));
+    `);
+  },
+};
+
 export const MIGRATIONS: readonly Migration[] = [
-  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens,
+  initial, accounts, profiles, postFields, postLookups, busca, viewsDeReels, downloadDeMidia, parecidasEMarcacoes, comentariosDeJobs, listasDePessoas, pessoasNaAuditoria, leads, mensagens, campanhas,
 ];
 
 /** Última versão que este código conhece. */

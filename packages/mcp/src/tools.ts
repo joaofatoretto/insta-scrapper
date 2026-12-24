@@ -87,6 +87,9 @@ export const HINTS: Record<string, string> = {
   [ErrorCode.SEND_REFUSED]: 'O Instagram respondeu que não enviou. Não insista: veja a conversa na aba e ig_status.',
   [ErrorCode.SEND_UNCERTAIN]:
     'A mensagem pode ter ido. Nunca mande de novo, nem outra igual: peça ao usuário para olhar a conversa e rodar pnpm -s insta resolve <id>. Até lá nada mais sai para essa pessoa.',
+  [ErrorCode.ALREADY_CONTACTED]: 'Esta pessoa já foi contatada, ou já conversa com a conta: não recebe outra primeira mensagem, de campanha nenhuma. Não tente por outro caminho.',
+  [ErrorCode.CAMPAIGN_STOPPED]: 'Acompanhe com campaign_status; pause_campaign e resume_campaign param e retomam a campanha.',
+  [ErrorCode.TEXT_REJECTED]: 'Escreva outro texto para esta pessoa: curto, sem link, e com algo só dela (o nome não conta).',
   [ErrorCode.DUPLICATE_MESSAGE]: 'Esta pessoa (ou este post) já recebeu este mesmo texto: ninguém recebe a mesma mensagem duas vezes.',
   [ErrorCode.WRONG_STATUS]: 'Veja o estado da mensagem antes de qualquer outra coisa: se ela já foi enviada, não escreva outra; só uma que falhou ou foi cancelada pede uma mensagem nova, se o usuário quiser.',
   [ErrorCode.NOT_CHANGED]: 'O clique não mudou o botão, ou o Instagram não o aceitou: confira na aba antes de repetir.',

@@ -113,6 +113,7 @@ export function sendApprovedHandler(client: DaemonClient, args: { id: string; wa
     if (!r.ok) return r.error.code === ErrorCode.BAD_REQUEST ? badRequest('id é o que draft_dm ou engage devolveu.') : failed(r, 'Confira o id na resposta de draft_dm ou engage.');
     const m = messageOf(r);
     if (!isMessage(m)) return m;
+    if (m.campaign !== null && m.status !== 'sent') return failure(ErrorCode.CAMPAIGN_STOPPED, 'Esta mensagem é de uma campanha: quem a envia é o agendador, na hora certa.', HINTS[ErrorCode.CAMPAIGN_STOPPED]);
     if (m.status === 'draft') return failure(ErrorCode.NOT_APPROVED, 'A mensagem ainda não foi aprovada.', APPROVE(m.id));
     // Pedir de novo enquanto o job anda, ou depois de ele terminar, é perguntar como ficou.
     if (m.status === 'sent') return out({ ...messageOut(m), hints: ['Já foi enviada, uma vez. Não escreva outra igual nem parecida para a mesma pessoa sem o usuário pedir.'] });

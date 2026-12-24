@@ -6,7 +6,7 @@ import { runInstaCli } from '../src/insta-cli';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const M: MessageView = {
-  id: ID, kind: 'dm', userId: '2000000001', handle: 'pessoa_exemplo', shortcode: null, text: 'Oi!\nTudo bem?', status: 'draft', code: null, confirmedBy: null, approval: null, createdAt: 1, updatedAt: 1, sentAt: null,
+  id: ID, kind: 'dm', userId: '2000000001', handle: 'pessoa_exemplo', shortcode: null, text: 'Oi!\nTudo bem?', status: 'draft', code: null, confirmedBy: null, approval: null, campaign: null, createdAt: 1, updatedAt: 1, sentAt: null,
 };
 
 function rig(m: Partial<MessageView> = {}, answer = 'APROVAR', tty = true, fail?: RpcResponse) {
@@ -28,7 +28,7 @@ describe('approve', () => {
     expect(r.lines.join('\n')).toContain('DM para @pessoa_exemplo');
     expect(r.lines).toContain('  | Oi!');
     expect(r.lines).toContain('  | Tudo bem?');
-    expect(r.calls).toEqual([[Method.outbound_get, { id: ID }], [Method.outbound_approve, { id: ID, text: M.text, by: 'usuário, no terminal' }]]);
+    expect(r.calls).toEqual([[Method.outbound_get, { id: ID }], [Method.outbound_approve, { id: ID, text: M.text, by: 'usuário, no terminal', via: 'terminal' }]]);
   });
 
   it('nada é aprovado sem terminal, sem a palavra exata ou fora de rascunho', async () => {
@@ -59,5 +59,17 @@ describe('resolve', () => {
     expect(await unsure.run('resolve', ID)).toBe(1);
     expect(unsure.calls).toHaveLength(1);
     expect(await rig({ status: 'sent' }, 'sim').run('resolve', ID)).toBe(1);
+  });
+});
+
+describe('cancel', () => {
+  it('só com sim, e só o que ainda não saiu', async () => {
+    const r = rig({ status: 'approved' }, 'sim');
+    expect(await r.run('cancel', ID)).toBe(0);
+    expect(r.calls.at(-1)).toEqual([Method.outbound_cancel, { id: ID }]);
+    for (const no of [rig({ status: 'approved' }, 'talvez'), rig({ status: 'sent' }, 'sim'), rig({}, 'sim', false)]) {
+      expect(await no.run('cancel', ID)).toBe(1);
+      expect(no.calls.some(([m]) => m === Method.outbound_cancel)).toBe(false);
+    }
   });
 });

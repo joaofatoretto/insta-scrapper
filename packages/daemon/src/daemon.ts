@@ -32,6 +32,8 @@ import { loadLeadRetentionDays } from './leads/config';
 import { registerLeadMethods } from './leads/methods';
 import { loadTyping } from './outbound/config';
 import { registerOutboundMethods } from './outbound/methods';
+import { registerCampaignMethods } from './campaigns/methods';
+import { CampaignScheduler } from './campaigns/scheduler';
 import { Outbox } from './outbound/outbox';
 import type { DownloadJobOptions, JobType } from './jobs/index';
 import { resolveLibraryDir } from './media/library';
@@ -103,6 +105,8 @@ export interface Daemon {
   readonly store: Store;
   /** Fila de jobs (um por vez; pausa com o disjuntor; retoma do cursor). */
   readonly jobs: JobQueue;
+  /** Agendador das campanhas (sessão 6.2). */
+  readonly campaigns: CampaignScheduler;
   /** Pasta da biblioteca do job 'download' (sessão 3.1). */
   readonly libraryDir: string;
   /** Pasta do video-script da exportação (sessão 3.2); null = não configurada. */
@@ -208,7 +212,8 @@ export function createDaemon(options: DaemonOptions): Daemon {
   // Sessão 4.5: people_enrich, people_filter e people_list.
   // Sessão 5.1: leads_retention; sessão 5.2: leads_save, leads_list, leads_get, leads_update e leads_export.
   // Sessão 6.1: outbound_* (mensagens a enviar), thread_open, follow_set e like_set.
-  const methods = registerOutboundMethods(registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry())))))));
+  // Sessão 6.2: campaign_*.
+  const methods = registerCampaignMethods(registerOutboundMethods(registerLeadMethods(registerPeopleMethods(registerVideoScriptMethods(registerReadMethods(registerJobMethods(registerBuiltinMethods(new MethodRegistry()))))))));
   // Banco depois do estado do governador e do disjuntor (que também podem impedir o daemon de subir). Ilegível ou de
   // versão futura = DatabaseError, e o daemon não sobe.
   const clock = options.clock ?? systemClock;
@@ -244,6 +249,12 @@ export function createDaemon(options: DaemonOptions): Daemon {
       convert: options.videoScript?.convert !== undefined ? options.videoScript.convert : createImageConverter(),
     },
   };
+
+  // As campanhas enviam por jobs 'outbound' desta fila, na hora que o agendador escolhe.
+  const campaigns = new CampaignScheduler({
+    store, jobs, governor, breaker, clock, log, igStatus: () => methods.dispatch('ig_status', {}, ctx), ...(options.rng ? { rng: options.rng } : {}),
+  });
+  ctx.campaigns = campaigns;
 
   function sendJson(res: http.ServerResponse, status: number, body: unknown, closeAfter = false): void {
     const data = JSON.stringify(body);
@@ -383,6 +394,7 @@ export function createDaemon(options: DaemonOptions): Daemon {
     db,
     store,
     jobs,
+    campaigns,
     libraryDir,
     videoScriptDir,
     listen() {
@@ -396,11 +408,13 @@ export function createDaemon(options: DaemonOptions): Daemon {
           const unsure = new Outbox(store).recover();
           if (unsure > 0) log(unsure + ' mensagens com o envio sem resposta certa: o usuário confere cada uma (pnpm -s insta resolve)');
           jobs.startRunner();
+          campaigns.start();
           resolve(boundPort);
         });
       });
     },
     async close() {
+      await campaigns.stop();
       // O job rodando vira paused ('restart'), com o cursor salvo.
       await jobs.stop();
       extension.shutdown();

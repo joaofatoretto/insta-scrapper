@@ -187,6 +187,11 @@ export class Governor {
     return run;
   }
 
+  /** O que impediria uma ação desta classe agora, fora o intervalo humano; null = nada. Só pergunta: nenhuma licença sai. */
+  check(cls: ActionClass): Denial | null {
+    return this.#gate(cls, this.#clock.now());
+  }
+
   /** Registra o resultado de uma ação licenciada (ok ou o código de erro). Vai para o log de auditoria. */
   complete(grant: Grant, outcome: string): void {
     try {

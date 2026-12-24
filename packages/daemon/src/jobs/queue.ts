@@ -173,15 +173,18 @@ export class JobQueue {
 
   // API (usada pelos métodos job_* do /rpc) ------------------------------------------------------------------------------
 
-  /** Cria um job 'queued'. Tipo desconhecido ou params inválidos = BAD_REQUEST; disjuntor aberto = BLOCKED. */
-  start(type: string, params: unknown): JobOpResult {
+  /**
+   * Cria um job 'queued'. Tipo desconhecido ou params inválidos = BAD_REQUEST; disjuntor aberto = BLOCKED. accountId (sessão 6.2): só roda com esta conta
+   * ativa; ausente = a que estiver ativa no primeiro passo.
+   */
+  start(type: string, params: unknown, accountId: string | null = null): JobOpResult {
     const t = this.#registry.get(type);
     if (!t) return { ok: false, code: ErrorCode.BAD_REQUEST, message: 'Tipo de job desconhecido.' };
     const p = t.paramsSchema.safeParse(params ?? {});
     if (!p.success) return { ok: false, code: ErrorCode.BAD_REQUEST, message: 'Parâmetros do job inválidos.' };
     const blocked = this.#blocked();
     if (blocked) return blocked;
-    const job = this.#store.insertJob(randomUUID(), type, p.data);
+    const job = this.#store.insertJob(randomUUID(), type, p.data, accountId);
     this.#auditJob('job_created', job.id);
     this.#log('job ' + job.id + ' (' + type + ') criado');
     this.#emit(job);

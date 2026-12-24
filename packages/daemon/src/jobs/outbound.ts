@@ -33,6 +33,7 @@ const COMMENTS_WAIT_MS = 3_000;
  */
 const FINAL_CODES: readonly string[] = [
   ErrorCode.WRONG_PERSON, ErrorCode.NOT_FOUND, ErrorCode.CANNOT_MESSAGE, ErrorCode.REQUEST_PENDING, ErrorCode.SUPPRESSED, ErrorCode.DUPLICATE_MESSAGE,
+  ErrorCode.ALREADY_CONTACTED,
 ];
 
 interface Visit {
@@ -104,6 +105,12 @@ async function openThread(ctx: StepContext, visit: Visit, m: MessageView): Promi
   if (thread?.reachable === false) throw new JobInterrupt(ErrorCode.CANNOT_MESSAGE);
   // Sem onde escrever e sem ele dizer por quê, ou sem a resposta dele para saber com quem é a conversa: não escreve.
   if (state !== 'ready' || thread === null) throw new JobInterrupt(ErrorCode.NO_CONTROL);
+  // A primeira mensagem de uma campanha é só para quem nunca conversou com a conta, também por fora deste banco. Sem ver a conversa, não dá para saber.
+  if (m.campaign !== null) {
+    const { contactSince } = m.campaign;
+    if (thread.messages === null) throw new JobInterrupt(ErrorCode.NO_CONTROL);
+    if (thread.messages.some((x) => x.senderId !== null && (x.at === null || x.at >= contactSince))) throw new JobInterrupt(ErrorCode.ALREADY_CONTACTED);
+  }
   const messages = thread.messages ?? [];
   // O mesmo texto já está na conversa, mandado por esta conta: por outra máquina, por um banco antigo ou por um envio sem resposta.
   const hash = m.text === null ? null : textHash(m.text);
@@ -168,7 +175,9 @@ export const engageJob: JobType<EngageJobParams> = {
   async step(ctx, job): Promise<StepResult> {
     const p = job.params;
     const visit = 'handle' in p ? await openProfile(ctx, p.handle) : await openPost(ctx, p.shortcode);
-    const raw = 'handle' in p ? await ctx.call('follow_set', p) : await ctx.call('like_set', p);
+    if (p.person !== undefined && visit.person.id !== p.person) throw new JobInterrupt(ErrorCode.WRONG_PERSON);
+    const { action } = p;
+    const raw = 'handle' in p ? await ctx.call('follow_set', { action, handle: p.handle }) : await ctx.call('like_set', { action, shortcode: p.shortcode });
     const r = ('handle' in p ? followSetResultSchema : likeSetResultSchema).safeParse(raw);
     if (!r.success) throw new JobInterrupt(ErrorCode.INVALID_RESPONSE);
     const { before, after } = r.data;

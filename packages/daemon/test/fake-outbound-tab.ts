@@ -12,7 +12,7 @@ export const AUTHOR = { id: '1000000001', username: 'conta_exemplo' };
 export const SC = code(1);
 export { code };
 
-type Msg = { from: string; text: string };
+type Msg = { from: string; text: string; at?: number };
 interface Entry { seq: number; kind: 'embedded' | 'xhr'; method: 'GET' | 'POST'; url: string; status: number; friendlyName?: string; startedAt: number; endedAt: number; body: string }
 const STATS = { count: 0, bytes: 0, dropped: 0, rejected: 0, skipped: 0, invalid: 0 };
 const DM_SEND = 'IGDirectTextSendMutation';
@@ -49,6 +49,9 @@ export class FakeOutboundTab {
   /** Chamado antes de responder cada método. */
   before: ((method: string, n: number) => void | Promise<void>) | null = null;
   url = 'https://www.instagram.com/';
+  /** A conta ativa e se a aba está visível. */
+  account = TEST_ACCOUNT;
+  visible = true;
   #page = 0;
   #seq = 0;
   #buffer: Entry[] = [];
@@ -73,8 +76,8 @@ export class FakeOutboundTab {
     const tpl = t.slide_messages.edges[0];
     t.viewer_id = TEST_ACCOUNT.id;
     t.users = [{ ...t.users[0], id: p.id, pk: p.id, username: p.username }];
-    t.slide_messages.edges = [...this.history, ...this.delivered.filter((_, i) => this.to[i] === p.username).map((text) => ({ from: TEST_ACCOUNT.id, text }))].map((m, i) => ({
-      ...tpl, node: { ...tpl.node, message_id: 'mid.$' + i, text_body: m.text, content: { ...tpl.node.content, text_body: m.text }, sender: { ...tpl.node.sender, igid: m.from } },
+    t.slide_messages.edges = [...this.history, ...this.delivered.filter((_, i) => this.to[i] === p.username).map((text): Msg => ({ from: TEST_ACCOUNT.id, text }))].map((m, i) => ({
+      ...tpl, node: { ...tpl.node, message_id: 'mid.$' + i, text_body: m.text, content: { ...tpl.node.content, text_body: m.text }, ...(m.at !== undefined ? { timestamp_ms: String(m.at) } : {}), sender: { ...tpl.node.sender, igid: m.from } },
     }));
     Object.assign(t, this.thread);
     return JSON.stringify(j);
@@ -174,7 +177,7 @@ export class FakeOutboundTab {
   }
 
   handlers(): Record<string, FakeHandler> {
-    const h: Record<string, FakeHandler> = { ig_status: () => ({ ...fakeTabStatus(), url: this.url }) };
+    const h: Record<string, FakeHandler> = { ig_status: () => ({ ...fakeTabStatus(this.account), visible: this.visible, url: this.url }) };
     for (const m of ['net_responses', 'net_wait', 'navigate', 'thread_open', 'box_type', 'box_submit', 'follow_set', 'like_set']) h[m] = (p) => this.#answer(m, p);
     return h;
   }

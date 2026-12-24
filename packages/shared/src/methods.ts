@@ -138,7 +138,7 @@ export const Method = {
   leads_update: 'leads_update',
   /** Grava uma lista de leads em CSV, fora de qualquer repositório (tool export_leads, pnpm -s insta export-leads). */
   leads_export: 'leads_export',
-  // Mensagens a enviar (sessão 6.1), resolvidos pelo daemon só sobre o banco. Aprovar é do usuário: nenhuma tool chama outbound_approve.
+  // Mensagens a enviar (sessão 6.1), resolvidos pelo daemon só sobre o banco. Aprovar é do usuário: nenhuma tool chama outbound_approve (a de campanha, 6.2, exige o que foi mostrado).
   /** Guarda uma DM ou um comentário como rascunho (tools draft_dm e engage). */
   outbound_create: 'outbound_create',
   outbound_get: 'outbound_get',
@@ -149,6 +149,19 @@ export const Method = {
   outbound_cancel: 'outbound_cancel',
   /** O usuário diz se uma mensagem uncertain foi ou não (pnpm -s insta resolve). */
   outbound_resolve: 'outbound_resolve',
+  // Campanhas (sessão 6.2), resolvidos pelo daemon; só campaign_create pergunta algo à aba (a conta ativa). Quem envia é o agendador, por jobs 'outbound'.
+  /** Junta os leads, o texto-base e a conta (tool create_campaign). */
+  campaign_create: 'campaign_create',
+  /** Guarda o texto de cada lead como rascunho (tool write_messages). */
+  campaign_write: 'campaign_write',
+  /** Grava a aprovação que o usuário deu ao que foi mostrado (tool approve_messages). */
+  campaign_approve: 'campaign_approve',
+  /** O estado de uma campanha e uma página dos leads dela (tool campaign_status). */
+  campaign_get: 'campaign_get',
+  campaign_list: 'campaign_list',
+  /** Pausa ou, com end, encerra. */
+  campaign_pause: 'campaign_pause',
+  campaign_resume: 'campaign_resume',
   // Escrever e agir na aba (sessão 6.1): só os jobs 'outbound' e 'engage' os chamam.
   /** Escreve a mensagem na caixa já aberta e, se for um envio, confere tudo de novo, envia e confirma. Uma licença dm_new, dm_reply ou comment. */
   outbound_write: 'outbound_write',

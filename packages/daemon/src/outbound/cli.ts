@@ -1,4 +1,4 @@
-// pnpm -s insta approve <id> e resolve <id> (sessão 6.1): o que só o usuário decide sobre uma mensagem. Como o reset do disjuntor, só rodam num
+// pnpm -s insta approve <id>, resolve <id> (sessão 6.1) e cancel <id> (sessão 6.2): o que só o usuário decide sobre uma mensagem. Como o reset do disjuntor, só rodam num
 // terminal interativo, com a resposta digitada. approve mostra para quem e o texto exato, e aprova só o que mostrou.
 import { Method, outboundResultSchema } from '@insta/shared';
 import type { MessageView, RpcResponse } from '@insta/shared';
@@ -26,6 +26,10 @@ export const MESSAGE_USAGE = [
   '',
   'Uma mensagem que ficou sem resposta certa (uncertain) não é enviada de novo, nem outra para a mesma pessoa, até você olhar a conversa e dizer',
   'se ela foi.',
+  '',
+  'Uso: pnpm -s insta cancel <id>',
+  '',
+  'Desiste de uma mensagem que ainda não saiu (rascunho ou aprovada).',
 ];
 
 const messageOf = (r: RpcResponse): MessageView => {
@@ -43,7 +47,7 @@ function show(m: MessageView, io: MessageCliIo): void {
   io.out('');
 }
 
-export async function runMessageCli(cmd: 'approve' | 'resolve', args: readonly string[], io: MessageCliIo, rpc: () => Rpc): Promise<number> {
+export async function runMessageCli(cmd: 'approve' | 'resolve' | 'cancel', args: readonly string[], io: MessageCliIo, rpc: () => Rpc): Promise<number> {
   const [id] = args;
   if (id === undefined || args.length !== 1 || id.startsWith('-')) {
     for (const l of MESSAGE_USAGE) io.err(l);
@@ -63,8 +67,18 @@ export async function runMessageCli(cmd: 'approve' | 'resolve', args: readonly s
         io.err('insta: não confirmado; nada mudou.');
         return 1;
       }
-      messageOf(await call(Method.outbound_approve, { id, text: m.text, by: APPROVED_BY }));
-      io.out('aprovada; send_approved a envia uma vez.');
+      messageOf(await call(Method.outbound_approve, { id, text: m.text, by: APPROVED_BY, via: 'terminal' }));
+      io.out(m.campaign !== null ? 'aprovada; a campanha dela a envia uma vez, na hora do agendador.' : 'aprovada; send_approved a envia uma vez.');
+      return 0;
+    }
+    if (cmd === 'cancel') {
+      if (m.status !== 'draft' && m.status !== 'approved') throw new Error('só se desiste do que ainda não saiu.');
+      if ((await io.ask('Desistir desta mensagem? (sim ou não): ')).trim().toLowerCase() !== 'sim') {
+        io.err('insta: não confirmado; nada mudou.');
+        return 1;
+      }
+      messageOf(await call(Method.outbound_cancel, { id }));
+      io.out('cancelada; ela não sai mais.');
       return 0;
     }
     if (m.status !== 'uncertain') throw new Error('só uma mensagem uncertain se confere.');

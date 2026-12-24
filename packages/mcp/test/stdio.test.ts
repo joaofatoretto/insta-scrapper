@@ -44,7 +44,7 @@ describe('servidor MCP compilado por stdio', () => {
     td = await startTestDaemon({ extensionId: EXTENSION_ID });
     await connectFakeExtension(td.port, { token: td.token, origin: 'chrome-extension://' + EXTENSION_ID, handlers: { ig_status: () => TAB } });
     client = await spawnServer(td.port, td.configDir);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'get_followers', 'get_following', 'enrich_users', 'filter_users', 'save_leads', 'list_leads', 'lead', 'tag_lead', 'note_lead', 'set_status', 'export_leads', 'draft_dm', 'send_approved', 'engage', 'download_media', 'export_to_video_script']);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['ig_status', 'ig_limits', 'get_job', 'list_jobs', 'cancel_job', 'resume_job', 'get_profile', 'list_posts', 'get_post', 'ig_search', 'similar_accounts', 'get_tagged', 'get_comments', 'engaged_audience', 'get_likers', 'get_followers', 'get_following', 'enrich_users', 'filter_users', 'save_leads', 'list_leads', 'lead', 'tag_lead', 'note_lead', 'set_status', 'export_leads', 'draft_dm', 'send_approved', 'engage', 'create_campaign', 'write_messages', 'campaign_status', 'approve_messages', 'pause_campaign', 'resume_campaign', 'download_media', 'export_to_video_script']);
     const r = await client.callTool({ name: 'ig_status', arguments: {} });
     expect(r.isError).toBeFalsy();
     expect(JSON.parse(textOf(r))).toEqual({ extensionConnected: true, ...TAB, breaker: { open: false } });

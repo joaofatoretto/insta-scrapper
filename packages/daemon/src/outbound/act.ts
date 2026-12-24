@@ -7,15 +7,16 @@
 // extensão garante que não clicou, ou a mensagem fica uncertain até o usuário conferir.
 import {
   ACT_TIMEOUT_MS, BOX_CHUNK_GRAPHEMES, BOX_TYPE_MAX_TIMEOUT_MS, ErrorCode, Method, SCROLL_DAEMON_MARGIN_MS, THREAD_OPEN_TIMEOUT_MS, boxSubmitResultSchema,
-  boxTypeResultSchema, followSetParamsSchema, followSetResultSchema, graphemes, isErrorCode, likeSetParamsSchema, likeSetResultSchema, netResponsesResultSchema, netWaitResultSchema,
+  boxTypeResultSchema, followSetParamsSchema, followSetResultSchema, graphemes, igStatusResultSchema, isErrorCode, likeSetParamsSchema, likeSetResultSchema, netResponsesResultSchema, netWaitResultSchema,
   outboundWriteParamsSchema, rpcErr, rpcOk, threadOpenParamsSchema, threadOpenResultSchema,
 } from '@insta/shared';
 import type { ActionClass, Box, OutboundWriteResult, RpcResponse, ThreadOpenResult } from '@insta/shared';
 import { engagementOk, parseNetEntry } from '@insta/shared/ig';
 import type { SendResult } from '@insta/shared/ig';
 import { suppressionOf } from '../leads/suppression';
-import { denialResponse, forwardToExtension, netResponses, netWait, outcomeOf, parseParams } from '../methods';
+import { denialResponse, forwardToExtension, igStatus, netResponses, netWait, outcomeOf, parseParams } from '../methods';
 import type { MethodContext, MethodHandler } from '../methods';
+import { campaignOf } from '../campaigns/rules';
 import { OutreachConfigError } from './config';
 import { Outbox } from './outbox';
 import type { MessageRow, OutboxResult } from './outbox';
@@ -65,6 +66,14 @@ export const threadOpen: MethodHandler = async (params, ctx) => {
  * pedido no ar e para uma recusa não passar por feita. Sem resposta reconhecida, vale o que a tela mostrou.
  */
 async function engaged(ctx: MethodContext, what: 'follow' | 'like', gesture: () => Promise<RpcResponse> | RpcResponse): Promise<RpcResponse> {
+  // A pausa antes do clique leva minutos: a conta pode ter mudado desde o começo do job.
+  const mine = ctx.jobId === undefined ? null : (ctx.store.getJob(ctx.jobId)?.accountId ?? null);
+  if (mine !== null) {
+    const st = await igStatus({}, ctx);
+    if (!st.ok) return st;
+    const now = igStatusResultSchema.safeParse(st.result).data?.account?.id ?? null;
+    if (now !== mine) return rpcErr(ErrorCode.ACCOUNT_CHANGED, 'A conta ativa não é mais a do job: nada foi clicado.');
+  }
   const mark = await markOf(ctx);
   const res = await gesture();
   if (!res.ok || mark === null) return res;
@@ -142,7 +151,8 @@ export const outboundWrite: MethodHandler = async (params, ctx) => {
   if (m.user_id !== null && m.user_id !== person.id) return rpcErr(ErrorCode.WRONG_PERSON, 'A página aberta não é a da pessoa desta mensagem: nada foi digitado.');
   // Este é o texto que vai à caixa: se a mensagem mudar no meio, o que está aprovado já não é ele.
   const { text } = m;
-  const sending = { text, personId: person.id };
+  const accountId = ctx.store.getJob(ctx.jobId)?.accountId ?? null;
+  const sending = { text, personId: person.id, jobId: ctx.jobId, accountId };
   const where: Box = m.kind === 'dm' ? { thread: person.handle } : { post: m.shortcode! };
   const ask = <R>(method: string, body: unknown, schema: Parameters<typeof forwardToExtension<unknown, R>>[1], timeoutMs: number) =>
     forwardToExtension<unknown, R>(method, { ...schema, timeoutMs: timeoutMs + SCROLL_DAEMON_MARGIN_MS })(body, ctx);
@@ -181,9 +191,9 @@ export const outboundWrite: MethodHandler = async (params, ctx) => {
   if (first !== null) return first;
   if (!send) return (await type()) ?? done(m.status);
 
-  const accountId = ctx.store.getJob(ctx.jobId)?.accountId ?? null;
   if (accountId === null) return rpcErr(ErrorCode.ACCOUNT_UNKNOWN, 'A conta ativa não pôde ser lida: nada foi enviado.');
-  const cls = m.kind === 'comment' ? 'comment' : reply ? 'dm_reply' : 'dm_new';
+  // A primeira mensagem de uma campanha conta sempre como DM nova, também para quem escreveu antes de uma correção.
+  const cls = m.kind === 'comment' ? 'comment' : reply && campaignOf(ctx.store, id) === null ? 'dm_reply' : 'dm_new';
   return licensed(ctx, cls, person.id, async () => {
     const no = await type();
     if (no !== null) return no;

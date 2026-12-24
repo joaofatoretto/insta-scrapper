@@ -1,11 +1,15 @@
 // Métodos das mensagens no /rpc (sessão 6.1): criar, ler, editar, aprovar, desistir e conferir são só do banco; os que agem na aba ficam em act.ts.
 // O texto sai só na resposta, nunca em log.
 //
-// outbound_approve não tem tool: quem aprova é o usuário, pela CLI (pnpm -s insta approve, num terminal). O método pede só o token, como o
+// outbound_approve não tem tool: quem aprova é o usuário, pela CLI (pnpm -s insta approve, num terminal), ou, numa campanha, também pelo que
+// campaign_approve exige (campaigns/methods.ts). O método pede só o token, como o
 // breaker_reset: o que reserva a aprovação ao usuário é o terminal e a ausência de uma tool.
 import { ErrorCode, Method, outboundApproveParamsSchema, outboundCreateParamsSchema, outboundEditParamsSchema, outboundIdParamsSchema, outboundResolveParamsSchema, rpcErr, rpcOk } from '@insta/shared';
 import type { RpcResponse } from '@insta/shared';
 import { z } from 'zod';
+import { Campaigns } from '../campaigns/campaigns';
+import { campaignOf } from '../campaigns/rules';
+import { Leads } from '../leads/leads';
 import { suppressionOf } from '../leads/suppression';
 import { parseParams } from '../methods';
 import type { MethodContext, MethodHandler, MethodRegistry } from '../methods';
@@ -43,26 +47,30 @@ const create: MethodHandler = (params, ctx) => {
 };
 
 /** Um método sobre uma mensagem, com o resultado dela na resposta. */
-function onMessage<T extends { id: string }>(schema: z.ZodType<T>, fn: (box: Outbox, p: T, ctx: MethodContext) => OutboxResult): MethodHandler {
+function onMessage<T extends { id: string }>(schema: z.ZodType<T>, fn: (box: Outbox, p: T, ctx: MethodContext) => OutboxResult, changes = true): MethodHandler {
   return (params, ctx) => {
     const p = parseParams(schema, params);
     if (!p.ok) return p.error;
     const box = new Outbox(ctx.store);
-    return answer(box, fn(box, p.data, ctx));
+    const r = fn(box, p.data, ctx);
+    // Aprovar, editar ou desistir de uma mensagem de campanha muda o que o agendador faz agora.
+    if (changes && r.ok && ctx.jobId === undefined && campaignOf(ctx.store, r.message.id) !== null) ctx.campaigns?.release();
+    return answer(box, r);
   };
 }
 
 const get = onMessage(outboundIdParamsSchema, (box, { id }) => {
   const m = box.get(id);
   return m === null ? { ok: false, code: ErrorCode.NOT_FOUND, message: 'Mensagem não encontrada.' } : { ok: true, message: m };
-});
-const edit = onMessage(outboundEditParamsSchema, (box, { id, text }) => box.edit(id, text));
-const approve = onMessage(outboundApproveParamsSchema, (box, { id, text, by }, ctx) => {
+}, false);
+/** Numa campanha, o texto novo passa pelas mesmas checagens do primeiro. */
+const edit = onMessage(outboundEditParamsSchema, (box, { id, text }, ctx) => (campaignOf(ctx.store, id) === null ? box.edit(id, text) : new Campaigns(ctx.store).rewrite(id, text)));
+const approve = onMessage(outboundApproveParamsSchema, (box, { id, text, by, via }, ctx) => {
   const m = box.get(id);
   if (m !== null && m.user_id !== null && suppressionOf(ctx.store, { userId: m.user_id, ...(m.handle !== null ? { handle: m.handle } : {}) }).length > 0) {
     return { ok: false, code: ErrorCode.SUPPRESSED, message: 'A pessoa está na lista de supressão: nunca recebe.' };
   }
-  return box.approve(id, text, by);
+  return box.approve(id, text, by, via);
 });
 const cancel = onMessage(outboundIdParamsSchema, (box, { id }) => box.cancel(id));
 const resolve = onMessage(outboundResolveParamsSchema, (box, { id, sent }) =>
@@ -73,7 +81,13 @@ const failParamsSchema = z.object({ id: outboundIdParamsSchema.shape.id, code: z
 export const OUTBOUND_FAIL = 'outbound_fail';
 const fail: MethodHandler = (params, ctx) => {
   if (ctx.jobId === undefined) return rpcErr(ErrorCode.FORBIDDEN, 'Só um job chama este método.');
-  return onMessage(failParamsSchema, (box, { id, code }) => (box.get(id)?.status === 'approved' ? box.failed(id, code) : { ok: false, code: ErrorCode.WRONG_STATUS, message: 'A mensagem mudou de estado.' }))(params, ctx);
+  return onMessage(failParamsSchema, (box, { id, code }) => {
+    if (box.get(id)?.status !== 'approved') return { ok: false, code: ErrorCode.WRONG_STATUS, message: 'A mensagem mudou de estado.' };
+    const r = box.failed(id, code);
+    // A conversa na tela já tinha mensagens: o lead fica como contatado, para nenhuma outra campanha o procurar.
+    if (r.ok && code === ErrorCode.ALREADY_CONTACTED) new Leads(ctx.store).markContacted(r.message.user_id!, 'já havia uma conversa com a pessoa');
+    return r;
+  })(params, ctx);
 };
 
 export function registerOutboundMethods(registry: MethodRegistry): MethodRegistry {

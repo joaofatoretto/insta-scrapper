@@ -1080,11 +1080,11 @@ export class Store {
 
   // Jobs -----------------------------------------------------------------------------------------------------------------
 
-  insertJob(id: string, type: string, params: unknown): JobRecord {
+  insertJob(id: string, type: string, params: unknown, accountId: string | null = null): JobRecord {
     const now = this.#clock.now();
     this.#run(
-      'INSERT INTO jobs (id, type, status, params, rev, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)',
-      id, type, 'queued', JSON.stringify(params ?? null), now, now,
+      'INSERT INTO jobs (id, type, status, params, account_id, rev, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)',
+      id, type, 'queued', JSON.stringify(params ?? null), accountId, now, now,
     );
     return this.getJob(id)!;
   }

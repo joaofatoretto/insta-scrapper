@@ -2,14 +2,15 @@
 //
 // Frio = o status de agora não é respondeu nem convertido (quem respondeu e depois foi descartado também esfria), sem atividade no lead há
 // mais de N dias (origem, lista, etiqueta, nota, status), sem nenhuma leitura da pessoa nesse prazo (users.updated_at), fora das listas salvas
-// por filter_users nesse prazo, fora da fila de leitura de um job que ainda não terminou, e sem mensagem aprovada ou com o envio sem resposta
-// certa (sessão 6.1). Então só some o que tem mais de N dias: nenhum
+// por filter_users nesse prazo, fora da fila de leitura de um job que ainda não terminou, sem mensagem aprovada ou com o envio sem resposta
+// certa (sessão 6.1), e sem estar à espera numa campanha que não acabou (sessão 6.2). Então só some o que tem mais de N dias: nenhum
 // resultado recente perde gente.
 // O que sai: o lead (origens, listas, etiquetas, notas, histórico), o perfil, os posts que o perfil trouxe, os comentários da pessoa, as
 // relações, e as linhas dela nos resultados dos jobs (banco e arquivos). O que fica:
 //   - suppressions: quem não pode receber DM continua sem poder (só id, motivo e data);
 //   - messages (sessão 6.1): das que foram enviadas, o id da pessoa, as datas e o hash do texto (sem o texto nem o handle), para ninguém receber a
 //     mesma mensagem duas vezes; as outras saem inteiras;
+//   - campaign_entries (sessão 6.2): das mensagens que foram, só o id da pessoa e o motivo; as outras saem com a mensagem, e quem nem tinha texto sai;
 //   - lead_past_contacts: quem já foi contatado (só id, até onde e se estava descartado), para não voltar como novo;
 //   - o perfil e os dados de quem também é um criador que outra leitura usa (creatorsAmong): desses sai só o lead;
 //   - ids numéricos soltos (cursores de jobs, coautores), e o que outras pessoas escreveram (uma menção numa legenda ou num comentário) ou já
@@ -91,6 +92,8 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
        WHERE l.status IN (SELECT value FROM json_each(?)) AND l.updated_at < ? AND u.updated_at < ?
          AND NOT EXISTS (SELECT 1 FROM people_list_items i WHERE i.user_id = l.user_id)
          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.user_id = l.user_id AND m.status IN ('approved', 'sending', 'uncertain'))
+         AND NOT EXISTS (SELECT 1 FROM campaign_entries e JOIN campaigns c ON c.id = e.campaign_id LEFT JOIN messages m ON m.id = e.message_id
+           WHERE e.user_id = l.user_id AND c.status <> 'done' AND e.code IS NULL AND (m.status IS NULL OR m.status = 'draft'))
          AND (u.username IS NULL OR lower(u.username) NOT IN (
            SELECT h.value FROM jobs j, json_each(j.params, '$.handles') h WHERE j.type = 'profile' AND j.status NOT IN ${FINISHED}
            UNION SELECT json_extract(j.params, '$.handle') FROM jobs j WHERE j.type = 'engage' AND j.status NOT IN ${FINISHED} AND json_extract(j.params, '$.handle') IS NOT NULL
@@ -110,6 +113,7 @@ export function runRetention(store: Store, days: number, apply: boolean): LeadsR
     const messages = run(`DELETE FROM messages WHERE status IN ('draft', 'failed', 'cancelled') AND ${old}`, ...whose) +
       run(`UPDATE messages SET text = NULL, handle = NULL WHERE status = 'sent' AND text IS NOT NULL AND ${old}`, ...whose);
     run('UPDATE message_approvals SET text = NULL WHERE message_id IN (SELECT id FROM messages WHERE text IS NULL)');
+    run('DELETE FROM campaign_entries WHERE message_id IS NULL AND user_id IN (SELECT value FROM json_each(?))', JSON.stringify(cold.map((l) => l.id)));
     const creators = creatorsAmong(store, cold.map((l) => l.id));
     const gone = new Set(cold.map((l) => l.id).filter((id) => !creators.has(id)));
     run('INSERT INTO temp.purged (id) SELECT value FROM json_each(?)', JSON.stringify([...gone]));

@@ -51,7 +51,7 @@ async function msg(s: S, method: string, params: unknown): Promise<MessageView> 
 const draft = (s: S, text = TEXT, handle = PERSON.username) => msg(s, Method.outbound_create, { kind: 'dm', handle, text });
 async function approved(s: S, text = TEXT, handle = PERSON.username): Promise<MessageView> {
   const m = await draft(s, text, handle);
-  return msg(s, Method.outbound_approve, { id: m.id, text: m.text, by: 'usuário de teste' });
+  return msg(s, Method.outbound_approve, { id: m.id, text: m.text, by: 'usuário de teste', via: 'terminal' });
 }
 const now = (s: S, id: string) => new Outbox(s.store).get(id)!;
 function start(s: S, type: string, params: unknown): string {
@@ -73,9 +73,9 @@ describe('aprovação', () => {
     const m = await draft(s, '  Oi!\r\nTudo bem?  ');
     expect(m).toMatchObject({ kind: 'dm', userId: PERSON.id, handle: PERSON.username, text: 'Oi!\nTudo bem?', status: 'draft', approval: null });
     // O texto mostrado não é o guardado: nada é aprovado.
-    expect((await rpc(s, Method.outbound_approve, { id: m.id, text: 'Oi! Tudo bem?', by: 'eu' })).error.code).toBe(ErrorCode.NOT_APPROVED);
-    const ok = await msg(s, Method.outbound_approve, { id: m.id, text: m.text, by: 'eu' });
-    expect(ok).toMatchObject({ status: 'approved', approval: { by: 'eu', at: s.clock.now() } });
+    expect((await rpc(s, Method.outbound_approve, { id: m.id, text: 'Oi! Tudo bem?', by: 'eu', via: 'terminal' })).error.code).toBe(ErrorCode.NOT_APPROVED);
+    const ok = await msg(s, Method.outbound_approve, { id: m.id, text: m.text, by: 'eu', via: 'terminal' });
+    expect(ok).toMatchObject({ status: 'approved', approval: { by: 'eu', at: s.clock.now(), via: 'terminal' } });
     expect(s.td.daemon.db.sql.prepare('SELECT user_id, text, approved_by, revoked_at FROM message_approvals').all()).toEqual([{ user_id: PERSON.id, text: 'Oi!\nTudo bem?', approved_by: 'eu', revoked_at: null }]);
     const edited = await msg(s, Method.outbound_edit, { id: m.id, text: 'Outro texto' });
     expect(edited).toMatchObject({ status: 'draft', approval: null, text: 'Outro texto' });
@@ -277,7 +277,7 @@ describe('ninguém recebe a mesma mensagem duas vezes', () => {
     expect((await act(s, m.id, 'send', 'failed')).errorCode).toBe(ErrorCode.WRONG_STATUS);
     expect(s.tab.delivered).toEqual([TEXT]);
     // Nem editar, aprovar ou desistir a traz de volta.
-    for (const [method, more] of [[Method.outbound_edit, { text: 'x' }], [Method.outbound_approve, { text: TEXT, by: 'eu' }], [Method.outbound_cancel, {}], [Method.outbound_resolve, { sent: false }]] as const) {
+    for (const [method, more] of [[Method.outbound_edit, { text: 'x' }], [Method.outbound_approve, { text: TEXT, by: 'eu', via: 'terminal' }], [Method.outbound_cancel, {}], [Method.outbound_resolve, { sent: false }]] as const) {
       expect((await rpc(s, method, { id: m.id, ...more })).error.code, method).toBe(ErrorCode.WRONG_STATUS);
     }
   });
@@ -327,7 +327,7 @@ describe('ninguém recebe a mesma mensagem duas vezes', () => {
       // Nem o rascunho que já existia volta à caixa, nem é aprovado.
       const typed = tab.count('box_type');
       expect((await act(s, before.id, 'draft', 'failed')).errorCode, send).toBe(ErrorCode.SEND_UNCERTAIN);
-      expect((await rpc(s, Method.outbound_approve, { id: before.id, text: before.text, by: 'eu' })).error.code, send).toBe(ErrorCode.SEND_UNCERTAIN);
+      expect((await rpc(s, Method.outbound_approve, { id: before.id, text: before.text, by: 'eu', via: 'terminal' })).error.code, send).toBe(ErrorCode.SEND_UNCERTAIN);
       expect(tab.count('box_type'), send).toBe(typed);
       expect(tab.count('box_submit'), send).toBe(1);
       expect(tab.delivered.length, send).toBe(send === 'silent' ? 1 : 0);
@@ -359,7 +359,7 @@ describe('ninguém recebe a mesma mensagem duas vezes', () => {
     s.store.upsertUser(user(AUTHOR.id, AUTHOR.username));
     const comment = async (text: string) => {
       const m = await msg(s, Method.outbound_create, { kind: 'comment', shortcode: SC, text });
-      return msg(s, Method.outbound_approve, { id: m.id, text, by: 'eu' });
+      return msg(s, Method.outbound_approve, { id: m.id, text, by: 'eu', via: 'terminal' });
     };
     const c = await comment('Ficou ótimo!');
     // O banco não sabia de quem era o post quando a DM foi aprovada.
@@ -455,7 +455,7 @@ describe('ninguém recebe a mesma mensagem duas vezes', () => {
     expect(claim(b.id)).toBe('ok');
     // Só o usuário tira uma mensagem de uncertain.
     box.uncertain(b.id, ErrorCode.SEND_UNCERTAIN);
-    expect([box.release(b.id).ok, box.sent(b.id, 'both').ok, box.edit(b.id, 'x').ok, box.approve(b.id, 'Outro texto', 'eu').ok, box.cancel(b.id).ok]).toEqual([false, false, false, false, false]);
+    expect([box.release(b.id).ok, box.sent(b.id, 'both').ok, box.edit(b.id, 'x').ok, box.approve(b.id, 'Outro texto', 'eu', 'terminal').ok, box.cancel(b.id).ok]).toEqual([false, false, false, false, false]);
     expect(box.sent(b.id, 'user').ok).toBe(true);
   });
 
@@ -497,7 +497,7 @@ describe('o que mudou enquanto digitava', () => {
       if (n++ > 0) return;
       const box = new Outbox(s.store);
       box.edit(m.id, 'Texto novo');
-      box.approve(m.id, 'Texto novo', 'eu');
+      box.approve(m.id, 'Texto novo', 'eu', 'terminal');
     }, 'failed');
     expect(j.errorCode).toBe(ErrorCode.NOT_APPROVED);
     expect(row).toMatchObject({ status: 'approved', text: 'Texto novo' });
@@ -567,7 +567,7 @@ describe('comentário', () => {
     await act(s, m.id, 'draft');
     expect([s.tab.box, s.tab.count('box_submit')]).toEqual(['Ficou ótimo!', 0]);
     expect((await act(s, m.id, 'send', 'failed')).errorCode).toBe(ErrorCode.NOT_APPROVED);
-    await msg(s, Method.outbound_approve, { id: m.id, text: 'Ficou ótimo!', by: 'eu' });
+    await msg(s, Method.outbound_approve, { id: m.id, text: 'Ficou ótimo!', by: 'eu', via: 'terminal' });
     await act(s, m.id, 'send');
     expect(now(s, m.id)).toMatchObject({ status: 'sent', remote_id: '7000000900', class: 'comment' });
     expect(s.tab.of('box_submit')[0]).toMatchObject({ box: { post: SC }, cls: 'comment' });
@@ -586,7 +586,7 @@ describe('comentário que o usuário já publicou', () => {
     const s = await setup(tab);
     const comment = async (text: string) => {
       const m = await msg(s, Method.outbound_create, { kind: 'comment', shortcode: SC, text });
-      return msg(s, Method.outbound_approve, { id: m.id, text, by: 'eu' });
+      return msg(s, Method.outbound_approve, { id: m.id, text, by: 'eu', via: 'terminal' });
     };
     const mine = await comment('Ficou ótimo!');
     expect((await act(s, mine.id, 'send', 'failed')).errorCode).toBe(ErrorCode.DUPLICATE_MESSAGE);

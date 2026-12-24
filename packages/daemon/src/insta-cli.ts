@@ -2,7 +2,7 @@
 // na biblioteca do video-script, pelo método video_script_export do daemon no ar (o token de ~/.config/insta/token). Saída
 // padrão: um resumo curto (só números, ids e códigos); --json: o resultado JSON do daemon no stdout (para o fetch.py do
 // video-script, sessão 3.3). "retention" (sessão 5.1) mostra quantos leads frios sairiam, e com --apply os apaga (leads_retention).
-// "export-leads" (sessão 5.2) grava uma lista de leads em CSV (leads_export). "approve" e "resolve" (sessão 6.1) são as decisões do usuário sobre
+// "export-leads" (sessão 5.2) grava uma lista de leads em CSV (leads_export). "approve", "resolve" (sessão 6.1) e "cancel" (sessão 6.2) são as decisões do usuário sobre
 // uma mensagem a enviar, só num terminal (outbound/cli.ts).
 // Daemon fora do ar ou erro do daemon = mensagem no stderr e código 1; argumentos inválidos = uso e 2.
 import { realpathSync } from 'node:fs';
@@ -97,7 +97,7 @@ export function parseExportLeadsArgs(args: readonly string[], cwd: string): Lead
 export interface InstaCliIo {
   out(line: string): void;
   err(line: string): void;
-  /** Só approve e resolve: há um terminal, e a pergunta. */
+  /** Só approve, resolve e cancel: há um terminal, e a pergunta. */
   tty?: boolean;
   ask?(question: string): Promise<string>;
 }
@@ -188,7 +188,7 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     io.out(USAGE);
     return 0;
   }
-  if (cmd !== 'export' && cmd !== 'retention' && cmd !== 'export-leads' && cmd !== 'approve' && cmd !== 'resolve') {
+  if (cmd !== 'export' && cmd !== 'retention' && cmd !== 'export-leads' && cmd !== 'approve' && cmd !== 'resolve' && cmd !== 'cancel') {
     if (cmd !== undefined) io.err('insta: comando desconhecido: ' + cmd);
     io.err(USAGE);
     return 2;
@@ -205,7 +205,7 @@ export async function runInstaCli(argv: string[], io: InstaCliIo, deps: { env?: 
     if (!token) throw new Error('Token não encontrado (rode pnpm daemon uma vez para criá-lo).');
     return httpRpc(resolvePort(env), token, timeoutMs);
   };
-  if (cmd === 'approve' || cmd === 'resolve') {
+  if (cmd === 'approve' || cmd === 'resolve' || cmd === 'cancel') {
     return runMessageCli(cmd, argv.slice(1), { out: io.out, err: io.err, tty: io.tty === true && io.ask !== undefined, ask: async (q) => io.ask!(q) }, () => connect(40_000));
   }
   if (cmd === 'retention') return retention(argv.slice(1), io, connect);

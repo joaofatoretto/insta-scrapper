@@ -41,8 +41,11 @@ export const outboundCreateParamsSchema = z.union([
 ]);
 export const outboundIdParamsSchema = z.object({ id }).strict();
 export const outboundEditParamsSchema = z.object({ id, text: messageTextSchema }).strict();
-/** text: o texto como quem aprova o viu; diferente do guardado = nada é aprovado. by: quem aprovou. */
-export const outboundApproveParamsSchema = z.object({ id, text: messageTextSchema, by: z.string().trim().min(1).max(60) }).strict();
+/**
+ * text: o texto como quem aprova o viu; diferente do guardado = nada é aprovado. by: quem aprovou; via: por onde. Pelo chat só campaign_approve (sessão
+ * 6.2), que exige o que foi mostrado.
+ */
+export const outboundApproveParamsSchema = z.object({ id, text: messageTextSchema, by: z.string().trim().min(1).max(60), via: z.enum(['terminal', 'page']) }).strict();
 /** O que o usuário viu na conversa de uma mensagem uncertain. */
 export const outboundResolveParamsSchema = z.object({ id, sent: z.boolean() }).strict();
 
@@ -58,7 +61,9 @@ export const messageViewSchema = z.object({
   code: z.string().nullable(),
   confirmedBy: z.enum(CONFIRMATIONS).nullable(),
   /** A aprovação que vale agora; null = nenhuma. */
-  approval: z.object({ by: z.string(), at: count }).nullable(),
+  approval: z.object({ by: z.string(), at: count, via: z.enum(['chat', 'terminal', 'page']).nullable() }).nullable(),
+  /** A primeira mensagem de uma campanha (sessão 6.2). contactSince: só conta como contato o que é de depois disto (epoch ms; 0 = tudo). */
+  campaign: z.object({ id: z.string(), contactSince: count }).nullable(),
   createdAt: count,
   updatedAt: count,
   sentAt: count.nullable(),
@@ -76,8 +81,9 @@ export type OutboundAction = (typeof OUTBOUND_ACTIONS)[number];
 export const outboundJobParamsSchema = z.object({ id, action: z.enum(OUTBOUND_ACTIONS) }).strict();
 export type OutboundJobParams = z.infer<typeof outboundJobParamsSchema>;
 export const engageJobParamsSchema = z.union([
-  z.object({ action: z.enum(FOLLOW_ACTIONS), handle }).strict(),
-  z.object({ action: z.enum(LIKE_ACTIONS), shortcode }).strict(),
+  // person: só age se o perfil, ou quem publicou o post, for desta pessoa.
+  z.object({ action: z.enum(FOLLOW_ACTIONS), handle, person: userId.optional() }).strict(),
+  z.object({ action: z.enum(LIKE_ACTIONS), shortcode, person: userId.optional() }).strict(),
 ]);
 export type EngageJobParams = z.infer<typeof engageJobParamsSchema>;
 
