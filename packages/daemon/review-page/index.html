@@ -9,18 +9,40 @@
     <link rel="stylesheet" href="/revisao/style.css" />
     <script src="/revisao/app.js" defer></script>
   </head>
-  <body>
+  <body data-kind="end">
     <div class="shell">
-      <aside class="side" id="side" aria-label="Campanhas e envios"></aside>
-      <main id="main" tabindex="-1">
+      <aside class="side" aria-label="Campanhas e envios">
+        <div class="brand" id="brand"></div>
+        <nav class="camps" aria-label="Campanhas">
+          <div class="open" id="open" hidden>
+            <div id="now"></div>
+            <div class="names" id="names"></div>
+            <div id="some"></div>
+          </div>
+          <div id="others"></div>
+        </nav>
+        <div id="sidenote"></div>
+        <div id="sending"></div>
+      </aside>
+      <div class="stage">
+        <header class="mob" id="mob"></header>
+        <header class="topline" id="head"></header>
+        <div id="camps" popover aria-label="Campanhas"></div>
         <div id="alerts"></div>
-        <header id="head"></header>
-        <div id="feed"></div>
-      </main>
+        <main id="main" tabindex="-1">
+          <div class="desk" id="desk">
+            <div id="context"></div>
+            <div id="feed"></div>
+            <div class="under" id="bar" hidden></div>
+          </div>
+          <div class="dawn" id="dawn" aria-hidden="true"></div>
+        </main>
+        <footer class="all" id="all" aria-label="Aprovar todas" hidden></footer>
+      </div>
     </div>
-    <footer class="bar" id="bar" hidden></footer>
     <p class="sr" id="live" role="status" aria-live="polite"></p>
     <dialog id="dialog"></dialog>
+    <dialog id="panel" class="panel"></dialog>
     <noscript>Esta página precisa de JavaScript.</noscript>
   </body>
 </html>

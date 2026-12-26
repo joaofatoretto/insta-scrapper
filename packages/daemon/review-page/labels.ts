@@ -68,7 +68,7 @@ const JOBS: Record<string, string> = {
 export const jobLabel = (type: string): string => JOBS[type] ?? 'Job ' + type;
 
 export const STATUS_LABEL: Record<CampaignEntryStatus, string> = {
-  to_write: 'Sem texto', draft: 'Rascunho', approved: 'Aprovada', sending: 'Enviando agora', sent: 'Enviada', uncertain: 'Envio não confirmado', failed: 'Não foi enviada', skipped: 'Pulada',
+  to_write: 'Sem mensagem', draft: 'Rascunho', approved: 'Aprovada', sending: 'Enviando agora', sent: 'Enviada', uncertain: 'Envio não confirmado', failed: 'Não foi enviada', skipped: 'Pulada',
 };
 
 export const LEAD_STATUS: Record<string, string> = {
